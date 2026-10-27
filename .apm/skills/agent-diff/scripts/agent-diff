@@ -1,0 +1,800 @@
+#!/usr/bin/env python3
+"""Механическая карта MR: какие изменения — переименование, перенос кода, пробелы
+или форматирование, а какие остаются читать.
+
+  agent-diff 123                MR !123 из GitLab против ветки по умолчанию remote
+  agent-diff main...feature     от merge-base до feature
+  agent-diff A..B               от A до B
+  agent-diff feature            то же, что <ветка по умолчанию>...feature
+  agent-diff 123 --html         и страница: side-by-side дифф, перенос подсвечен
+
+  agent-diff 123 --prepare DIR  данные страницы и дифф с номерами строк для агента
+  agent-diff --render DIR       страница из DIR с комментариями агента (DIR/annotations.json)
+
+Механика посчитана git и difftastic, а не пересказана; комментарии агента на странице помечены.
+"""
+
+import argparse
+import contextlib
+import html
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections import defaultdict
+
+GIT = ["git", "-c", "core.quotepath=false"]
+DIFF = ["diff", "--no-ext-diff", "--no-textconv"]
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+LEAD = re.compile(r"^\x1b\[([0-9;]*)m")
+OLD_MOVED, NEW_MOVED = "35", "36"
+MOVED_COLORS = [
+    "color.diff.oldMoved=magenta", "color.diff.oldMovedAlternative=magenta",
+    "color.diff.newMoved=cyan", "color.diff.newMovedAlternative=cyan",
+    "color.diff.old=red", "color.diff.new=green",
+    "color.diff.frag=normal", "color.diff.meta=normal",
+    "color.diff.func=normal", "color.diff.context=normal",
+]
+
+
+def git(*args, check=True, text=True):
+    r = subprocess.run(GIT + list(args), capture_output=True, text=text)
+    if check and r.returncode != 0:
+        err = r.stderr if text else r.stderr.decode(errors="replace")
+        sys.exit(f"agent-diff: git {' '.join(args)}\n{err.strip()}")
+    return r
+
+
+def out(*args):
+    return git(*args).stdout.strip()
+
+
+def default_branch(remote):
+    r = git("symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD", check=False)
+    if r.returncode == 0:
+        return r.stdout.strip()
+    for name in ("main", "master"):
+        if git("rev-parse", "--verify", "-q", f"{remote}/{name}", check=False).returncode == 0:
+            return f"{remote}/{name}"
+    sys.exit(f"agent-diff: не нашёл ветку по умолчанию {remote}; укажите --base")
+
+
+def resolve(target, remote, base):
+    if target.isdigit():
+        ref = f"refs/mr/{target}"
+        b = base or default_branch(remote)
+        refspecs = [f"+refs/merge-requests/{target}/head:{ref}"]
+        # Устаревшая база дала бы чужие коммиты из неё в карте MR
+        if b.startswith(f"{remote}/"):
+            branch = b[len(remote) + 1:]
+            refspecs.append(f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}")
+        git("fetch", "-q", remote, *refspecs)
+        return out("merge-base", b, ref), out("rev-parse", ref), f"MR !{target}: {b}...{ref}"
+    if "..." in target:
+        b, h = target.split("...", 1)
+        return out("merge-base", b or "HEAD", h or "HEAD"), out("rev-parse", h or "HEAD"), target
+    if ".." in target:
+        b, h = target.split("..", 1)
+        return out("rev-parse", b or "HEAD"), out("rev-parse", h or "HEAD"), target
+    b = base or default_branch(remote)
+    return out("merge-base", b, target), out("rev-parse", target), f"{b}...{target}"
+
+
+class Entry:
+    def __init__(self, status, old, new, sim):
+        self.status, self.old, self.new, self.sim = status, old, new, sim
+        self.add = self.dele = 0
+        self.binary = False
+        self.moved_add = self.moved_del = 0
+
+    @property
+    def path(self):
+        return self.new or self.old
+
+    def label(self):
+        if self.status in "RC" and self.old != self.new:
+            return f"{self.old} → {self.new}"
+        return self.path
+
+
+def entries(old, head, renames):
+    raw = git(*DIFF, "-z", "--name-status", f"-M{renames}%", old, head).stdout.split("\0")
+    result, i = [], 0
+    while i < len(raw) and raw[i]:
+        st = raw[i]
+        kind, sim = st[0], int(st[1:]) if st[1:].isdigit() else None
+        if kind in "RC":
+            result.append(Entry(kind, raw[i + 1], raw[i + 2], sim))
+            i += 3
+        else:
+            path = raw[i + 1]
+            result.append(Entry(kind, None if kind == "A" else path, None if kind == "D" else path, sim))
+            i += 2
+
+    by_new = {e.path: e for e in result}
+    raw = git(*DIFF, "-z", "--numstat", f"-M{renames}%", old, head).stdout.split("\0")
+    i = 0
+    while i < len(raw) and raw[i]:
+        add, dele, path = raw[i].split("\t", 2)
+        if path:
+            i += 1
+        else:
+            path = raw[i + 2]
+            i += 3
+        e = by_new.get(path)
+        if e is None:
+            continue
+        if add == "-":
+            e.binary = True
+        else:
+            e.add, e.dele = int(add), int(dele)
+    return result
+
+
+def unquote(path):
+    if path.startswith('"') and path.endswith('"'):
+        return path[1:-1]
+    return path
+
+
+def moved_lines(old, head, renames, by_old, by_new):
+    """Строки, которые git пометил как перенесённые, с файлом и номером строки."""
+    args = [a for c in MOVED_COLORS for a in ("-c", c)]
+    text = git(*args, *DIFF, "--color=always", "--color-moved=blocks",
+               "--color-moved-ws=allow-indentation-change", "--ws-error-highlight=none",
+               f"-M{renames}%", old, head).stdout
+    olds, news = [], []
+    a_path = b_path = None
+    in_hunk = False
+    ol = nl = 0
+    for raw in text.split("\n"):
+        line = ANSI.sub("", raw)
+        if line.startswith("diff --git "):
+            in_hunk = False
+            continue
+        if not in_hunk:
+            if line.startswith("--- "):
+                a_path = None if line == "--- /dev/null" else unquote(line[4:])[2:]
+            elif line.startswith("+++ "):
+                b_path = None if line == "+++ /dev/null" else unquote(line[4:])[2:]
+            elif line.startswith("@@ "):
+                in_hunk = True
+        if line.startswith("@@ "):
+            m = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)", line)
+            ol, nl = int(m[1]), int(m[2])
+            in_hunk = True
+            continue
+        if not in_hunk or not line:
+            continue
+        lead = LEAD.match(raw)
+        code = lead[1] if lead else ""
+        if line[0] == "-":
+            if code == OLD_MOVED:
+                olds.append((a_path, ol, line[1:].strip()))
+                if a_path in by_old:
+                    by_old[a_path].moved_del += 1
+            ol += 1
+        elif line[0] == "+":
+            if code == NEW_MOVED:
+                news.append((b_path, nl, line[1:].strip()))
+                if b_path in by_new:
+                    by_new[b_path].moved_add += 1
+            nl += 1
+        elif line[0] == " ":
+            ol += 1
+            nl += 1
+    return olds, news
+
+
+def runs(lines):
+    """Сплошные отрезки строк одного файла."""
+    result = []
+    for path, n, text in lines:
+        if result and result[-1][-1][0] == path and result[-1][-1][1] == n - 1:
+            result[-1].append((path, n, text))
+        else:
+            result.append([(path, n, text)])
+    return result
+
+
+def blocks(olds, news, min_lines):
+    """Пары «откуда → куда»: самые длинные совпадения новых отрезков со старыми."""
+    old_runs = runs(olds)
+    index = defaultdict(list)
+    for r, run in enumerate(old_runs):
+        for j, (_, _, text) in enumerate(run):
+            index[text].append((r, j))
+    pairs = []
+    for run in runs(news):
+        i = 0
+        while i < len(run):
+            best = (0, None, None)
+            for r, j in index.get(run[i][2], ()):
+                src = old_runs[r]
+                n = 0
+                while i + n < len(run) and j + n < len(src) and src[j + n][2] == run[i + n][2]:
+                    n += 1
+                if n > best[0]:
+                    best = (n, r, j)
+            n, r, j = best
+            if n == 0:
+                i += 1
+                continue
+            if n >= min_lines:
+                src = old_runs[r]
+                pairs.append((src[j][0], src[j][1], src[j + n - 1][1],
+                              run[i][0], run[i][1], run[i + n - 1][1], n))
+            i += n
+    return pairs
+
+
+def whitespace_only(e, old, head):
+    return git(*DIFF, "--quiet", "-w", "--ignore-blank-lines",
+               f"{old}:{e.old}", f"{head}:{e.new}", check=False).returncode == 0
+
+
+def formatting_only(e, old, head, tmp):
+    a = os.path.join(tmp, "a", os.path.basename(e.old))
+    b = os.path.join(tmp, "b", os.path.basename(e.new))
+    for path, rev, name in ((a, old, e.old), (b, head, e.new)):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(git("cat-file", "blob", f"{rev}:{name}", text=False).stdout)
+    r = subprocess.run(["difft", "--check-only", "--exit-code", a, b], capture_output=True)
+    return r.returncode == 0
+
+
+def classify(items, old, head, has_difft):
+    groups = defaultdict(list)
+    with tempfile.TemporaryDirectory() as tmp:
+        for e in items:
+            changed = e.add + e.dele
+            fully_moved = changed > 0 and e.moved_add == e.add and e.moved_del == e.dele
+            if e.binary:
+                groups["binary"].append(e)
+            elif e.status in "RC" and changed == 0:
+                groups["renamed" if e.status == "R" else "copied"].append(e)
+            elif fully_moved:
+                groups["moved"].append(e)
+            elif e.status == "D":
+                groups["deleted"].append(e)
+            elif e.status == "A" or changed == 0:
+                groups["read"].append(e)
+            elif whitespace_only(e, old, head):
+                groups["whitespace"].append(e)
+            elif has_difft and formatting_only(e, old, head, tmp):
+                groups["formatting"].append(e)
+            else:
+                groups["read"].append(e)
+    return groups
+
+
+def stat(e):
+    s = f"+{e.add} −{e.dele}"
+    if e.moved_add or e.moved_del:
+        s += f"  (перенесено +{e.moved_add} −{e.moved_del})"
+    return s
+
+
+def mr_description(target):
+    if not target.isdigit() or not shutil.which("glab"):
+        return ""
+    r = subprocess.run(["glab", "mr", "view", target, "-F", "json"], capture_output=True, text=True)
+    if r.returncode != 0:
+        return ""
+    d = json.loads(r.stdout)
+    return f"{d.get('title', '')}\n\n{d.get('description') or ''}".strip()
+
+
+HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)")
+
+
+def patch_for(e, old, head, renames):
+    paths = list(dict.fromkeys(p for p in (e.old, e.new) if p))
+    return git(*DIFF, "-U5", f"-M{renames}%", old, head, "--", *paths).stdout
+
+
+def hunk_lines(patch):
+    """Строки патча с номерами: (знак, номер в старой версии, номер в новой, текст)."""
+    ol = nl = 0
+    in_hunk = False
+    for line in patch.split("\n"):
+        m = HUNK.match(line)
+        if m:
+            ol, nl, in_hunk = int(m[1]), int(m[2]), True
+            yield "@", None, None, line
+        elif line.startswith("diff --git "):
+            in_hunk = False
+            yield "h", None, None, line
+        elif not in_hunk or not line or line[0] not in "-+ ":
+            yield "h", None, None, line
+        elif line[0] == "-":
+            yield "-", ol, None, line
+            ol += 1
+        elif line[0] == "+":
+            yield "+", None, nl, line
+            nl += 1
+        else:
+            yield " ", ol, nl, line
+            ol += 1
+            nl += 1
+
+
+def numbered(patch):
+    """Дифф с номерами строк обеих версий: агенту не нужно считать их по заголовкам @@."""
+    rows = []
+    for sign, o, n, text in hunk_lines(patch):
+        if sign in "-+ ":
+            rows.append(f"{o or '':>5} {n or '':>5} {text}")
+        else:
+            rows.append(text)
+    return "\n".join(rows)
+
+
+def prepare(path, target, title, old, head, items, groups, olds, news, pairs, card, renames):
+    os.makedirs(path, exist_ok=True)
+    category = {id(e): k for k, es in groups.items() for e in es}
+    moved_old, moved_new = defaultdict(list), defaultdict(list)
+    for p, n, _ in olds:
+        moved_old[p].append(n)
+    for p, n, _ in news:
+        moved_new[p].append(n)
+
+    files, reading, other = [], [], []
+    for e in items:
+        patch = "" if e.binary else patch_for(e, old, head, renames)
+        files.append({
+            "status": e.status, "old": e.old, "new": e.new, "sim": e.sim,
+            "add": e.add, "del": e.dele, "binary": e.binary,
+            "moved_add": e.moved_add, "moved_del": e.moved_del,
+            "category": category[id(e)], "patch": patch,
+            "moved_old": moved_old.get(e.old, []), "moved_new": moved_new.get(e.new, []),
+        })
+        if category[id(e)] == "read":
+            reading.append(numbered(patch))
+        elif patch:
+            other.append(numbered(patch))
+
+    data = {
+        "title": title, "repo": os.path.basename(os.getcwd()), "old": old, "head": head,
+        "files": files, "card": card,
+        "pairs": [{"from": a, "from_start": a1, "from_end": a2, "to": b, "to_start": b1, "to_end": b2}
+                  for a, a1, a2, b, b1, b2, _ in pairs],
+    }
+    with open(os.path.join(path, "map.json"), "w") as f:
+        json.dump(data, f, ensure_ascii=False)
+    with open(os.path.join(path, "read.diff"), "w") as f:
+        f.write("\n".join(reading))
+    with open(os.path.join(path, "other.diff"), "w") as f:
+        f.write("\n".join(other))
+    with open(os.path.join(path, "mr.md"), "w") as f:
+        desc = mr_description(target) if target else ""
+        f.write(f"# Описание MR\n\n{desc or '(нет)'}\n\n# Коммиты\n\n")
+        f.write(out("log", "--format=- %h %s", f"{old}..{head}") + "\n")
+
+
+def load_annotations(path, files):
+    """Привязывает комментарии агента к файлам и строкам диффа; что не привязалось — в предупреждения."""
+    ann_path = os.path.join(path, "annotations.json")
+    ann = None
+    if os.path.exists(ann_path):
+        with open(ann_path) as f:
+            ann = json.load(f)
+    warnings = []
+    by_path = {}
+    for i, f in enumerate(files):
+        for p in (f["old"], f["new"]):
+            if p:
+                by_path.setdefault(p, i)
+
+    reading = [i for i, f in enumerate(files) if f["category"] == "read"]
+    if ann is None:
+        return {"summary": "", "discrepancies": [], "comments": [],
+                "groups": [{"title": "Читать", "description": "", "files": [
+                    {"file": i, "role": "read", "note": ""} for i in reading]}]}, warnings
+
+    seen, groups = set(), []
+    for g in ann.get("groups", []):
+        entries_ = []
+        for item in g.get("files", []):
+            i = by_path.get(item.get("path"))
+            if i is None:
+                warnings.append(f"группа «{g.get('title')}»: в MR нет файла {item.get('path')}")
+            elif i in seen:
+                warnings.append(f"файл в двух группах: {item.get('path')}")
+            else:
+                seen.add(i)
+                entries_.append({"file": i, "role": item.get("role", "read"), "note": item.get("note", "")})
+        groups.append({"title": g.get("title", ""), "description": g.get("description", ""), "files": entries_})
+    lost = [i for i in reading if i not in seen]
+    if lost:
+        warnings.append(f"файлы «читать» без группы ({len(lost)}): "
+                        + ", ".join(files[i]["new"] or files[i]["old"] for i in lost))
+        groups.append({"title": "Без группы", "description": "Агент не отнёс эти файлы ни к одной группе.",
+                       "files": [{"file": i, "role": "read", "note": ""} for i in lost]})
+
+    lines = {}
+    comments = []
+    for c in ann.get("comments", []):
+        p = c.get("path")
+        i = by_path.get(p)
+        if i is None:
+            warnings.append(f"комментарий к файлу, которого нет в MR: {p}:{c.get('line')}")
+            continue
+        side = "old" if c.get("side") == "old" else "new"
+        if i not in lines:
+            o, n = set(), set()
+            for _, lo, ln, _ in hunk_lines(files[i]["patch"]):
+                if lo:
+                    o.add(lo)
+                if ln:
+                    n.add(ln)
+            lines[i] = {"old": o, "new": n}
+        line = c.get("line")
+        if line is not None and line not in lines[i][side]:
+            warnings.append(f"{p}:{line} ({side}) нет в диффе — комментарий ушёл в шапку файла")
+            line = None
+        comments.append({"file": i, "side": side, "line": line, "text": c.get("text", "")})
+
+    return {"summary": ann.get("summary", ""), "discrepancies": ann.get("discrepancies", []),
+            "groups": groups, "comments": comments}, warnings
+
+
+def render_page(path, open_browser):
+    with open(os.path.join(path, "map.json")) as f:
+        data = json.load(f)
+    ann, warnings = load_annotations(path, data["files"])
+    data["ann"] = ann
+    payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    page = os.path.join(path, "index.html")
+    with open(page, "w") as f:
+        f.write(PAGE.replace("__TITLE__", html.escape(data["title"])).replace("__DATA__", payload))
+    for w in warnings:
+        print(f"!!! {w}")
+    print(f"страница: {page}")
+    if open_browser and shutil.which("xdg-open"):
+        subprocess.Popen(["xdg-open", page], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("target", nargs="?", help="номер MR, диапазон A...B / A..B или ветка")
+    p.add_argument("--remote", default="origin")
+    p.add_argument("--base", help="база вместо ветки по умолчанию remote")
+    p.add_argument("-M", "--renames", type=int, default=30,
+                   help="порог сходства для переименований, %% (по умолчанию 30)")
+    p.add_argument("--min-lines", type=int, default=3,
+                   help="перенесённые блоки короче этого не выводятся (по умолчанию 3)")
+    p.add_argument("--html", action="store_true", help="собрать страницу без комментариев и открыть")
+    p.add_argument("--prepare", metavar="DIR", help="сложить в DIR данные для страницы и дифф для агента")
+    p.add_argument("--render", metavar="DIR", help="собрать страницу из DIR (с annotations.json, если есть)")
+    p.add_argument("--no-open", action="store_true", help="не открывать страницу в браузере")
+    args = p.parse_args()
+
+    if args.render:
+        render_page(args.render, not args.no_open)
+        return
+    if not args.target:
+        p.error("нужен номер MR, диапазон или ветка")
+
+    os.chdir(out("rev-parse", "--show-toplevel"))
+    old, head, title = resolve(args.target, args.remote, args.base)
+    items = entries(old, head, args.renames)
+    if not items:
+        print(f"{title}: изменений нет")
+        return
+
+    by_old = {e.old: e for e in items if e.old}
+    by_new = {e.new: e for e in items if e.new}
+    olds, news = moved_lines(old, head, args.renames, by_old, by_new)
+    pairs = blocks(olds, news, args.min_lines)
+    has_difft = shutil.which("difft") is not None
+    groups = classify(items, old, head, has_difft)
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        render(title, old, head, items, olds, news, pairs, groups, has_difft, args.min_lines)
+    card = buf.getvalue()
+    print(card, end="")
+
+    path = args.prepare
+    if args.html and not path:
+        name = re.sub(r"[^\w.-]+", "_", f"{os.path.basename(os.getcwd())}-{args.target}")
+        path = os.path.join(tempfile.gettempdir(), "agent-diff", name)
+    if path:
+        path = os.path.abspath(path)
+        prepare(path, args.target, title, old, head, items, groups, olds, news, pairs, card, args.renames)
+        print(f"\nданные: {path}/map.json\nдифф для агента: {path}/read.diff\n"
+              f"дифф механики и удалённых: {path}/other.diff\nописание и коммиты: {path}/mr.md")
+    if args.html:
+        render_page(path, not args.no_open)
+
+
+PAGE = r'''<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" media="screen and (prefers-color-scheme: light)">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" media="screen and (prefers-color-scheme: dark)">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/diff2html@3.4.56/bundles/css/diff2html.min.css">
+<script src="https://cdn.jsdelivr.net/npm/diff2html@3.4.56/bundles/js/diff2html-ui.min.js"></script>
+<style>
+:root { --bg: #fff; --fg: #1f2328; --muted: #656d76; --line: #d0d7de; --panel: #f6f8fa;
+        --moved: rgba(130, 80, 223, .22); --cmt: #fff8c5; --cmt-edge: #d4a72c; --accent: #0969da; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --line: #30363d; --panel: #161b22;
+          --moved: rgba(163, 113, 247, .28); --cmt: #3b2e0a; --cmt-edge: #9e6a03; --accent: #4493f8; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+       font: 14px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1800px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+h2 { font-size: 17px; margin: 32px 0 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+.meta, .muted { color: var(--muted); }
+.summary { font-size: 15px; margin: 12px 0; max-width: 1000px; }
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 12px 0; }
+.box h3 { font-size: 14px; margin: 0 0 4px; }
+.box ul, .box ol { margin: 0; padding-left: 20px; }
+.toolbar { position: sticky; top: 0; z-index: 20; background: var(--bg); padding: 8px 0;
+           border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+button { font: inherit; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px;
+         background: var(--panel); color: var(--fg); cursor: pointer; }
+a { color: var(--accent); text-decoration: none; }
+pre.card { overflow-x: auto; font-size: 12px; }
+details.file { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; }
+details.file > summary { cursor: pointer; padding: 6px 10px; background: var(--panel); border-radius: 6px;
+                         display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+details.file[open] > summary { border-bottom: 1px solid var(--line); border-radius: 6px 6px 0 0; }
+details.file.viewed > summary { opacity: .55; }
+.path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; word-break: break-all; }
+.stat { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); }
+.badge { font-size: 11px; padding: 0 6px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
+.badge.read { color: var(--accent); border-color: var(--accent); }
+.badge.differs { color: #bc4c00; border-color: #bc4c00; }
+.note { color: var(--muted); }
+.viewed-box { margin-left: auto; font-size: 12px; color: var(--muted); }
+.file-cmts { padding: 6px 10px; }
+.diff .d2h-file-header { display: none; }
+.diff .d2h-file-wrapper { border: 0; margin: 0; border-radius: 0; }
+td.mv, tr.mv td { background: var(--moved) !important; }
+tr.cmt-row td { background: var(--cmt); border-left: 3px solid var(--cmt-edge); padding: 6px 10px; }
+/* Таблица шире панели из-за длинных строк кода: текст держится в ширине панели и у её левого края */
+.cmt-body { position: sticky; left: 4.5em; margin-left: 4.5em; white-space: normal; color: var(--fg);
+            font: 13px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; }
+tr.cmt-row.ghost td { visibility: hidden; }
+.cmt-file { background: var(--cmt); border-left: 3px solid var(--cmt-edge); padding: 6px 10px; margin: 4px 0; }
+code { font-family: ui-monospace, monospace; font-size: 12px; background: var(--panel);
+       padding: 0 4px; border-radius: 4px; border: 1px solid var(--line); }
+.legend span { display: inline-block; padding: 0 6px; border-radius: 4px; margin-right: 6px; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const D = JSON.parse(document.getElementById('data').textContent);
+const A = D.ann;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const fmt = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+const label = f => f.old && f.new && f.old !== f.new ? `${f.old} → ${f.new}` : (f.new || f.old);
+const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
+const viewedKey = i => `agent-diff:${D.head}:${D.files[i].new || D.files[i].old}`;
+
+const ROLE = {read: 'читать', same: 'то же самое', differs: 'отличается'};
+const CATEGORY = {
+  renamed: 'Переименованы без правок', copied: 'Скопированы без правок',
+  whitespace: 'Только пробелы и пустые строки', formatting: 'Только форматирование (difftastic)',
+  moved: 'Только перенос кода', deleted: 'Удалены', binary: 'Бинарные', read: 'Остальное',
+};
+
+function stat(f) {
+  let s = `+${f.add} −${f.del}`;
+  if (f.moved_add || f.moved_del) s += ` · перенесено +${f.moved_add} −${f.moved_del}`;
+  if (f.status === 'A') s += ' · новый';
+  if (f.status === 'R' && f.old !== f.new) s += ` · переименован, ${f.sim}%`;
+  return s;
+}
+
+function fileBlock(i, role, note, open) {
+  const f = D.files[i];
+  const d = document.createElement('details');
+  d.className = 'file';
+  d.id = `f${i}`;
+  const viewed = store(viewedKey(i)) === '1';
+  if (viewed) d.classList.add('viewed');
+  d.open = open && !viewed;
+  d.innerHTML = `<summary><span class="path">${esc(label(f))}</span><span class="stat">${esc(stat(f))}</span>`
+    + (role ? `<span class="badge ${role}">${ROLE[role] || esc(role)}</span>` : '')
+    + (note ? `<span class="note">${fmt(note)}</span>` : '')
+    + `<label class="viewed-box" onclick="event.stopPropagation()"><input type="checkbox" ${viewed ? 'checked' : ''}> просмотрен</label></summary>`
+    + `<div class="file-cmts"></div><div class="diff"></div>`;
+  d.querySelector('.viewed-box input').addEventListener('change', e => {
+    store(viewedKey(i), e.target.checked ? '1' : '0');
+    d.classList.toggle('viewed', e.target.checked);
+    if (e.target.checked) d.open = false;
+  });
+  const general = A.comments.filter(c => c.file === i && c.line === null);
+  const fc = d.querySelector('.file-cmts');
+  if (general.length) fc.innerHTML = general.map(c => `<div class="cmt-file">${fmt(c.text)}</div>`).join('');
+  else fc.remove();
+  const draw = () => { if (!d.dataset.drawn) { d.dataset.drawn = '1'; drawDiff(i, d.querySelector('.diff')); } };
+  d.addEventListener('toggle', () => d.open && draw());
+  if (d.open) requestAnimationFrame(draw);
+  return d;
+}
+
+function movedTitle(side, path, n) {
+  for (const p of D.pairs) {
+    if (side === 'old' && p.from === path && p.from_start <= n && n <= p.from_end)
+      return `перенесено в ${p.to}:${p.to_start}–${p.to_end}`;
+    if (side === 'new' && p.to === path && p.to_start <= n && n <= p.to_end)
+      return `перенесено из ${p.from}:${p.from_start}–${p.from_end}`;
+  }
+  return side === 'old' ? 'перенесено (строка ушла в другое место)' : 'перенесено (строка пришла из другого места)';
+}
+
+function drawDiff(i, el) {
+  const f = D.files[i];
+  if (!f.patch || !f.patch.includes('@@')) {
+    el.innerHTML = `<div class="file-cmts muted">${f.binary ? 'бинарный файл' : 'текст не изменился'}</div>`;
+    return;
+  }
+  const ui = new Diff2HtmlUI(el, f.patch, {
+    outputFormat: 'side-by-side', drawFileList: false, matching: 'lines', diffStyle: 'word',
+    highlight: true, colorScheme: 'auto', fileContentToggle: false, stickyFileHeaders: false,
+    synchronisedScroll: true,
+  });
+  ui.draw();
+  ui.highlightCode();
+  decorate(i, el);
+}
+
+function decorate(i, el) {
+  const f = D.files[i];
+  const sides = el.querySelectorAll('.d2h-file-side-diff');
+  if (sides.length < 2) return;
+  const L = [...sides[0].querySelectorAll('tbody tr')];
+  const R = [...sides[1].querySelectorAll('tbody tr')];
+  const num = tr => {
+    const td = tr.querySelector('.d2h-code-side-linenumber');
+    const n = td ? parseInt(td.textContent.trim(), 10) : NaN;
+    return isNaN(n) ? null : n;
+  };
+  const mo = new Set(f.moved_old), mn = new Set(f.moved_new);
+  L.forEach(tr => {
+    const n = num(tr);
+    if (n !== null && mo.has(n) && tr.querySelector('.d2h-del')) { tr.classList.add('mv'); tr.title = movedTitle('old', f.old, n); }
+  });
+  R.forEach(tr => {
+    const n = num(tr);
+    if (n !== null && mn.has(n) && tr.querySelector('.d2h-ins')) { tr.classList.add('mv'); tr.title = movedTitle('new', f.new, n); }
+  });
+  const row = (text, ghost) => {
+    const tr = document.createElement('tr');
+    tr.className = 'cmt-row' + (ghost ? ' ghost' : '');
+    tr.innerHTML = `<td colspan="2"><div class="cmt-body">💬 ${fmt(text)}</div></td>`;
+    return tr;
+  };
+  // С конца: вставка после той же строки иначе перевернула бы порядок комментариев
+  const own = A.comments.filter(c => c.file === i && c.line !== null).reverse();
+  for (const c of own) {
+    const rows = c.side === 'old' ? L : R;
+    const idx = rows.findIndex(tr => num(tr) === c.line && !tr.querySelector('.d2h-info'));
+    if (idx < 0) continue;
+    // Невидимая копия на другой стороне держит строки обеих таблиц на одной высоте
+    L[idx].after(row(c.text, c.side !== 'old'));
+    R[idx].after(row(c.text, c.side === 'old'));
+  }
+  // Обе панели одной ширины, поэтому текст и его невидимая копия переносятся одинаково
+  const width = Math.max(200, sides[0].clientWidth - 90);
+  el.querySelectorAll('.cmt-body').forEach(b => { b.style.maxWidth = `${width}px`; });
+}
+
+function build() {
+  const app = document.getElementById('app');
+  const total = D.files.reduce((s, f) => [s[0] + f.add, s[1] + f.del], [0, 0]);
+  let h = `<h1>${esc(D.title)}</h1><div class="meta">${esc(D.repo)} · ${D.old.slice(0, 10)}..${D.head.slice(0, 10)}`
+    + ` · файлов ${D.files.length}, +${total[0]} −${total[1]}</div>`;
+  if (A.summary) h += `<div class="summary">${fmt(A.summary)}</div>`;
+  if (A.discrepancies && A.discrepancies.length)
+    h += `<div class="box"><h3>Расхождения с описанием MR</h3><ul>${A.discrepancies.map(x => `<li>${fmt(x)}</li>`).join('')}</ul></div>`;
+  h += `<div class="box"><h3>Порядок чтения</h3><ol>${A.groups.map((g, k) =>
+    `<li><a href="#g${k}">${esc(g.title)}</a> <span class="muted">(${g.files.length})</span></li>`).join('')}`
+    + `<li><a href="#mech">Механика</a></li></ol></div>`;
+  h += `<details class="box"><summary>Механическая карта (git, difftastic)</summary><pre class="card">${esc(D.card)}</pre></details>`;
+  app.innerHTML = h;
+
+  const bar = document.createElement('div');
+  bar.className = 'toolbar';
+  bar.innerHTML = `<button data-a="open">Развернуть всё</button><button data-a="close">Свернуть всё</button>`
+    + `<span class="legend muted"><span style="background:var(--moved)">перенесено</span>`
+    + `<span style="background:var(--cmt)">💬 комментарий агента</span></span>`;
+  bar.addEventListener('click', e => {
+    const a = e.target.dataset.a;
+    if (a) document.querySelectorAll('details.file').forEach(d => { d.open = a === 'open'; });
+  });
+  app.appendChild(bar);
+
+  const placed = new Set();
+  A.groups.forEach((g, k) => {
+    const sec = document.createElement('section');
+    sec.id = `g${k}`;
+    sec.innerHTML = `<h2>${k + 1}. ${esc(g.title)}</h2>` + (g.description ? `<div class="summary">${fmt(g.description)}</div>` : '');
+    g.files.forEach(x => { placed.add(x.file); sec.appendChild(fileBlock(x.file, x.role, x.note, x.role !== 'same')); });
+    app.appendChild(sec);
+  });
+
+  const mech = document.createElement('section');
+  mech.id = 'mech';
+  mech.innerHTML = '<h2>Механика — свёрнуто</h2>';
+  for (const [key, title] of Object.entries(CATEGORY)) {
+    const ids = D.files.map((f, i) => i).filter(i => !placed.has(i) && D.files[i].category === key);
+    if (!ids.length) continue;
+    const h3 = document.createElement('h3');
+    h3.textContent = `${title} (${ids.length})`;
+    mech.appendChild(h3);
+    ids.forEach(i => mech.appendChild(fileBlock(i, null, null, false)));
+  }
+  app.appendChild(mech);
+}
+
+build();
+</script>
+</body>
+</html>
+'''
+
+
+def render(title, old, head, items, olds, news, pairs, groups, has_difft, min_lines):
+    total_add = sum(e.add for e in items)
+    total_del = sum(e.dele for e in items)
+    print(f"{title}")
+    print(f"{old[:10]}..{head[:10]} — файлов {len(items)}, +{total_add} −{total_del}, "
+          f"из них перенесено +{len(news)} −{len(olds)}")
+    if not has_difft:
+        print("difft не найден — проверка «только форматирование» пропущена")
+
+    def section(key, header, fmt):
+        if groups[key]:
+            print(f"\n{header} ({len(groups[key])})")
+            for e in groups[key]:
+                print(f"  {fmt(e)}")
+
+    section("renamed", "ПЕРЕИМЕНОВАНЫ БЕЗ ПРАВОК — смотреть не нужно", lambda e: e.label())
+    section("copied", "СКОПИРОВАНЫ БЕЗ ПРАВОК", lambda e: e.label())
+    section("whitespace", "ТОЛЬКО ПРОБЕЛЫ И ПУСТЫЕ СТРОКИ", lambda e: f"{e.label()}  {stat(e)}")
+    section("formatting", "ТОЛЬКО ФОРМАТИРОВАНИЕ — синтаксис не изменился (difftastic)",
+            lambda e: f"{e.label()}  {stat(e)}")
+    section("moved", "ТОЛЬКО ПЕРЕНОС КОДА — все изменённые строки перенесены",
+            lambda e: f"{e.label()}  {stat(e)}")
+
+    if pairs:
+        print(f"\nПЕРЕНЕСЁННЫЕ БЛОКИ ({len(pairs)}), от {min_lines} строк, отступ не учитывается")
+        for a, a1, a2, b, b1, b2, n in pairs:
+            where = f"{b}:{b1}–{b2}" if b != a else f":{b1}–{b2}"
+            print(f"  {a}:{a1}–{a2} → {where}  ({n} стр.)")
+
+    section("binary", "БИНАРНЫЕ", lambda e: e.label())
+    section("deleted", "УДАЛЕНЫ", lambda e: f"{e.label()}  {stat(e)}")
+
+    def read(e):
+        mark = ""
+        if e.status == "A":
+            mark = "  [новый]"
+        elif e.status in "RC":
+            mark = f"  [{'переименован' if e.status == 'R' else 'скопирован'}, сходство {e.sim}%]"
+        return f"{e.label()}  {stat(e)}{mark}"
+
+    section("read", "ОСТАЛЬНОЕ — читать", read)
+
+
+if __name__ == "__main__":
+    main()

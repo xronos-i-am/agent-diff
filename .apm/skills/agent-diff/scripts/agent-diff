@@ -10,6 +10,8 @@
 
   agent-diff 123 --prepare DIR  данные страницы и дифф с номерами строк для агента
   agent-diff --render DIR       страница из DIR с комментариями агента (DIR/annotations.json)
+  agent-diff --serve DIR        та же страница с сервера: выделенный фрагмент уходит агенту
+  agent-diff --watch DIR        фрагменты со страницы, которые агент ещё не получил
 
 Механика посчитана git и difftastic, а не пересказана; комментарии агента на странице помечены.
 """
@@ -335,6 +337,10 @@ def numbered(patch):
     return "\n".join(rows)
 
 
+NUMBERED_HEADER = ("# Перед строкой два столбца номеров: левый — в старой версии файла, правый — в новой.\n"
+                   "# У добавленной строки заполнен только правый, у удалённой — только левый.\n\n")
+
+
 def prepare(path, target, title, old, head, items, groups, olds, news, pairs, card, renames):
     os.makedirs(path, exist_ok=True)
     category = {id(e): k for k, es in groups.items() for e in es}
@@ -367,10 +373,9 @@ def prepare(path, target, title, old, head, items, groups, olds, news, pairs, ca
     }
     with open(os.path.join(path, "map.json"), "w") as f:
         json.dump(data, f, ensure_ascii=False)
-    with open(os.path.join(path, "read.diff"), "w") as f:
-        f.write("\n".join(reading))
-    with open(os.path.join(path, "other.diff"), "w") as f:
-        f.write("\n".join(other))
+    for name, chunks in (("read.diff", reading), ("other.diff", other)):
+        with open(os.path.join(path, name), "w") as f:
+            f.write(NUMBERED_HEADER + "\n".join(chunks))
     with open(os.path.join(path, "mr.md"), "w") as f:
         desc = mr_description(target) if target else ""
         f.write(f"# Описание MR\n\n{desc or '(нет)'}\n\n# Коммиты\n\n")
@@ -444,21 +449,131 @@ def load_annotations(path, files):
             "groups": groups, "comments": comments}, warnings
 
 
-def render_page(path, open_browser):
+def build_page(path):
     with open(os.path.join(path, "map.json")) as f:
         data = json.load(f)
     ann, warnings = load_annotations(path, data["files"])
     data["ann"] = ann
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    return PAGE.replace("__TITLE__", html.escape(data["title"])).replace("__DATA__", payload), warnings
+
+
+def open_window(url):
+    """Окно Chrome без вкладок и адресной строки, а без Chrome — браузер по умолчанию."""
+    chrome = next((b for b in ("google-chrome", "chromium", "chromium-browser") if shutil.which(b)), None)
+    cmd = [chrome, f"--app={url}"] if chrome else ["xdg-open", url] if shutil.which("xdg-open") else None
+    if cmd is None:
+        print("нет ни Chrome, ни xdg-open — откройте адрес вручную")
+        return
+    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def render_page(path, open_browser):
+    page_html, warnings = build_page(path)
     page = os.path.join(path, "index.html")
     with open(page, "w") as f:
-        f.write(PAGE.replace("__TITLE__", html.escape(data["title"])).replace("__DATA__", payload))
+        f.write(page_html)
     for w in warnings:
         print(f"!!! {w}")
     print(f"страница: {page}")
-    if open_browser and shutil.which("xdg-open"):
-        subprocess.Popen(["xdg-open", page], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+    if open_browser:
+        open_window(f"file://{os.path.abspath(page)}")
+
+
+def serve(path, open_browser, port):
+    """Отдаёт страницу и принимает фрагменты с комментарием в feedback.jsonl."""
+    import http.server
+    import secrets
+    import threading
+
+    # Любой сайт в браузере может слать запросы на 127.0.0.1: без токена в адресе сервер не отвечает
+    token = secrets.token_urlsafe(16)
+    feedback = os.path.join(path, "feedback.jsonl")
+    lock = threading.Lock()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, code, body, ctype):
+            data = body.encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            if self.path != f"/{token}/":
+                return self.reply(404, "нет такой страницы", "text/plain; charset=utf-8")
+            # Страница собирается заново на каждый запрос: правка аннотации видна после обновления
+            page_html, _ = build_page(path)
+            self.reply(200, page_html, "text/html; charset=utf-8")
+
+        def do_POST(self):
+            # application/json с чужого сайта браузер шлёт только после preflight, а на него сервер не отвечает
+            if self.path != f"/{token}/note" or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.reply(404, "нет такого адреса", "text/plain; charset=utf-8")
+            note = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            with lock:
+                count = 0
+                if os.path.exists(feedback):
+                    with open(feedback) as f:
+                        count = sum(1 for _ in f)
+                record = {"id": count + 1, **{k: note.get(k) for k in ("path", "side", "start", "end", "code", "text")}}
+                with open(feedback, "a") as f:
+                    f.write(json.dumps(record, ensure_ascii=False) + "\n")
+            self.reply(200, json.dumps({"id": record["id"]}), "application/json")
+
+    # Фоновый процесс пишет вывод в файл блоками: без построчного сброса агент не увидит строк, пока сервер жив
+    sys.stdout.reconfigure(line_buffering=True)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    url = f"http://127.0.0.1:{srv.server_port}/{token}/"
+    with open(os.path.join(path, "server.url"), "w") as f:
+        f.write(url + "\n")
+    _, warnings = build_page(path)
+    for w in warnings:
+        print(f"!!! {w}")
+    print(f"страница: {url}", flush=True)
+    if open_browser:
+        open_window(url)
+    srv.serve_forever()
+
+
+# Длинный фрагмент целиком лежит в feedback.jsonl: в уведомлении агенту хватает начала
+WATCH_CODE_LINES = 40
+
+
+def watch(path):
+    """Печатает фрагменты, которые агент ещё не получил, и ждёт новых; доставленное помнит в delivered."""
+    import time
+
+    feedback = os.path.join(path, "feedback.jsonl")
+    delivered = os.path.join(path, "delivered")
+    seen = 0
+    if os.path.exists(delivered):
+        with open(delivered) as f:
+            seen = int(f.read().strip() or 0)
+    while True:
+        if os.path.exists(feedback):
+            with open(feedback) as f:
+                records = [json.loads(line) for line in f if line.strip()]
+            for r in records:
+                if r["id"] <= seen:
+                    continue
+                lines = (r.get("code") or "").split("\n")
+                where = f"{r.get('side')}:{r.get('start')}" + (f"–{r.get('end')}" if r.get("end") != r.get("start") else "")
+                out_ = [f"◆ agent-diff #{r['id']} · {r.get('path')} {where}"]
+                out_ += [f"  │ {line}" for line in lines[:WATCH_CODE_LINES]]
+                if len(lines) > WATCH_CODE_LINES:
+                    out_.append(f"  │ … ещё {len(lines) - WATCH_CODE_LINES} строк — #{r['id']} в {feedback}")
+                out_.append(f"  комментарий: {r.get('text')}")
+                print("\n".join(out_), flush=True)
+                seen = r["id"]
+                with open(delivered, "w") as f:
+                    f.write(str(seen))
+        time.sleep(0.5)
 
 
 def main():
@@ -473,11 +588,20 @@ def main():
     p.add_argument("--html", action="store_true", help="собрать страницу без комментариев и открыть")
     p.add_argument("--prepare", metavar="DIR", help="сложить в DIR данные для страницы и дифф для агента")
     p.add_argument("--render", metavar="DIR", help="собрать страницу из DIR (с annotations.json, если есть)")
+    p.add_argument("--serve", metavar="DIR", help="отдавать страницу из DIR и принимать фрагменты для агента")
+    p.add_argument("--port", type=int, default=0, help="порт для --serve (по умолчанию свободный)")
+    p.add_argument("--watch", metavar="DIR", help="печатать фрагменты из DIR, которые агент ещё не получил, и ждать новых")
     p.add_argument("--no-open", action="store_true", help="не открывать страницу в браузере")
     args = p.parse_args()
 
     if args.render:
         render_page(args.render, not args.no_open)
+        return
+    if args.serve:
+        serve(os.path.abspath(args.serve), not args.no_open, args.port)
+        return
+    if args.watch:
+        watch(os.path.abspath(args.watch))
         return
     if not args.target:
         p.error("нужен номер MR, диапазон или ветка")
@@ -527,10 +651,12 @@ PAGE = r'''<!doctype html>
 <script src="https://cdn.jsdelivr.net/npm/diff2html@3.4.56/bundles/js/diff2html-ui.min.js"></script>
 <style>
 :root { --bg: #fff; --fg: #1f2328; --muted: #656d76; --line: #d0d7de; --panel: #f6f8fa;
-        --moved: rgba(130, 80, 223, .22); --cmt: #fff8c5; --cmt-edge: #d4a72c; --accent: #0969da; }
+        --moved: rgba(130, 80, 223, .22); --cmt: #fff8c5; --cmt-edge: #d4a72c; --accent: #0969da;
+        --sent: rgba(9, 105, 218, .12); }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --line: #30363d; --panel: #161b22;
-          --moved: rgba(163, 113, 247, .28); --cmt: #3b2e0a; --cmt-edge: #9e6a03; --accent: #4493f8; }
+          --moved: rgba(163, 113, 247, .28); --cmt: #3b2e0a; --cmt-edge: #9e6a03; --accent: #4493f8;
+          --sent: rgba(68, 147, 248, .16); }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg);
@@ -574,10 +700,31 @@ tr.cmt-row.ghost td { visibility: hidden; }
 code { font-family: ui-monospace, monospace; font-size: 12px; background: var(--panel);
        padding: 0 4px; border-radius: 4px; border: 1px solid var(--line); }
 .legend span { display: inline-block; padding: 0 6px; border-radius: 4px; margin-right: 6px; }
+tr.sent-row td { background: var(--sent); border-left: 3px solid var(--accent); padding: 6px 10px; }
+tr.picked td { background: var(--sent) !important; }
+#ask-btn { position: absolute; z-index: 30; display: none; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
+#ask { position: absolute; z-index: 31; display: none; width: min(560px, calc(100vw - 32px));
+       background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px;
+       box-shadow: 0 4px 16px rgba(0, 0, 0, .3); }
+#ask .where { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+#ask pre { max-height: 160px; overflow: auto; margin: 0 0 8px; font-size: 12px; background: var(--panel);
+           border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+#ask textarea { width: 100%; min-height: 70px; font: inherit; color: var(--fg); background: var(--bg);
+                border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+#ask .actions { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+#ask .hint { margin-left: auto; font-size: 12px; color: var(--muted); }
+#toast { position: fixed; bottom: 16px; right: 16px; z-index: 40; display: none; background: var(--panel);
+         border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
 </style>
 </head>
 <body>
 <main id="app"></main>
+<button id="ask-btn">💬 агенту</button>
+<div id="ask"><div class="where"></div><pre></pre>
+<textarea placeholder="Комментарий к фрагменту"></textarea>
+<div class="actions"><button data-a="send"></button><button data-a="cancel">Отмена</button>
+<span class="hint">Ctrl+Enter — отправить, Esc — отмена</span></div></div>
+<div id="toast"></div>
 <script id="data" type="application/json">__DATA__</script>
 <script>
 const D = JSON.parse(document.getElementById('data').textContent);
@@ -657,17 +804,36 @@ function drawDiff(i, el) {
   decorate(i, el);
 }
 
+function lineNum(tr) {
+  if (tr.classList.contains('cmt-row') || tr.querySelector('.d2h-info')) return null;
+  const td = tr.querySelector('.d2h-code-side-linenumber');
+  const n = td ? parseInt(td.textContent.trim(), 10) : NaN;
+  return isNaN(n) ? null : n;
+}
+
+// Строка под строкой диффа; невидимая копия на другой стороне держит строки обеих таблиц на одной высоте
+function addRow(tr, other, inner, cls) {
+  const make = ghost => {
+    const r = document.createElement('tr');
+    r.className = `cmt-row ${cls}` + (ghost ? ' ghost' : '');
+    r.innerHTML = `<td colspan="2"><div class="cmt-body">${inner}</div></td>`;
+    return r;
+  };
+  tr.after(make(false));
+  other.after(make(true));
+  // Обе панели одной ширины, поэтому текст и его невидимая копия переносятся одинаково
+  const pane = tr.closest('.d2h-file-side-diff');
+  const width = Math.max(200, pane.clientWidth - 90);
+  tr.closest('.d2h-files-diff').querySelectorAll('.cmt-body').forEach(b => { b.style.maxWidth = `${width}px`; });
+}
+
 function decorate(i, el) {
   const f = D.files[i];
   const sides = el.querySelectorAll('.d2h-file-side-diff');
   if (sides.length < 2) return;
   const L = [...sides[0].querySelectorAll('tbody tr')];
   const R = [...sides[1].querySelectorAll('tbody tr')];
-  const num = tr => {
-    const td = tr.querySelector('.d2h-code-side-linenumber');
-    const n = td ? parseInt(td.textContent.trim(), 10) : NaN;
-    return isNaN(n) ? null : n;
-  };
+  const num = lineNum;
   const mo = new Set(f.moved_old), mn = new Set(f.moved_new);
   L.forEach(tr => {
     const n = num(tr);
@@ -677,26 +843,131 @@ function decorate(i, el) {
     const n = num(tr);
     if (n !== null && mn.has(n) && tr.querySelector('.d2h-ins')) { tr.classList.add('mv'); tr.title = movedTitle('new', f.new, n); }
   });
-  const row = (text, ghost) => {
-    const tr = document.createElement('tr');
-    tr.className = 'cmt-row' + (ghost ? ' ghost' : '');
-    tr.innerHTML = `<td colspan="2"><div class="cmt-body">💬 ${fmt(text)}</div></td>`;
-    return tr;
-  };
   // С конца: вставка после той же строки иначе перевернула бы порядок комментариев
   const own = A.comments.filter(c => c.file === i && c.line !== null).reverse();
   for (const c of own) {
     const rows = c.side === 'old' ? L : R;
-    const idx = rows.findIndex(tr => num(tr) === c.line && !tr.querySelector('.d2h-info'));
+    const idx = rows.findIndex(tr => num(tr) === c.line);
     if (idx < 0) continue;
-    // Невидимая копия на другой стороне держит строки обеих таблиц на одной высоте
-    L[idx].after(row(c.text, c.side !== 'old'));
-    R[idx].after(row(c.text, c.side === 'old'));
+    const [mine, other] = c.side === 'old' ? [L[idx], R[idx]] : [R[idx], L[idx]];
+    addRow(mine, other, `💬 ${fmt(c.text)}`, 'agent');
   }
-  // Обе панели одной ширины, поэтому текст и его невидимая копия переносятся одинаково
-  const width = Math.max(200, sides[0].clientWidth - 90);
-  el.querySelectorAll('.cmt-body').forEach(b => { b.style.maxWidth = `${width}px`; });
 }
+
+// Выделение в панели диффа → фрагмент с привязкой к файлу, стороне и строкам
+const SERVED = location.protocol.startsWith('http');
+const askBtn = document.getElementById('ask-btn');
+const ask = document.getElementById('ask');
+const toast = document.getElementById('toast');
+let picked = null;
+
+function showToast(text) {
+  toast.textContent = text;
+  toast.style.display = 'block';
+  clearTimeout(showToast.t);
+  showToast.t = setTimeout(() => { toast.style.display = 'none'; }, 3000);
+}
+
+function pick() {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed) return null;
+  const el = n => (n.nodeType === 1 ? n : n.parentElement);
+  const a = el(sel.anchorNode).closest('tr'), b = el(sel.focusNode).closest('tr');
+  const pane = a && a.closest('.d2h-file-side-diff');
+  if (!pane || !b || b.closest('.d2h-file-side-diff') !== pane) return null;
+  const block = pane.closest('details.file');
+  const panes = [...block.querySelectorAll('.d2h-file-side-diff')];
+  const sideIdx = panes.indexOf(pane);
+  const all = [...pane.querySelectorAll('tbody tr')];
+  const [i1, i2] = [all.indexOf(a), all.indexOf(b)].sort((x, y) => x - y);
+  const rows = all.slice(i1, i2 + 1).filter(tr => lineNum(tr) !== null);
+  if (!rows.length) return null;
+  const f = D.files[+block.id.slice(1)];
+  const side = sideIdx === 0 ? 'old' : 'new';
+  return {
+    path: side === 'old' ? (f.old || f.new) : (f.new || f.old), side,
+    start: lineNum(rows[0]), end: lineNum(rows[rows.length - 1]),
+    code: rows.map(tr => (tr.querySelector('.d2h-code-line-ctn') || {}).textContent || '').join('\n'),
+    rows, other: panes[1 - sideIdx], all,
+  };
+}
+
+function where(p) { return `${p.path} ${p.side}:${p.start}${p.end !== p.start ? '–' + p.end : ''}`; }
+
+function closeAsk() {
+  ask.style.display = 'none';
+  askBtn.style.display = 'none';
+  if (picked) picked.rows.forEach(tr => tr.classList.remove('picked'));
+  picked = null;
+}
+
+document.addEventListener('mouseup', e => {
+  if (ask.contains(e.target) || e.target === askBtn) return;
+  setTimeout(() => {
+    const p = pick();
+    if (!p) { if (ask.style.display !== 'block') askBtn.style.display = 'none'; return; }
+    if (ask.style.display === 'block') return;
+    picked = p;
+    askBtn.style.left = `${e.pageX + 8}px`;
+    askBtn.style.top = `${e.pageY + 8}px`;
+    askBtn.style.display = 'block';
+  }, 0);
+});
+
+askBtn.addEventListener('click', () => {
+  if (!picked) return;
+  picked.rows.forEach(tr => tr.classList.add('picked'));
+  ask.querySelector('.where').textContent = where(picked);
+  ask.querySelector('pre').textContent = picked.code;
+  ask.querySelector('[data-a=send]').textContent = SERVED ? 'Отправить агенту' : 'Скопировать для агента';
+  ask.style.left = `${Math.min(parseInt(askBtn.style.left, 10), window.scrollX + document.documentElement.clientWidth - 580)}px`;
+  ask.style.top = askBtn.style.top;
+  askBtn.style.display = 'none';
+  ask.style.display = 'block';
+  ask.querySelector('textarea').value = '';
+  ask.querySelector('textarea').focus();
+});
+
+async function send() {
+  const text = ask.querySelector('textarea').value.trim();
+  if (!picked || !text) return;
+  const p = picked;
+  const note = {path: p.path, side: p.side, start: p.start, end: p.end, code: p.code, text};
+  let mark;
+  if (SERVED) {
+    try {
+      const r = await fetch('note', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(note)});
+      if (!r.ok) throw new Error(r.status);
+      mark = `📨 #${(await r.json()).id} отправлено агенту: ${esc(text)}`;
+    } catch (err) {
+      showToast(`Сервер не ответил (${err.message}) — закройте окно и откройте страницу заново`);
+      return;
+    }
+  } else {
+    const lang = (p.path.split('.').pop() || '');
+    const md = `${where(p)}\n\`\`\`${lang}\n${p.code}\n\`\`\`\n${text}`;
+    try { await navigator.clipboard.writeText(md); } catch (err) {
+      const t = document.createElement('textarea');
+      t.value = md; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
+    }
+    mark = `📋 скопировано для агента — вставьте в терминал: ${esc(text)}`;
+    showToast('Фрагмент с комментарием в буфере обмена');
+  }
+  const last = p.rows[p.rows.length - 1];
+  const other = [...p.other.querySelectorAll('tbody tr')][p.all.indexOf(last)];
+  addRow(last, other, mark, 'sent-row');
+  closeAsk();
+  window.getSelection().removeAllRanges();
+}
+
+ask.addEventListener('click', e => {
+  if (e.target.dataset.a === 'send') send();
+  if (e.target.dataset.a === 'cancel') closeAsk();
+});
+ask.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send();
+  if (e.key === 'Escape') closeAsk();
+});
 
 function build() {
   const app = document.getElementById('app');
@@ -716,7 +987,8 @@ function build() {
   bar.className = 'toolbar';
   bar.innerHTML = `<button data-a="open">Развернуть всё</button><button data-a="close">Свернуть всё</button>`
     + `<span class="legend muted"><span style="background:var(--moved)">перенесено</span>`
-    + `<span style="background:var(--cmt)">💬 комментарий агента</span></span>`;
+    + `<span style="background:var(--cmt)">💬 комментарий агента</span>`
+    + `<span style="background:var(--sent)">выделите строки — 💬 агенту</span></span>`;
   bar.addEventListener('click', e => {
     const a = e.target.dataset.a;
     if (a) document.querySelectorAll('details.file').forEach(d => { d.open = a === 'open'; });

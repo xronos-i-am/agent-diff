@@ -977,10 +977,11 @@ function build() {
   if (A.summary) h += `<div class="summary">${fmt(A.summary)}</div>`;
   if (A.discrepancies && A.discrepancies.length)
     h += `<div class="box"><h3>Расхождения с описанием MR</h3><ul>${A.discrepancies.map(x => `<li>${fmt(x)}</li>`).join('')}</ul></div>`;
+  const placed = new Set(A.groups.flatMap(g => g.files.map(x => x.file)));
+  const unplaced = D.files.map((f, i) => i).filter(i => !placed.has(i) && D.files[i].category in CATEGORY);
   h += `<div class="box"><h3>Порядок чтения</h3><ol>${A.groups.map((g, k) =>
     `<li><a href="#g${k}">${esc(g.title)}</a> <span class="muted">(${g.files.length})</span></li>`).join('')}`
-    + `<li><a href="#mech">Механика</a></li></ol></div>`;
-  h += `<details class="box"><summary>Механическая карта (git, difftastic)</summary><pre class="card">${esc(D.card)}</pre></details>`;
+    + (unplaced.length ? `<li><a href="#mech">Механика</a></li>` : '') + `</ol></div>`;
   app.innerHTML = h;
 
   const bar = document.createElement('div');
@@ -995,20 +996,21 @@ function build() {
   });
   app.appendChild(bar);
 
-  const placed = new Set();
   A.groups.forEach((g, k) => {
     const sec = document.createElement('section');
     sec.id = `g${k}`;
     sec.innerHTML = `<h2>${k + 1}. ${esc(g.title)}</h2>` + (g.description ? `<div class="summary">${fmt(g.description)}</div>` : '');
-    g.files.forEach(x => { placed.add(x.file); sec.appendChild(fileBlock(x.file, x.role, x.note, x.role !== 'same')); });
+    g.files.forEach(x => sec.appendChild(fileBlock(x.file, x.role, x.note, x.role !== 'same')));
     app.appendChild(sec);
   });
+
+  if (!unplaced.length) return;
 
   const mech = document.createElement('section');
   mech.id = 'mech';
   mech.innerHTML = '<h2>Механика — свёрнуто</h2>';
   for (const [key, title] of Object.entries(CATEGORY)) {
-    const ids = D.files.map((f, i) => i).filter(i => !placed.has(i) && D.files[i].category === key);
+    const ids = unplaced.filter(i => D.files[i].category === key);
     if (!ids.length) continue;
     const h3 = document.createElement('h3');
     h3.textContent = `${title} (${ids.length})`;

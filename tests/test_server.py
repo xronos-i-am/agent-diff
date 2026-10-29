@@ -17,7 +17,7 @@ import urllib.request
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
-from page import ann_version  # noqa: E402
+from page import data_version  # noqa: E402
 from server import (DELIVER_WAIT, EVENTS_WAIT, NO_AGENT_IDLE, TAB_TTL, WATCH_TTL, WINDOW_IDLE, listening,  # noqa: E402
                     pending_events, should_stop, wait_watch, write_reply)
 
@@ -124,30 +124,39 @@ class PendingEventsTest(unittest.TestCase):
             f.write(text)
 
     def test_nothing_new(self):
-        self.assertEqual(pending_events(self.dir, 0, ann_version(self.dir)), {})
+        self.assertEqual(pending_events(self.dir, 0, data_version(self.dir)), {})
 
     def test_replies_after_cursor(self):
         write_reply(self.dir, 1, "первый")
         write_reply(self.dir, 1, "второй")
-        ev = pending_events(self.dir, 1, ann_version(self.dir))
+        ev = pending_events(self.dir, 1, data_version(self.dir))
         self.assertEqual(ev, {"replies": [{"id": 1, "text": "второй"}], "cursor": 2})
 
     def test_unfinished_reply_line_waits(self):
         with open(os.path.join(self.dir, "replies.jsonl"), "w") as f:
             f.write('{"id": 1, "te')
-        self.assertEqual(pending_events(self.dir, 0, ann_version(self.dir)), {})
+        self.assertEqual(pending_events(self.dir, 0, data_version(self.dir)), {})
 
     def test_reply_to_unknown_fragment(self):
         with self.assertRaises(ValueError):
             write_reply(self.dir, 2, "ответ")
 
     def test_new_annotation(self):
-        old = ann_version(self.dir)
+        old = data_version(self.dir)
         self.write_ann('{"summary": "суть", "groups": []}')
         ev = pending_events(self.dir, 0, old)
-        self.assertEqual(ev["ann"]["summary"], "суть")
-        self.assertEqual(ev["ann_version"], ann_version(self.dir))
-        self.assertEqual(pending_events(self.dir, 0, ev["ann_version"]), {})
+        self.assertEqual(ev["data"]["ann"]["summary"], "суть")
+        self.assertEqual(ev["data"]["version"], data_version(self.dir))
+        self.assertEqual(pending_events(self.dir, 0, ev["data"]["version"]), {})
+
+    def test_known_files_come_as_keys(self):
+        with open(os.path.join(self.dir, "map.json"), "w") as f:
+            json.dump({"title": "t", "head": "h", "files": [
+                {"status": "M", "old": n, "new": n, "category": "read", "patch": ""} for n in ("a", "b")]}, f)
+        first = pending_events(self.dir, 0, "0")["data"]["files"]
+        self.assertEqual([f["new"] for f in first], ["a", "b"])
+        again = pending_events(self.dir, 0, "0", [first[0]["key"]])["data"]["files"]
+        self.assertEqual(again, [{"key": first[0]["key"]}, first[1]])
 
     def test_annotation_being_written_waits(self):
         self.write_ann('{"summary": ')
@@ -202,7 +211,7 @@ class ExchangeTest(unittest.TestCase):
         # Страница уже ждёт событий, когда агент отвечает
         threading.Timer(0.5, replier.communicate, ["чтобы `x` был задан"]).start()
         started = time.time()
-        ev = self.post("events", {"cursor": 0, "ann": ann_version(self.dir)})
+        ev = self.post("events", {"cursor": 0, "version": data_version(self.dir)})
         self.assertLess(time.time() - started, EVENTS_WAIT)
         self.assertEqual(ev, {"replies": [{"id": 1, "text": "чтобы `x` был задан"}], "cursor": 1})
         replier.wait(timeout=5)
@@ -229,6 +238,18 @@ class ExchangeTest(unittest.TestCase):
         self.assertNotIn("старый ответ", thread_block)
         self.assertNotIn("x = 1", thread_block)
         self.assertIn("комментарий: а если нет?", thread_block)
+
+    def test_reanalysis_and_snapshot_reach_agent(self):
+        note = {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x = 1", "text": "зачем?",
+                "snapshot": "0123456789abcdef"}
+        self.assertEqual(self.post("note", note)["id"], 1)
+        self.assertEqual(self.post("note", {"kind": "reanalyze"}), {"id": 2, "delivered": True})
+
+        self.server.send_signal(signal.SIGTERM)
+        self.server.wait(timeout=5)
+        out, _ = self.watch.communicate(timeout=5)
+        self.assertIn("◆ agent-diff #1 · a.py new:3 · снимок 0123456789\n", out)
+        self.assertIn("◆ agent-diff #2 · повторный анализ\n", out)
 
     def test_reply_to_unknown_fragment_fails(self):
         tool = os.path.join(SCRIPTS, "agent-diff")

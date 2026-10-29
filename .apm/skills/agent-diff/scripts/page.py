@@ -1,12 +1,15 @@
 """Страница MR: аннотация агента, привязанная к диффу, в шаблоне assets/page.html."""
 
+import hashlib
 import html
 import json
 import os
 import shutil
 import subprocess
 
-from patch import hunk_lines
+import live
+from patch import side_lines
+from prepare import LIVE
 
 PAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "assets", "page.html")
 # Свой профиль — свой процесс Chrome: окно уже запущенного Chrome флаги размера пропускает
@@ -29,10 +32,14 @@ def load_annotations(path, files):
     """Привязывает комментарии агента к файлам и строкам диффа; что не привязалось — в предупреждения."""
     ann_path = os.path.join(path, "annotations.json")
     ann = None
-    if os.path.exists(ann_path):
+    warnings = []
+    # Аннотация старше map.json описывает прошлый разбор: её строки на другом снимке, и пока агент
+    # пишет новую, страница показывает разбор без неё
+    if os.path.exists(ann_path) and os.path.getmtime(ann_path) < os.path.getmtime(os.path.join(path, "map.json")):
+        warnings.append("annotations.json от прошлого разбора — запиши аннотацию заново")
+    elif os.path.exists(ann_path):
         with open(ann_path) as f:
             ann = json.load(f)
-    warnings = []
     by_path = {}
     for i, f in enumerate(files):
         for p in (f["old"], f["new"]):
@@ -75,13 +82,7 @@ def load_annotations(path, files):
             continue
         side = "old" if c.get("side") == "old" else "new"
         if i not in lines:
-            o, n = set(), set()
-            for _, lo, ln, _ in hunk_lines(files[i]["patch"]):
-                if lo:
-                    o.add(lo)
-                if ln:
-                    n.add(ln)
-            lines[i] = {"old": o, "new": n}
+            lines[i] = side_lines(files[i]["patch"])
         line = c.get("line")
         if line is not None and line not in lines[i][side]:
             warnings.append(f"{p}:{line} ({side}) нет в диффе — комментарий ушёл в шапку файла")
@@ -115,24 +116,42 @@ def read_jsonl(path, name):
     return records
 
 
-def ann_version(path):
-    """Версия аннотации — время её правки: страница по ней узнаёт, что агент переписал annotations.json."""
-    try:
-        return str(os.stat(os.path.join(path, "annotations.json")).st_mtime_ns)
-    except OSError:
-        return "0"
+def data_version(path):
+    """Версия данных страницы — время правки разбора, живых данных и аннотации: по ней страница узнаёт,
+    что агент переписал annotations.json или разобрал заново, а сервер снял новый снимок."""
+    stamps = []
+    for name in ("map.json", LIVE, "annotations.json"):
+        try:
+            stamps.append(str(os.stat(os.path.join(path, name)).st_mtime_ns))
+        except OSError:
+            stamps.append("0")
+    return ":".join(stamps)
 
 
 def page_data(path):
-    """Данные страницы: карта, аннотация и переписка — фрагменты человека и ответы агента на них."""
-    version = ann_version(path)
+    """Данные страницы: карта, аннотация и переписка — фрагменты человека и ответы агента на них.
+
+    Рабочее дерево правили после разбора — карта и строки нового снимка, а у файла — строки, которых
+    не было в разобранном снимке (fresh). Ключ файла меняется только с ним: по ключу страница
+    перерисовывает только изменившиеся файлы."""
+    version = data_version(path)
     with open(os.path.join(path, "map.json")) as f:
-        data = json.load(f)
-    ann, warnings = load_annotations(path, data["files"])
+        m = json.load(f)
+    ann, warnings = load_annotations(path, m["files"])
+    cur = live.load(path, m.get("head"))
+    data = cur or m
+    cfg = m.get("live")
+    changes = live.interdiff(cfg, m["head"], data["head"]) if cur else {}
+    if cur:
+        ann = live.onto(ann, m["files"], data["files"], changes)
+    for f in data["files"]:
+        f["fresh"] = live.fresh(changes.get(f["new"], [])) if f["new"] else []
+        f["key"] = hashlib.sha1(json.dumps(f, sort_keys=True).encode()).hexdigest()[:16]
+    data["analyzed"] = m.get("head")
     data["ann"] = ann
-    data["ann_version"] = version
+    data["version"] = version
     # Переписка живёт в файлах каталога, а не на странице: после перезагрузки она снова на своих строках
-    data["notes"] = read_jsonl(path, "feedback.jsonl")
+    data["notes"] = [live.note_onto(n, cfg, data.get("head")) for n in read_jsonl(path, "feedback.jsonl")]
     data["replies"] = read_jsonl(path, "replies.jsonl")
     data["delivered"] = read_delivered(path)
     return data, warnings

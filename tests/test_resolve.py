@@ -305,6 +305,19 @@ class WorkTree(Base):
         # Настоящий индекс и рабочее дерево остались как были
         self.assertEqual(sh("git", "status", "--porcelain"), status)
 
+    def test_same_tree_gives_same_snapshot(self):
+        # Сервер по хешу снимка узнаёт, что рабочее дерево изменилось: время снимка в хеш не входит
+        write(self.work, "a.txt", "правка")
+        _, first, *_ = resolve.resolve(None, None, None)
+        # Второй снимок — будто позже: git берёт текущее время из этих переменных
+        later = "@2000000000 +0000"
+        with mock.patch.dict(os.environ, {"GIT_AUTHOR_DATE": later, "GIT_COMMITTER_DATE": later}):
+            _, second, *_ = resolve.resolve(None, None, None)
+        self.assertEqual(first, second)
+        write(self.work, "a.txt", "ещё правка")
+        _, third, *_ = resolve.resolve(None, None, None)
+        self.assertNotEqual(first, third)
+
     def test_branch_of_main_checkout_is_not_whole_history(self):
         # В основном чекауте на ветке feature — только незакоммиченное, без коммитов ветки
         sh("git", "checkout", "-q", "-b", "feature", "upstream/main")

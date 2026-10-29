@@ -142,8 +142,12 @@ def snapshot():
         tree = git("write-tree", env=env).stdout.strip()
     if tree == out("rev-parse", "HEAD^{tree}"):
         return head
-    return out("-c", "user.name=agent-diff", "-c", "user.email=agent-diff@localhost",
-               "commit-tree", tree, "-p", head, "-m", "незакоммиченные правки")
+    # Дата снимка — дата HEAD, а не текущая: те же правки дают тот же хеш, и сервер страницы по хешу
+    # узнаёт, что рабочее дерево изменилось
+    date = out("log", "-1", "--format=@%ct +0000", "HEAD")
+    env = {**os.environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
+    return git("-c", "user.name=agent-diff", "-c", "user.email=agent-diff@localhost",
+               "commit-tree", tree, "-p", head, "-m", "незакоммиченные правки", env=env).stdout.strip()
 
 
 def main_checkout_branch():

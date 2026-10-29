@@ -2,7 +2,8 @@
 
 import re
 
-HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)")
+# Начало и число строк ханка в старой и новой версии; без числа строк в ханке одна строка
+HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def hunk_lines(patch):
@@ -12,7 +13,7 @@ def hunk_lines(patch):
     for line in patch.split("\n"):
         m = HUNK.match(line)
         if m:
-            ol, nl, in_hunk = int(m[1]), int(m[2]), True
+            ol, nl, in_hunk = int(m[1]), int(m[3]), True
             yield "@", None, None, line
         elif line.startswith("diff --git "):
             in_hunk = False
@@ -29,6 +30,17 @@ def hunk_lines(patch):
             yield " ", ol, nl, line
             ol += 1
             nl += 1
+
+
+def side_lines(patch):
+    """Номера строк патча по сторонам: только на них страница ставит комментарий."""
+    lines = {"old": set(), "new": set()}
+    for _, lo, ln, _ in hunk_lines(patch):
+        if lo:
+            lines["old"].add(lo)
+        if ln:
+            lines["new"].add(ln)
+    return lines
 
 
 def numbered(patch):

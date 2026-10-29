@@ -1,0 +1,212 @@
+"""Правки рабочего дерева после разбора: перенос строк по диффу между снимками, серые строки
+и пересборка данных страницы на настоящем git."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import urllib.request
+from unittest import mock
+
+# __pycache__ рядом с модулями попал бы в установленный скилл
+sys.dont_write_bytecode = True
+SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
+sys.path.insert(0, SCRIPTS)
+import live  # noqa: E402
+from page import page_data  # noqa: E402
+from server import EVENTS_WAIT  # noqa: E402
+
+
+def sh(*args, cwd=None, env=None):
+    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+
+class RemapTest(unittest.TestCase):
+    # Ханки -U0: (начало в старой версии, строк, начало в новой, строк), как в заголовке @@
+    def test_lines_before_hunk_stay(self):
+        self.assertEqual(live.remap([(5, 1, 5, 1)], 4), 4)
+
+    def test_insertion_shifts_lines_below(self):
+        hunks = [(5, 0, 6, 2)]
+        self.assertEqual(live.remap(hunks, 5), 5)
+        self.assertEqual(live.remap(hunks, 6), 8)
+
+    def test_deleted_line_is_gone(self):
+        hunks = [(5, 2, 4, 0)]
+        self.assertIsNone(live.remap(hunks, 6))
+        self.assertEqual(live.remap(hunks, 7), 5)
+
+    def test_rewritten_line_follows_its_place(self):
+        hunks = [(5, 2, 5, 3)]
+        self.assertEqual(live.remap(hunks, 6), 6)
+        self.assertEqual(live.remap(hunks, 7), 8)
+
+    def test_shorter_rewrite_keeps_last_line(self):
+        self.assertEqual(live.remap([(5, 3, 5, 1)], 7), 5)
+
+    def test_shifts_add_up(self):
+        self.assertEqual(live.remap([(2, 0, 3, 1), (8, 1, 9, 3)], 20), 23)
+
+    def test_fresh_lines(self):
+        self.assertEqual(live.fresh([(2, 0, 3, 1), (8, 1, 9, 3), (12, 1, 14, 0)]), [3, 9, 10, 11])
+
+
+class LiveTest(unittest.TestCase):
+    """Разбор рабочего дерева, после которого правят файл: страница видит правку без нового анализа."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="agent-diff-live-")
+        self.env = mock.patch.dict(os.environ, {
+            "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@t",
+        })
+        self.env.start()
+        self.repo = os.path.join(self.tmp, "repo")
+        sh("git", "init", "-q", "-b", "main", self.repo)
+        self.write("a.py", "".join(f"line{n}\n" for n in range(1, 11)))
+        sh("git", "add", "a.py", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "a", cwd=self.repo)
+        self.cwd = os.getcwd()
+        os.chdir(self.repo)
+        self.dir = os.path.join(self.tmp, "review")
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        self.env.stop()
+        shutil.rmtree(self.tmp)
+
+    def write(self, name, text):
+        with open(os.path.join(self.repo, name), "w") as f:
+            f.write(text)
+
+    def prepare(self):
+        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", self.dir, cwd=self.repo)
+        with open(os.path.join(self.dir, "map.json")) as f:
+            return json.load(f)
+
+    def annotate(self, comments):
+        with open(os.path.join(self.dir, "annotations.json"), "w") as f:
+            json.dump({"summary": "", "groups": [{"title": "g", "files": [{"path": "a.py", "role": "read"}]}],
+                       "comments": comments}, f)
+
+    def lines(self, text):
+        return "".join(f"{t}\n" for t in text.split())
+
+    def test_edit_after_review_is_shown_with_fresh_lines_and_moved_comment(self):
+        self.write("a.py", self.lines("line1 line2 line3 line4 FIX line6 line7 line8 line9 line10"))
+        analyzed = self.prepare()["head"]
+        self.annotate([{"path": "a.py", "side": "new", "line": 5, "text": "о правке"}])
+        self.assertFalse(live.refresh(self.dir))
+
+        # Агент вставил две строки выше и переписал строку с комментарием
+        self.write("a.py", self.lines("line1 NEW1 NEW2 line2 line3 line4 FIX2 line6 line7 line8 line9 line10"))
+        self.assertTrue(live.refresh(self.dir))
+        self.assertFalse(live.refresh(self.dir))
+        data, warnings = page_data(self.dir)
+        self.assertEqual(warnings, [])
+        self.assertNotEqual(data["head"], analyzed)
+        self.assertEqual(data["analyzed"], analyzed)
+        (f,) = data["files"]
+        self.assertIn("+FIX2", f["patch"])
+        self.assertEqual(f["fresh"], [2, 3, 7])
+        self.assertEqual([(c["file"], c["side"], c["line"]) for c in data["ann"]["comments"]], [(0, "new", 7)])
+
+    def test_reverted_edit_brings_back_analyzed_snapshot(self):
+        self.write("a.py", self.lines("line1 FIX"))
+        analyzed = self.prepare()["head"]
+        self.write("a.py", self.lines("line1 FIX2"))
+        self.assertTrue(live.refresh(self.dir))
+        self.write("a.py", self.lines("line1 FIX"))
+        self.assertTrue(live.refresh(self.dir))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, live.LIVE)))
+        data, _ = page_data(self.dir)
+        self.assertEqual(data["head"], analyzed)
+        self.assertEqual(data["files"][0]["fresh"], [])
+
+    def test_file_changed_only_after_review_is_unreviewed(self):
+        self.write("a.py", self.lines("line1 FIX"))
+        self.prepare()
+        self.annotate([])
+        self.write("b.py", self.lines("b1 b2"))
+        self.assertTrue(live.refresh(self.dir))
+        data, _ = page_data(self.dir)
+        paths = [f["new"] for f in data["files"]]
+        b = paths.index("b.py")
+        self.assertEqual(data["files"][b]["fresh"], [1, 2])
+        unreviewed = [g for g in data["ann"]["groups"] if any(x["file"] == b for x in g["files"])]
+        self.assertEqual([g["title"] for g in unreviewed], ["Без разбора"])
+
+    def test_note_lines_follow_to_current_snapshot(self):
+        self.write("a.py", self.lines("line1 FIX line3"))
+        analyzed = self.prepare()["head"]
+        with open(os.path.join(self.dir, "feedback.jsonl"), "w") as f:
+            f.write(json.dumps({"id": 1, "path": "a.py", "side": "new", "start": 3, "end": 3,
+                                "text": "?", "snapshot": analyzed}) + "\n")
+        self.write("a.py", self.lines("NEW line1 FIX line3"))
+        live.refresh(self.dir)
+        data, _ = page_data(self.dir)
+        self.assertEqual([(n["start"], n["end"]) for n in data["notes"]], [(4, 4)])
+        # В feedback.jsonl фрагмент остаётся на своём снимке: агент читает код этого снимка
+        with open(os.path.join(self.dir, "feedback.jsonl")) as f:
+            self.assertEqual(json.loads(f.readline())["start"], 3)
+
+    def test_waiting_page_gets_edit_after_review(self):
+        self.write("a.py", self.lines("line1 FIX"))
+        analyzed = self.prepare()["head"]
+        server = subprocess.Popen([sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--serve", self.dir,
+                                   "--no-open"], stdout=subprocess.PIPE, text=True)
+        try:
+            url = server.stdout.readline().split(" ", 1)[1].strip()
+            data, _ = page_data(self.dir)
+            self.write("a.py", self.lines("line1 FIX2"))
+            req = urllib.request.Request(url + "events", json.dumps({
+                "cursor": 0, "version": data["version"], "keys": [f["key"] for f in data["files"]]}).encode(),
+                {"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=EVENTS_WAIT + 5) as r:
+                ev = json.load(r)
+        finally:
+            server.kill()
+            server.wait()
+            server.stdout.close()
+        self.assertEqual(ev["data"]["analyzed"], analyzed)
+        self.assertNotEqual(ev["data"]["head"], analyzed)
+        (f,) = ev["data"]["files"]
+        self.assertIn("+FIX2", f["patch"])
+
+    def test_annotation_of_previous_review_is_not_shown(self):
+        # Повторный анализ: --prepare уже переписал map.json, а агент ещё пишет новую аннотацию
+        self.write("a.py", self.lines("line1 FIX"))
+        self.prepare()
+        self.annotate([{"path": "a.py", "side": "new", "line": 2, "text": "о FIX"}])
+        self.write("a.py", self.lines("NEW line1 FIX"))
+        self.prepare()
+        data, warnings = page_data(self.dir)
+        self.assertEqual(data["ann"]["comments"], [])
+        self.assertEqual(warnings, ["annotations.json от прошлого разбора — запиши аннотацию заново"])
+
+    def test_link_review_is_not_live(self):
+        self.write("a.py", self.lines("line1 FIX"))
+        sh("git", "commit", "-qam", "fix", cwd=self.repo)
+        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "HEAD~1..HEAD", "--prepare", self.dir,
+           cwd=self.repo)
+        self.write("a.py", self.lines("line1 FIX2"))
+        self.assertFalse(live.refresh(self.dir))
+
+    def test_file_keys_change_only_with_file(self):
+        self.write("a.py", self.lines("line1 FIX"))
+        self.write("b.py", self.lines("b1"))
+        self.prepare()
+        before = {f["new"]: f["key"] for f in page_data(self.dir)[0]["files"]}
+        self.write("b.py", self.lines("b2"))
+        live.refresh(self.dir)
+        after = {f["new"]: f["key"] for f in page_data(self.dir)[0]["files"]}
+        self.assertEqual(before["a.py"], after["a.py"])
+        self.assertNotEqual(before["b.py"], after["b.py"])
+
+
+if __name__ == "__main__":
+    unittest.main()

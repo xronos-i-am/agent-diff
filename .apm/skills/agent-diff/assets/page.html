@@ -13,11 +13,13 @@
 <style>
 :root { --bg: #fff; --fg: #1f2328; --muted: #656d76; --line: #d0d7de; --panel: #f6f8fa;
         --moved: rgba(130, 80, 223, .22); --moved-edge: #8250df; --cmt: #fff8c5; --cmt-edge: #d4a72c; --accent: #0969da;
-        --sent: rgba(9, 105, 218, .12); --mine: #ddf4ff; --mine-edge: #54aeff; --ok: #1a7f37; --bad: #cf222e; }
+        --sent: rgba(9, 105, 218, .12); --mine: #ddf4ff; --mine-edge: #54aeff; --ok: #1a7f37; --bad: #cf222e;
+        --fresh: #d0d7de; --fresh-fg: #424a53; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --line: #30363d; --panel: #161b22;
           --moved: rgba(163, 113, 247, .28); --moved-edge: #a371f7; --cmt: #3b2e0a; --cmt-edge: #9e6a03; --accent: #4493f8;
-          --sent: rgba(68, 147, 248, .16); --mine: #0c2d6b; --mine-edge: #1f6feb; --ok: #3fb950; --bad: #f85149; }
+          --sent: rgba(68, 147, 248, .16); --mine: #0c2d6b; --mine-edge: #1f6feb; --ok: #3fb950; --bad: #f85149;
+          --fresh: #30363d; --fresh-fg: #c9d1d9; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg);
@@ -40,7 +42,6 @@ details.file { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0;
 details.file > summary { cursor: pointer; padding: 6px 10px; background: var(--panel); border-radius: 6px;
                          display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 details.file[open] > summary { border-bottom: 1px solid var(--line); border-radius: 6px 6px 0 0; }
-details.file.viewed > summary { opacity: .55; }
 .path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; word-break: break-all; }
 .stat { font-family: ui-monospace, monospace; font-size: 14px; color: var(--muted); }
 .badge { font-size: 13px; padding: 0 6px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
@@ -53,6 +54,8 @@ details.file.viewed > summary { opacity: .55; }
 .diff .d2h-diff-table { font-size: 15px; }
 .diff .d2h-file-wrapper { border: 0; margin: 0; border-radius: 0; }
 td.mv, tr.mv td { background: var(--moved) !important; }
+/* Строка, которой не было в разобранном снимке: серый номер, а не текст — код читается как обычно */
+td.d2h-code-side-linenumber.fresh { background: var(--fresh) !important; color: var(--fresh-fg) !important; }
 tr.cmt-row td { background: var(--cmt); border-left: 3px solid var(--cmt-edge); padding: 6px 10px; }
 /* Таблица шире панели из-за длинных строк кода: текст держится в ширине панели и у её левого края */
 .cmt-body { position: sticky; left: 4.5em; margin-left: 4.5em; white-space: normal; color: var(--fg);
@@ -115,14 +118,17 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 <div id="toast"></div>
 <script id="data" type="application/json">__DATA__</script>
 <script>
-const D = JSON.parse(document.getElementById('data').textContent);
+let D = JSON.parse(document.getElementById('data').textContent);
 let A = D.ann;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const fmt = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 const label = f => f.old && f.new && f.old !== f.new ? `${f.old} → ${f.new}` : (f.new || f.old);
-const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
 const pathOf = (f, side) => (side === 'old' ? f.old || f.new : f.new || f.old);
-const viewedKey = i => `agent-diff:${D.head}:${D.files[i].new || D.files[i].old}`;
+// Ключ блока меняется вместе с файлом или его частью аннотации: блок с прежним ключом перерисовка переносит как есть
+const blockKey = (i, role, note) => D.files[i].key + JSON.stringify([role, note,
+  A.comments.filter(c => c.file === i).map(c => [c.side, c.line, c.text])]);
+// Номер файла блока — из его id: перерисовка переносит блок под новым номером
+const fileOf = d => +d.id.slice(1);
 
 const ROLE = {read: 'читать', same: 'то же самое', differs: 'отличается'};
 const CATEGORY = {
@@ -144,27 +150,25 @@ function fileBlock(i, role, note, open) {
   const d = document.createElement('details');
   d.className = 'file';
   d.id = `f${i}`;
-  const viewed = store(viewedKey(i)) === '1';
-  if (viewed) d.classList.add('viewed');
+  d.dataset.key = blockKey(i, role, note);
+  d.dataset.path = f.new || f.old;
   d.open = open;
   d.innerHTML = `<summary><span class="path">${esc(label(f))}</span><span class="stat">${esc(stat(f))}</span>`
     + (role ? `<span class="badge ${role}">${ROLE[role] || esc(role)}</span>` : '')
     + (note ? `<span class="note">${fmt(note)}</span>` : '')
-    + `<label class="viewed-box" onclick="event.stopPropagation()"><input type="checkbox" ${viewed ? 'checked' : ''}> просмотрен</label></summary>`
+    + `<label class="viewed-box" onclick="event.stopPropagation()"><input type="checkbox" ${open ? '' : 'checked'}> просмотрен</label></summary>`
     + `<div class="file-cmts"></div><div class="diff"></div>`;
-  d.querySelector('.viewed-box input').addEventListener('change', e => {
-    store(viewedKey(i), e.target.checked ? '1' : '0');
-    d.classList.toggle('viewed', e.target.checked);
-    if (e.target.checked) d.open = false;
-  });
+  // Галочка — то же, что свёрнутый файл: отметить файл значит свернуть его
+  const box = d.querySelector('.viewed-box input');
+  box.addEventListener('change', () => { d.open = !box.checked; });
   const general = A.comments.filter(c => c.file === i && c.line === null);
   const fc = d.querySelector('.file-cmts');
   if (general.length) fc.innerHTML = general.map(c => `<div class="cmt-file">🤖 ${fmt(c.text)}</div>`).join('');
   else fc.remove();
-  const draw = () => { if (!d.dataset.drawn) { d.dataset.drawn = '1'; drawDiff(i, d.querySelector('.diff')); } };
+  const draw = () => { if (!d.dataset.drawn) { d.dataset.drawn = '1'; drawDiff(fileOf(d), d.querySelector('.diff')); } };
   // Переход к перенесённому блоку рисует файл сразу: событие toggle приходит позже, чем нужна прокрутка
   d.draw = draw;
-  d.addEventListener('toggle', () => d.open && draw());
+  d.addEventListener('toggle', () => { box.checked = !d.open; if (d.open) draw(); });
   if (d.open) requestAnimationFrame(draw);
   return d;
 }
@@ -278,7 +282,7 @@ function expandControls(i, el) {
         closeAsk();
         expand(f, k, b.dataset.dir, +b.dataset.size);
         el.innerHTML = '';
-        drawDiff(i, el);
+        drawDiff(fileOf(el.closest('details.file')), el);
       });
     }
   });
@@ -331,6 +335,12 @@ function decorate(i, el) {
   const R = [...sides[1].querySelectorAll('tbody tr')];
   const num = lineNum;
   const mo = new Set(f.moved_old), mn = new Set(f.moved_new);
+  // Строки, которых не было в разобранном снимке: агент их ещё не разбирал
+  const fr = new Set(f.fresh || []);
+  if (fr.size) R.forEach(tr => {
+    const n = num(tr);
+    if (n !== null && fr.has(n)) tr.querySelector('.d2h-code-side-linenumber').classList.add('fresh');
+  });
   L.forEach(tr => {
     const n = num(tr);
     if (n !== null && mo.has(n) && tr.querySelector('.d2h-del')) { tr.classList.add('mv'); tr.title = movedTitle('old', f.old, n); }
@@ -368,10 +378,12 @@ function decorate(i, el) {
   sent.forEach((s, k) => {
     if (s.file !== i || s.thread) return;
     const rows = s.side === 'old' ? L : R;
-    const idx = rows.findIndex(tr => num(tr) === s.line);
+    const idx = s.line === null ? -1 : rows.findIndex(tr => num(tr) === s.line);
     if (idx >= 0) drawThread(k, below(rows[idx]), below((s.side === 'old' ? R : L)[idx]));
-    // Строку из раскрытого контекста после перезагрузки не видно: ветка встаёт над диффом файла
-    else lost += `<div class="muted sent-file-where">${s.side}:${s.line}</div><div data-sent-file="${k}">${fileThread(k)}</div>`;
+    // Строку из раскрытого контекста после перезагрузки не видно, а удалённой правкой строки нет вовсе:
+    // ветка встаёт над диффом файла
+    else lost += `<div class="muted sent-file-where">${s.side}${s.line === null ? '' : ':' + s.line}</div>`
+      + `<div data-sent-file="${k}">${fileThread(k)}</div>`;
   });
   if (lost) el.insertAdjacentHTML('afterbegin', lost);
 }
@@ -394,8 +406,10 @@ const sent = [];
 // Ответы агента по номеру фрагмента: ответ может прийти раньше, чем страница узнала номер своего фрагмента
 const replies = {};
 let cursor = 0;
-let annVersion = D.ann_version;
-let pendingAnn = null;
+let version = D.version;
+let pendingData = null;
+// Просьба о повторном анализе: такой же фрагмент для агента, только без строк, с тем же значком ожидания
+let reask = null;
 const TAB = Math.random().toString(36).slice(2);
 const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
 let agentOff = null;
@@ -463,6 +477,8 @@ function setAgent(msg) {
   el.textContent = msg || '';
   el.hidden = !msg;
   askBtn.disabled = !!msg;
+  const b = document.querySelector('button[data-a=reanalyze]');
+  if (b) b.hidden = !!msg;
   ask.querySelector('[data-a=send]').disabled = !!msg;
 }
 
@@ -477,6 +493,7 @@ async function heartbeat() {
     const st = await r.json();
     setAgent(st.listening ? null : AGENT_OFF);
     sent.forEach((s, k) => { if (s.state === 'late' && s.id <= st.delivered) { s.state = 'ok'; refresh(k); } });
+    if (reask && reask.state === 'late' && reask.id <= st.delivered) { reask.state = 'ok'; drawRe(); }
   } catch (err) {
     setAgent('Сервер страницы не отвечает: комментарии не дойдут');
   }
@@ -524,26 +541,72 @@ function closeAsk() {
   if (picked) picked.rows.forEach(tr => tr.classList.remove('picked'));
   picked = null;
   // После текущего обработчика: раскрытие строк сначала допишет f.view, и новая разметка его покажет
-  if (pendingAnn) setTimeout(() => { if (pendingAnn) rebuild(pendingAnn); }, 0);
+  if (pendingData) setTimeout(() => { if (pendingData) rebuild(pendingData); }, 0);
 }
 
-// Новая аннотация без перезагрузки: раскрытые файлы и место чтения остаются, где были
-function rebuild(ann) {
-  if (ask.style.display === 'block') { pendingAnn = ann; return; }
-  pendingAnn = null;
+// Новые данные без перезагрузки — правка аннотации, новый снимок рабочего дерева или новый разбор.
+// Блоки неизменившихся файлов переносятся как есть, с раскрытостью, раскрытыми строками и ветками,
+// а место чтения остаётся, где было
+function rebuild(data) {
+  if (ask.style.display === 'block') { pendingData = data; return; }
+  pendingData = null;
   closeAsk();
-  const files = [...document.querySelectorAll('details.file')];
-  const opened = new Set(files.filter(d => d.open).map(d => +d.id.slice(1)));
-  const anchor = files.find(d => d.getBoundingClientRect().bottom > 0);
+  const els = [...document.querySelectorAll('details.file')];
+  const blocks = new Map(els.map(d => [d.dataset.key, d]));
+  const files = new Map(els.map(d => [d.dataset.path, {patch: D.files[fileOf(d)].patch, open: d.open}]));
+  const anchor = els.find(d => d.getBoundingClientRect().bottom > 0);
   const top = anchor && anchor.getBoundingClientRect().top;
-  A = ann;
-  build(opened);
+  // Файл, который у страницы уже есть, сервер присылает одним ключом: прежний объект хранит и раскрытые строки
+  const known = new Map(D.files.map(f => [f.key, f]));
+  data.files = data.files.map(f => known.get(f.key) || f);
+  D = data;
+  A = data.ann;
+  placeNotes(data.notes);
+  build({blocks, files});
   setAgent(agentOff);
   // Открытые файлы рисуются в requestAnimationFrame из build: прокрутка правится после них
   if (anchor) requestAnimationFrame(() => {
-    const el = document.getElementById(anchor.id);
+    const el = document.querySelector(`details.file[data-path="${CSS.escape(anchor.dataset.path)}"]`);
     if (el) window.scrollBy(0, el.getBoundingClientRect().top - top);
   });
+}
+
+// Фрагменты на строках показанного снимка: сервер переносит их строки вслед за правками рабочего дерева
+function placeNotes(notes) {
+  const fileFor = x => D.files.findIndex(f => pathOf(f, x.side) === x.path);
+  for (const n of notes || []) {
+    if (n.kind) continue;
+    const at = {file: fileFor(n), start: n.start, end: n.end, line: n.end};
+    const s = sent.find(x => x.id === n.id);
+    if (s) Object.assign(s, at);
+    else sent.push({...at, path: n.path, side: n.side, code: n.code, text: n.text, id: n.id,
+                    thread: n.thread || null, state: n.id <= D.delivered ? 'ok' : 'late'});
+  }
+  sent.forEach(s => { if (!s.id) s.file = fileFor(s); });
+}
+
+async function reanalyze() {
+  if (agentOff || (reask && reask.state === 'sending')) return;
+  reask = {state: 'sending', text: '', analyzed: D.analyzed};
+  drawRe();
+  try {
+    const r = await post('note', {kind: 'reanalyze', snapshot: D.head});
+    if (!r.ok) throw new Error(r.status);
+    const res = await r.json();
+    reask.id = res.id;
+    reask.state = res.delivered ? 'ok' : 'late';
+  } catch (err) {
+    reask.state = 'fail';
+    reask.err = err.message;
+  }
+  drawRe();
+}
+
+function drawRe() {
+  // Пришёл новый разбор: просьба выполнена
+  if (reask && reask.analyzed !== D.analyzed) reask = null;
+  const el = document.getElementById('re-state');
+  if (el) el.innerHTML = reask ? markEntry(reask) : '';
 }
 
 const keepReply = r => (replies[r.id] = replies[r.id] || []).push(r.text);
@@ -556,12 +619,12 @@ function addReply(r) {
 // Long-poll: сервер отвечает, как только агент ответил на фрагмент или переписал аннотацию
 async function listen() {
   try {
-    const r = await post('events', {cursor, ann: annVersion});
+    const r = await post('events', {cursor, version, keys: D.files.map(f => f.key)});
     if (!r.ok) throw new Error(r.status);
     const ev = await r.json();
     (ev.replies || []).forEach(addReply);
     if (ev.cursor !== undefined) cursor = ev.cursor;
-    if (ev.ann) { annVersion = ev.ann_version; rebuild(ev.ann); }
+    if (ev.data) { version = ev.data.version; rebuild(ev.data); }
     listen();
   } catch (err) {
     // Сервер погас или перезапущен с новым адресом: повтор в ритме alive при молчащем агенте
@@ -637,7 +700,8 @@ async function send() {
   const text = ask.querySelector('textarea').value.trim();
   if (!picked || !text || (SERVED && agentOff)) return;
   const p = picked;
-  const note = {path: p.path, side: p.side, start: p.start, end: p.end, code: p.code, text, thread: p.thread || null};
+  const note = {path: p.path, side: p.side, start: p.start, end: p.end, code: p.code, text, thread: p.thread || null,
+                snapshot: D.head};
   const s = {file: p.file, path: p.path, side: p.side, start: p.start, end: p.end, code: p.code, line: p.end, text,
              thread: p.thread || null, state: SERVED ? 'sending' : 'copied'};
   if (!SERVED) {
@@ -688,9 +752,18 @@ ask.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeAsk();
 });
 
-// opened — номера файлов, раскрытых до перерисовки; без него раскрыто то, что велит аннотация
-function build(opened) {
-  const isOpen = (i, open) => (opened ? opened.has(i) : open && store(viewedKey(i)) !== '1');
+// prev — блоки прежней отрисовки по ключу и раскрытость файлов по пути; без него раскрыто то, что велит аннотация
+function build(prev) {
+  const take = (i, role, note, open) => {
+    const old = prev && prev.blocks.get(blockKey(i, role, note));
+    if (old) { prev.blocks.delete(old.dataset.key); old.id = `f${i}`; return old; }
+    // Файл с прежним патчем раскрыт, как был, а изменившийся раскрыт: в нём новое
+    if (prev) {
+      const was = prev.files.get(D.files[i].new || D.files[i].old);
+      open = was && was.patch === D.files[i].patch ? was.open : true;
+    }
+    return fileBlock(i, role, note, open);
+  };
   const app = document.getElementById('app');
   const total = D.files.reduce((s, f) => [s[0] + f.add, s[1] + f.del], [0, 0]);
   let h = `<h1>${esc(D.title)}</h1><div class="meta">${esc(D.repo)} · ${D.old.slice(0, 10)}..${D.head.slice(0, 10)}`
@@ -708,21 +781,27 @@ function build(opened) {
   const bar = document.createElement('div');
   bar.className = 'toolbar';
   bar.innerHTML = `<button data-a="open">Развернуть всё</button><button data-a="close">Свернуть всё</button>`
+    // Разбор ссылки не меняется, а рабочее дерево — да: заново разбирать есть что только его
+    + (SERVED && D.live ? `<button data-a="reanalyze" title="Агент разберёт текущее рабочее дерево заново">Повторный анализ</button>`
+                          + `<span id="re-state"></span>` : '')
     + `<span class="legend muted"><span style="background:var(--moved)">перенесено</span>`
     + `<span style="background:var(--cmt)">🤖 агент</span>`
-    + `<span style="background:var(--mine)">выделите строки — 💬 агенту</span></span>`
-    + `<span id="agent-state" hidden></span>`;
+    + `<span style="background:var(--mine)">выделите строки — 💬 агенту</span>`
+    + (D.files.some(f => f.fresh && f.fresh.length) ? `<span style="background:var(--fresh)">не разобрано</span>` : '')
+    + `</span><span id="agent-state" hidden></span>`;
   bar.addEventListener('click', e => {
     const a = e.target.dataset.a;
-    if (a) document.querySelectorAll('details.file').forEach(d => { d.open = a === 'open'; });
+    if (a === 'reanalyze') reanalyze();
+    else if (a) document.querySelectorAll('details.file').forEach(d => { d.open = a === 'open'; });
   });
   app.appendChild(bar);
+  drawRe();
 
   A.groups.forEach((g, k) => {
     const sec = document.createElement('section');
     sec.id = `g${k}`;
     sec.innerHTML = `<h2>${k + 1}. ${esc(g.title)}</h2>` + (g.description ? `<div class="summary">${fmt(g.description)}</div>` : '');
-    g.files.forEach(x => sec.appendChild(fileBlock(x.file, x.role, x.note, isOpen(x.file, x.role !== 'same'))));
+    g.files.forEach(x => sec.appendChild(take(x.file, x.role, x.note, x.role !== 'same')));
     app.appendChild(sec);
   });
 
@@ -737,18 +816,13 @@ function build(opened) {
     const h3 = document.createElement('h3');
     h3.textContent = `${title} (${ids.length})`;
     mech.appendChild(h3);
-    ids.forEach(i => mech.appendChild(fileBlock(i, null, null, isOpen(i, false))));
+    ids.forEach(i => mech.appendChild(take(i, null, null, false)));
   }
   app.appendChild(mech);
 }
 
 // Переписка из прошлых загрузок страницы: фрагменты встают на свои строки вместе с ответами
-for (const n of D.notes || []) {
-  const file = D.files.findIndex(f => pathOf(f, n.side) === n.path);
-  if (file >= 0) sent.push({file, path: n.path, side: n.side, start: n.start, end: n.end, code: n.code, line: n.end,
-                            text: n.text, id: n.id, thread: n.thread || null,
-                            state: n.id <= D.delivered ? 'ok' : 'late'});
-}
+placeNotes(D.notes);
 (D.replies || []).forEach(keepReply);
 cursor = (D.replies || []).length;
 build();

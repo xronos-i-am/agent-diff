@@ -102,7 +102,7 @@ def moved_lines(old, head, renames, by_old, by_new):
                 in_hunk = True
         if line.startswith("@@ "):
             m = HUNK.match(line)
-            ol, nl = int(m[1]), int(m[2])
+            ol, nl = int(m[1]), int(m[3])
             in_hunk = True
             continue
         if not in_hunk or not line:

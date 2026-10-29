@@ -1,11 +1,19 @@
 """Каталог разметки: данные страницы, дифф с номерами строк для агента, описание и коммиты."""
 
+import contextlib
+import io
 import json
 import os
+import shutil
 from collections import defaultdict
 
+from card import print_card
 from gitcmd import DIFF, git, out
+from mechanics import blocks, classify, moved_lines
 from patch import numbered
+
+# Данные страницы на снимке рабочего дерева новее разобранного: их пишет сервер страницы, а не агент
+LIVE = "live.json"
 
 
 def patch_for(e, old, head, renames):
@@ -25,8 +33,22 @@ NUMBERED_HEADER = ("# Перед строкой два столбца номер
                    "# У добавленной строки заполнен только правый, у удалённой — только левый.\n\n")
 
 
-def prepare(path, desc, title, old, head, items, groups, olds, news, pairs, card, renames):
-    os.makedirs(path, exist_ok=True)
+def analyze(title, old, head, items, renames, min_lines):
+    """Механика файлов items: перенесённые строки и блоки, разделы карты и сама карта текстом."""
+    by_old = {e.old: e for e in items if e.old}
+    by_new = {e.new: e for e in items if e.new}
+    olds, news = moved_lines(old, head, renames, by_old, by_new)
+    pairs = blocks(olds, news, min_lines)
+    has_difft = shutil.which("difft") is not None
+    groups = classify(items, old, head, has_difft)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        print_card(title, old, head, items, olds, news, pairs, groups, has_difft, min_lines)
+    return olds, news, pairs, groups, buf.getvalue()
+
+
+def map_data(title, old, head, items, groups, olds, news, pairs, card, renames):
+    """Данные страницы и патчи с номерами строк: файлы «читать» и остальные."""
     category = {id(e): k for k, es in groups.items() for e in es}
     moved_old, moved_new = defaultdict(list), defaultdict(list)
     for p, n, _ in olds:
@@ -55,8 +77,20 @@ def prepare(path, desc, title, old, head, items, groups, olds, news, pairs, card
         "pairs": [{"from": a, "from_start": a1, "from_end": a2, "to": b, "to_start": b1, "to_end": b2}
                   for a, a1, a2, b, b1, b2, _ in pairs],
     }
+    return data, reading, other
+
+
+def prepare(path, desc, title, old, head, items, groups, olds, news, pairs, card, renames, live=None):
+    """live — как снова снять рабочее дерево: с ним сервер показывает правки после разбора, а без него
+    разбор ссылки или диапазона не меняется."""
+    os.makedirs(path, exist_ok=True)
+    data, reading, other = map_data(title, old, head, items, groups, olds, news, pairs, card, renames)
+    data["live"] = live
     with open(os.path.join(path, "map.json"), "w") as f:
         json.dump(data, f, ensure_ascii=False)
+    # Новый разбор — на новом снимке: прежние живые данные описывают правки после старого
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(os.path.join(path, LIVE))
     for name, chunks in (("read.diff", reading), ("other.diff", other)):
         with open(os.path.join(path, name), "w") as f:
             f.write(NUMBERED_HEADER + "\n".join(chunks))

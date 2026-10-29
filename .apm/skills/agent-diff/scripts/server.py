@@ -12,7 +12,8 @@ import threading
 import time
 import urllib.request
 
-from page import ann_version, build_page, open_window, page_data, read_delivered, read_jsonl, window_cmd
+import live
+from page import build_page, data_version, open_window, page_data, read_delivered, read_jsonl, window_cmd
 
 
 # Вкладка шлёт alive раз в минуту: молчит три — закрыта, даже если bye не дошёл
@@ -38,20 +39,26 @@ OPEN_WAIT = 30
 WATCH_POLL = 0.5
 # Сколько раз GET пробует собрать страницу, пока агент дописывает annotations.json: около трёх секунд
 GET_RETRIES = 10
+# Как часто сервер снимает рабочее дерево, пока страница ждёт событий: снимок стоит сотые доли секунды,
+# а правка агента появляется на странице с такой задержкой
+REFRESH_EVERY = 1.5
 
 
-def pending_events(path, cursor, version):
-    """Что страница ещё не видела: ответы после первых cursor и аннотация, если её версия не version.
+def pending_events(path, cursor, version, keys=()):
+    """Что страница ещё не видела: ответы после первых cursor и данные страницы, если их версия не version.
 
-    Пустой словарь — нового нет; аннотация, которая не разбирается как JSON, ещё дописывается."""
+    Файл с ключом из keys у страницы уже есть: вместо него — только ключ. Пустой словарь — нового нет;
+    аннотация, которая не разбирается как JSON, ещё дописывается."""
     events = {}
     replies = read_jsonl(path, "replies.jsonl")[cursor:]
     if replies:
         events.update(replies=replies, cursor=cursor + len(replies))
-    if ann_version(path) != version:
+    if data_version(path) != version:
         with contextlib.suppress(ValueError):
             data, _ = page_data(path)
-            events.update(ann=data["ann"], ann_version=data["ann_version"])
+            known = set(keys)
+            data["files"] = [{"key": f["key"]} if f["key"] in known else f for f in data["files"]]
+            events.update(data=data)
     return events
 
 
@@ -105,7 +112,26 @@ def serve(path, open_browser, port, idle_minutes=30):
     tabs, posted = {}, {}
     # Процессы окон, которые открыл сервер: закрыты все — страницу закрыли, а не ушли в другую вкладку
     windows = []
-    state = {"started": time.time(), "opened_at": 0.0, "bye_at": 0.0}
+    state = {"started": time.time(), "opened_at": 0.0, "bye_at": 0.0, "refreshed": 0.0, "refresh_error": None}
+    refreshing = threading.Lock()
+
+    def refresh(force=False):
+        """Снимает рабочее дерево, если с прошлого раза прошло REFRESH_EVERY: новый снимок — новые данные страницы."""
+        if not force and time.time() - state["refreshed"] < REFRESH_EVERY:
+            return
+        if not refreshing.acquire(blocking=force):
+            return
+        try:
+            live.refresh(path)
+            state["refresh_error"] = None
+        except (Exception, SystemExit) as e:
+            # Ошибка повторяется на каждом снимке: агенту хватает её первого раза
+            if str(e) != state["refresh_error"]:
+                state["refresh_error"] = str(e)
+                print(f"!!! правки рабочего дерева не показаны: {e}", flush=True)
+        finally:
+            state["refreshed"] = time.time()
+            refreshing.release()
 
     def agent_listening():
         try:
@@ -134,7 +160,8 @@ def serve(path, open_browser, port, idle_minutes=30):
         def do_GET(self):
             if self.path != f"/{token}/":
                 return self.reply(404, "нет такой страницы", "text/plain; charset=utf-8")
-            # Страница собирается заново на каждый запрос: в ней последняя аннотация и вся переписка
+            # Страница собирается заново на каждый запрос: в ней последний снимок, аннотация и вся переписка
+            refresh(force=True)
             for _ in range(GET_RETRIES):
                 with contextlib.suppress(ValueError):
                     page_html, _ = build_page(path)
@@ -160,8 +187,11 @@ def serve(path, open_browser, port, idle_minutes=30):
         def post_events(self, body):
             # Long-poll: запрос висит, пока не появится новое, и страница получает ответ агента сразу
             deadline = time.time() + EVENTS_WAIT
-            while not (events := pending_events(path, int(body.get("cursor") or 0), str(body.get("ann")))) \
-                    and time.time() < deadline:
+            while True:
+                refresh()
+                events = pending_events(path, int(body.get("cursor") or 0), str(body.get("version")), body.get("keys") or ())
+                if events or time.time() >= deadline:
+                    break
                 time.sleep(EVENTS_POLL)
             self.reply(200, json.dumps(events, ensure_ascii=False), "application/json")
 
@@ -183,7 +213,8 @@ def serve(path, open_browser, port, idle_minutes=30):
                 if os.path.exists(feedback):
                     with open(feedback) as f:
                         count = sum(1 for _ in f)
-                record = {"id": count + 1, **{k: note.get(k) for k in ("path", "side", "start", "end", "code", "text", "thread")}}
+                fields = ("kind", "path", "side", "start", "end", "code", "text", "thread", "snapshot")
+                record = {"id": count + 1, **{k: note.get(k) for k in fields if note.get(k) is not None}}
                 with open(feedback, "a") as f:
                     f.write(json.dumps(record, ensure_ascii=False) + "\n")
                 posted[record["id"]] = time.time()
@@ -306,8 +337,16 @@ def watch(path):
                     continue
                 lines = (r.get("code") or "").split("\n")
                 where = f"{r.get('side')}:{r.get('start')}" + (f"–{r.get('end')}" if r.get("end") != r.get("start") else "")
+                # Правые строки фрагмента — на снимке, который показывала страница: после правок он новее
+                # разобранного, а левые всегда на базе разбора
+                where += f" · снимок {r['snapshot'][:10]}" if r.get("snapshot") and r.get("side") == "new" else ""
                 thread = r.get("thread")
-                if thread:
+                if r.get("kind") == "reanalyze":
+                    # Просьба без строк и комментария: агенту хватает её названия
+                    out_ = [f"◆ agent-diff #{r['id']} · повторный анализ",
+                            "  человек просит разобрать рабочее дерево заново"]
+                    r = {**r, "text": None}
+                elif thread:
                     # Код ветки агент уже видел в её первом фрагменте: вместо кода — его последний ответ в ветке
                     ids = {x["id"] for x in records if x["id"] == thread or x.get("thread") == thread}
                     out_ = [f"◆ agent-diff #{r['id']} · ответ в ветке #{thread} · {r.get('path')} {where}"]
@@ -324,7 +363,8 @@ def watch(path):
                     out_ += [f"  │ {line}" for line in lines[:WATCH_CODE_LINES]]
                     if len(lines) > WATCH_CODE_LINES:
                         out_.append(f"  │ … ещё {len(lines) - WATCH_CODE_LINES} строк — #{r['id']} в {feedback}")
-                out_.append(f"  комментарий: {r.get('text')}")
+                if r.get("text") is not None:
+                    out_.append(f"  комментарий: {r.get('text')}")
                 print("\n".join(out_), flush=True)
                 seen = r["id"]
                 with open(delivered, "w") as f:

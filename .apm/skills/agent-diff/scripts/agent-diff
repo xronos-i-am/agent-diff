@@ -300,6 +300,14 @@ def patch_for(e, old, head, renames):
     return git(*DIFF, "-U5", f"-M{renames}%", old, head, "--", *paths).stdout
 
 
+def head_lines(e, head, patch):
+    """Строки файла на head: из них страница раскрывает контекст, скрытый между ханками."""
+    if not patch or e.status == "D":
+        return []
+    text = git("show", f"{head}:{e.new}", text=False).stdout.decode(errors="replace")
+    return text.split("\n")[:-1] if text.endswith("\n") else text.split("\n")
+
+
 def hunk_lines(patch):
     """Строки патча с номерами: (знак, номер в старой версии, номер в новой, текст)."""
     ol = nl = 0
@@ -357,7 +365,7 @@ def prepare(path, target, title, old, head, items, groups, olds, news, pairs, ca
             "status": e.status, "old": e.old, "new": e.new, "sim": e.sim,
             "add": e.add, "del": e.dele, "binary": e.binary,
             "moved_add": e.moved_add, "moved_del": e.moved_del,
-            "category": category[id(e)], "patch": patch,
+            "category": category[id(e)], "patch": patch, "lines": head_lines(e, head, patch),
             "moved_old": moved_old.get(e.old, []), "moved_new": moved_new.get(e.new, []),
         })
         if category[id(e)] == "read":
@@ -696,6 +704,7 @@ tr.cmt-row td { background: var(--cmt); border-left: 3px solid var(--cmt-edge); 
 .cmt-body { position: sticky; left: 4.5em; margin-left: 4.5em; white-space: normal; color: var(--fg);
             font: 13px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; }
 tr.cmt-row.ghost td { visibility: hidden; }
+.expand button { padding: 0 6px; margin-right: 6px; font-size: 12px; }
 .cmt-file { background: var(--cmt); border-left: 3px solid var(--cmt-edge); padding: 6px 10px; margin: 4px 0; }
 code { font-family: ui-monospace, monospace; font-size: 12px; background: var(--panel);
        padding: 0 4px; border-radius: 4px; border: 1px solid var(--line); }
@@ -788,13 +797,111 @@ function movedTitle(side, path, n) {
   return side === 'old' ? 'перенесено (строка ушла в другое место)' : 'перенесено (строка пришла из другого места)';
 }
 
+// Раскрытие скрытых строк: страница держит патч файла ханками и дописывает в них контекст из f.lines.
+// Строки вне ханков в обеих версиях одинаковы, поэтому текста новой версии хватает обеим сторонам.
+const EXPAND_STEP = 20;
+const HUNK_HEAD = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/;
+
+function parsePatch(patch) {
+  const head = [], hunks = [];
+  for (const l of patch.split('\n')) {
+    const m = l.match(HUNK_HEAD);
+    if (m) hunks.push({o: +m[1], n: +m[3], tail: m[5], body: []});
+    else if (hunks.length) { if (l) hunks[hunks.length - 1].body.push(l); }
+    else head.push(l);
+  }
+  return {head, hunks};
+}
+
+const counts = h => h.body.reduce((c, l) => [c[0] + (l[0] !== '+' && l[0] !== '\\'), c[1] + (l[0] !== '-' && l[0] !== '\\')], [0, 0]);
+
+function printPatch(p) {
+  return p.head.concat(p.hunks.flatMap(h => {
+    const [co, cn] = counts(h);
+    return [`@@ -${h.o},${co} +${h.n},${cn} @@${h.tail}`, ...h.body];
+  })).join('\n') + '\n';
+}
+
+// Новый файл, удалённый и патч из двух diff --git целиком видны или не сводятся к одной паре версий
+function expandable(f, p) {
+  return f.lines.length && p.head.filter(l => l.startsWith('diff --git ')).length === 1
+    && p.hunks.every(h => counts(h).every(c => c > 0));
+}
+
+// Промежуток k — строки новой версии перед ханком k, а k = hunks.length — после последнего: [from, to]
+function gap(p, total, k) {
+  const prev = p.hunks[k - 1];
+  const from = prev ? prev.n + counts(prev)[1] : 1;
+  const to = k < p.hunks.length ? p.hunks[k].n - 1 : total;
+  return [from, to];
+}
+
+function expand(f, k, dir, size) {
+  const p = parsePatch(f.view);
+  const [from, to] = gap(p, f.lines.length, k);
+  const n = Math.min(size, to - from + 1);
+  const ctx = (a, b) => f.lines.slice(a - 1, b).map(l => ' ' + l);
+  if (dir === 'down') p.hunks[k - 1].body.push(...ctx(from, from + n - 1));
+  else {
+    const h = p.hunks[k];
+    h.body.unshift(...ctx(to - n + 1, to));
+    h.o -= n;
+    h.n -= n;
+  }
+  if (n === to - from + 1 && k > 0 && k < p.hunks.length) {
+    p.hunks[k - 1].body.push(...p.hunks[k].body);
+    p.hunks.splice(k, 1);
+  }
+  f.view = printPatch(p);
+}
+
+function expandControls(i, el) {
+  const f = D.files[i];
+  const p = parsePatch(f.view);
+  if (!expandable(f, p)) return;
+  const sides = el.querySelectorAll('.d2h-file-side-diff tbody');
+  const info = [...sides[0].querySelectorAll('tr')].filter(tr => tr.querySelector('td.d2h-info'));
+  if (info.length !== p.hunks.length) return;
+  const tail = gap(p, f.lines.length, p.hunks.length);
+  if (tail[1] >= tail[0]) {
+    for (const tb of sides)
+      tb.insertAdjacentHTML('beforeend', '<tr><td class="d2h-code-side-linenumber d2h-info"></td>'
+        + '<td class="d2h-info"><div class="d2h-code-side-line"></div></td></tr>');
+    info.push(sides[0].lastElementChild);
+  }
+  info.forEach((tr, k) => {
+    const [from, to] = gap(p, f.lines.length, k);
+    const left = to - from + 1;
+    if (left <= 0) return;
+    const btn = (dir, size, text) => `<button data-dir="${dir}" data-size="${size}">${text}</button>`;
+    let h = '';
+    if (left <= 2 * EXPAND_STEP) h = btn(k ? 'down' : 'up', left, `↕ ${left} стр.`);
+    else h = (k ? btn('down', EXPAND_STEP, `↓ ${EXPAND_STEP}`) : '')
+      + (k < p.hunks.length ? btn('up', EXPAND_STEP, `↑ ${EXPAND_STEP}`) : '') + btn(k ? 'down' : 'up', left, `↕ все ${left}`);
+    const line = tr.querySelector('.d2h-code-side-line');
+    const box = document.createElement('span');
+    box.className = 'expand';
+    box.innerHTML = h;
+    line.prepend(box);
+    box.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      closeAsk();
+      expand(f, k, b.dataset.dir, +b.dataset.size);
+      el.innerHTML = '';
+      drawDiff(i, el);
+    });
+  });
+}
+
 function drawDiff(i, el) {
   const f = D.files[i];
   if (!f.patch || !f.patch.includes('@@')) {
     el.innerHTML = `<div class="file-cmts muted">${f.binary ? 'бинарный файл' : 'текст не изменился'}</div>`;
     return;
   }
-  const ui = new Diff2HtmlUI(el, f.patch, {
+  f.view = f.view || f.patch;
+  const ui = new Diff2HtmlUI(el, f.view, {
     outputFormat: 'side-by-side', drawFileList: false, matching: 'lines', diffStyle: 'word',
     highlight: true, colorScheme: 'auto', fileContentToggle: false, stickyFileHeaders: false,
     synchronisedScroll: true,
@@ -802,6 +909,7 @@ function drawDiff(i, el) {
   ui.draw();
   ui.highlightCode();
   decorate(i, el);
+  expandControls(i, el);
 }
 
 function lineNum(tr) {
@@ -852,6 +960,12 @@ function decorate(i, el) {
     const [mine, other] = c.side === 'old' ? [L[idx], R[idx]] : [R[idx], L[idx]];
     addRow(mine, other, `💬 ${fmt(c.text)}`, 'agent');
   }
+  // Отметки отправленных фрагментов: перерисовка после раскрытия строк иначе их сотрёт
+  for (const s of sent.filter(s => s.file === i)) {
+    const rows = s.side === 'old' ? L : R;
+    const idx = rows.findIndex(tr => num(tr) === s.line);
+    if (idx >= 0) addRow(rows[idx], (s.side === 'old' ? R : L)[idx], s.mark, 'sent-row');
+  }
 }
 
 // Выделение в панели диффа → фрагмент с привязкой к файлу, стороне и строкам
@@ -860,6 +974,7 @@ const askBtn = document.getElementById('ask-btn');
 const ask = document.getElementById('ask');
 const toast = document.getElementById('toast');
 let picked = null;
+const sent = [];
 
 function showToast(text) {
   toast.textContent = text;
@@ -882,9 +997,11 @@ function pick() {
   const [i1, i2] = [all.indexOf(a), all.indexOf(b)].sort((x, y) => x - y);
   const rows = all.slice(i1, i2 + 1).filter(tr => lineNum(tr) !== null);
   if (!rows.length) return null;
-  const f = D.files[+block.id.slice(1)];
+  const file = +block.id.slice(1);
+  const f = D.files[file];
   const side = sideIdx === 0 ? 'old' : 'new';
   return {
+    file,
     path: side === 'old' ? (f.old || f.new) : (f.new || f.old), side,
     start: lineNum(rows[0]), end: lineNum(rows[rows.length - 1]),
     code: rows.map(tr => (tr.querySelector('.d2h-code-line-ctn') || {}).textContent || '').join('\n'),
@@ -956,6 +1073,7 @@ async function send() {
   const last = p.rows[p.rows.length - 1];
   const other = [...p.other.querySelectorAll('tbody tr')][p.all.indexOf(last)];
   addRow(last, other, mark, 'sent-row');
+  sent.push({file: p.file, side: p.side, line: p.end, mark});
   closeAsk();
   window.getSelection().removeAllRanges();
 }

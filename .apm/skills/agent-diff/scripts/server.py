@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 
-from page import ann_version, build_page, open_window, page_data, read_delivered, read_jsonl
+from page import ann_version, build_page, open_window, page_data, read_delivered, read_jsonl, window_cmd
 
 
 # Вкладка шлёт alive раз в минуту: молчит три — закрыта, даже если bye не дошёл
@@ -27,6 +27,11 @@ NO_AGENT_IDLE = 5 * 60
 EVENTS_WAIT = 25
 # Как часто POST events проверяет файлы: ответ агента появляется на странице с такой задержкой
 EVENTS_POLL = 0.3
+# Агент ставит watch следующим шагом после старта сервера, обычно за десяток секунд; окно ждёт его,
+# чтобы страница не начинала с «агент не слушает», а без watch всё равно открывается и честно это показывает
+OPEN_WAIT = 30
+# watch трогает watch.alive раз в 0,5 с: чаще проверять незачем
+WATCH_POLL = 0.5
 # Сколько раз GET пробует собрать страницу, пока агент дописывает annotations.json: около трёх секунд
 GET_RETRIES = 10
 
@@ -44,6 +49,20 @@ def pending_events(path, cursor, version):
             data, _ = page_data(path)
             events.update(ann=data["ann"], ann_version=data["ann_version"])
     return events
+
+
+def wait_watch(alive, since, timeout):
+    """Ждёт, пока watch тронет watch.alive позже since; True — дождался, False — вышел timeout.
+
+    Файл от прошлого разбора в том же каталоге старше since и не считается."""
+    deadline = time.time() + timeout
+    while True:
+        with contextlib.suppress(OSError):
+            if os.path.getmtime(alive) >= since:
+                return True
+        if time.time() >= deadline:
+            return False
+        time.sleep(WATCH_POLL)
 
 
 def write_reply(path, note_id, text):
@@ -168,8 +187,15 @@ def serve(path, open_browser, port, idle_minutes=30):
     for w in warnings:
         print(f"!!! {w}")
     print(f"страница: {url}", flush=True)
-    if open_browser:
-        open_window(url)
+    # Без браузера строка «откройте адрес вручную» нужна сразу, рядом со строкой страницы
+    cmd = window_cmd(url) if open_browser else None
+
+    def open_after_watch():
+        wait_watch(alive, state["started"], OPEN_WAIT)
+        open_window(cmd)
+
+    if cmd:
+        threading.Thread(target=open_after_watch, daemon=True).start()
 
     def idle():
         while True:

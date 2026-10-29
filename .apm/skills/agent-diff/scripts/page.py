@@ -132,13 +132,18 @@ def build_page(path):
     return template.replace("__TITLE__", html.escape(data["title"])).replace("__DATA__", payload), warnings
 
 
-def open_window(url):
-    """Окно Chrome без вкладок и адресной строки, а без Chrome — браузер по умолчанию."""
+def window_cmd(url):
+    """Команда окна Chrome без вкладок и адресной строки, а без Chrome — браузера по умолчанию.
+
+    Нет ни того, ни другого — печатает, что адрес открывать вручную, и возвращает None."""
     chrome = next((b for b in ("google-chrome", "chromium", "chromium-browser") if shutil.which(b)), None)
     cmd = [chrome, f"--app={url}"] if chrome else ["xdg-open", url] if shutil.which("xdg-open") else None
     if cmd is None:
         print("нет ни Chrome, ни xdg-open — откройте адрес вручную")
-        return
+    return cmd
+
+
+def open_window(cmd):
     subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
@@ -150,5 +155,6 @@ def render_page(path, open_browser):
     for w in warnings:
         print(f"!!! {w}")
     print(f"страница: {page}")
-    if open_browser:
-        open_window(f"file://{os.path.abspath(page)}")
+    cmd = window_cmd(f"file://{os.path.abspath(page)}") if open_browser else None
+    if cmd:
+        open_window(cmd)

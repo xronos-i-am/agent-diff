@@ -19,7 +19,7 @@ SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent
 sys.path.insert(0, SCRIPTS)
 from page import ann_version  # noqa: E402
 from server import (DELIVER_WAIT, EVENTS_WAIT, NO_AGENT_IDLE, TAB_TTL, WATCH_TTL, listening,  # noqa: E402
-                    pending_events, should_stop, write_reply)
+                    pending_events, should_stop, wait_watch, write_reply)
 
 NOW = 1_000_000.0
 
@@ -71,6 +71,32 @@ class ShouldStopTest(unittest.TestCase):
 
     def test_open_tab_keeps_server_without_agent(self):
         self.assertFalse(should_stop(NOW, NOW - 10 * self.IDLE, {"a": NOW - 60}, 0, False, self.IDLE))
+
+
+class WaitWatchTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.alive = os.path.join(self.dir, "watch.alive")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def touch(self, mtime=None):
+        with open(self.alive, "a"):
+            os.utime(self.alive, None if mtime is None else (mtime, mtime))
+
+    def test_watch_appears(self):
+        threading.Timer(0.2, self.touch).start()
+        started = time.time()
+        self.assertTrue(wait_watch(self.alive, started - 1, 5))
+        self.assertLess(time.time() - started, 2)
+
+    def test_old_watch_alive_does_not_count(self):
+        self.touch(time.time() - 60)
+        self.assertFalse(wait_watch(self.alive, time.time() - 1, 0.5))
+
+    def test_no_watch_times_out(self):
+        self.assertFalse(wait_watch(self.alive, time.time(), 0.5))
 
 
 class PendingEventsTest(unittest.TestCase):

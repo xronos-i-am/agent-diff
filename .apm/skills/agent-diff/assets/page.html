@@ -11,11 +11,11 @@
 <style>
 :root { --bg: #fff; --fg: #1f2328; --muted: #656d76; --line: #d0d7de; --panel: #f6f8fa;
         --moved: rgba(130, 80, 223, .22); --cmt: #fff8c5; --cmt-edge: #d4a72c; --accent: #0969da;
-        --sent: rgba(9, 105, 218, .12); }
+        --sent: rgba(9, 105, 218, .12); --ok: #1a7f37; --bad: #cf222e; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --line: #30363d; --panel: #161b22;
           --moved: rgba(163, 113, 247, .28); --cmt: #3b2e0a; --cmt-edge: #9e6a03; --accent: #4493f8;
-          --sent: rgba(68, 147, 248, .16); }
+          --sent: rgba(68, 147, 248, .16); --ok: #3fb950; --bad: #f85149; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg);
@@ -62,6 +62,14 @@ code { font-family: ui-monospace, monospace; font-size: 12px; background: var(--
 .legend span { display: inline-block; padding: 0 6px; border-radius: 4px; margin-right: 6px; }
 tr.sent-row td { background: var(--sent); border-left: 3px solid var(--accent); padding: 6px 10px; }
 tr.picked td { background: var(--sent) !important; }
+.st { display: inline-block; width: 1em; text-align: center; font-weight: 700; }
+.st.ok { color: var(--ok); }
+.st.bad { color: var(--bad); cursor: help; }
+.st.spin { width: .85em; height: .85em; vertical-align: -1px; border: 2px solid var(--line);
+           border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+#agent-state { color: var(--bad); font-weight: 600; }
+button:disabled { opacity: .5; cursor: not-allowed; }
 #ask-btn { position: absolute; z-index: 30; display: none; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
 #ask { position: absolute; z-index: 31; display: none; width: min(560px, calc(100vw - 32px));
        background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px;
@@ -312,11 +320,12 @@ function decorate(i, el) {
     addRow(mine, other, `💬 ${fmt(c.text)}`, 'agent');
   }
   // Отметки отправленных фрагментов: перерисовка после раскрытия строк иначе их сотрёт
-  for (const s of sent.filter(s => s.file === i)) {
+  sent.forEach((s, k) => {
+    if (s.file !== i) return;
     const rows = s.side === 'old' ? L : R;
     const idx = rows.findIndex(tr => num(tr) === s.line);
-    if (idx >= 0) addRow(rows[idx], (s.side === 'old' ? R : L)[idx], s.mark, 'sent-row');
-  }
+    if (idx >= 0) addRow(rows[idx], (s.side === 'old' ? R : L)[idx], markSpan(k), 'sent-row');
+  });
 }
 
 // Выделение в панели диффа → фрагмент с привязкой к файлу, стороне и строкам
@@ -326,6 +335,50 @@ const ask = document.getElementById('ask');
 const toast = document.getElementById('toast');
 let picked = null;
 const sent = [];
+const TAB = Math.random().toString(36).slice(2);
+const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
+let agentOff = null;
+
+const post = (action, body, extra) => fetch(action, {
+  method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), ...extra,
+});
+
+// Отметка фрагмента — одна иконка, она меняется на месте: отправляется → ✓ получил или ✗ не получил
+function markInner(s) {
+  if (s.state === 'copied') return `📋 скопировано для агента — вставьте в терминал: ${esc(s.text)}`;
+  const icon = {
+    sending: '<span class="st spin" title="отправляется"></span>',
+    ok: '<span class="st ok" title="агент получил">✓</span>',
+    late: '<span class="st bad" title="агент пока не получил — дойдёт, когда он снова начнёт слушать">✗</span>',
+    fail: `<span class="st bad" title="сервер не принял комментарий (${esc(s.err)})">✗</span>`,
+  }[s.state];
+  return `${icon} ${s.id ? `#${s.id} ` : ''}${esc(s.text)}`;
+}
+const markSpan = k => `<span data-sent="${k}">${markInner(sent[k])}</span>`;
+// Отметка есть и в невидимой копии строки на другой стороне: правятся обе, чтобы высота совпадала
+const refresh = k => document.querySelectorAll(`[data-sent="${k}"]`).forEach(el => { el.innerHTML = markInner(sent[k]); });
+
+function setAgent(msg) {
+  agentOff = msg;
+  const el = document.getElementById('agent-state');
+  el.textContent = msg || '';
+  el.hidden = !msg;
+  askBtn.disabled = !!msg;
+  ask.querySelector('[data-a=send]').disabled = !!msg;
+}
+
+// Сервер гаснет, когда вкладок нет: alive раз в минуту держит его, а ответ говорит, слушает ли агент
+async function heartbeat() {
+  try {
+    const r = await post('alive', {tab: TAB});
+    if (!r.ok) throw new Error(r.status);
+    const st = await r.json();
+    setAgent(st.listening ? null : AGENT_OFF);
+    sent.forEach((s, k) => { if (s.state === 'late' && s.id <= st.delivered) { s.state = 'ok'; refresh(k); } });
+  } catch (err) {
+    setAgent('Сервер страницы не отвечает: комментарии не дойдут');
+  }
+}
 
 function showToast(text) {
   toast.textContent = text;
@@ -398,35 +451,41 @@ askBtn.addEventListener('click', () => {
 
 async function send() {
   const text = ask.querySelector('textarea').value.trim();
-  if (!picked || !text) return;
+  if (!picked || !text || (SERVED && agentOff)) return;
   const p = picked;
   const note = {path: p.path, side: p.side, start: p.start, end: p.end, code: p.code, text};
-  let mark;
-  if (SERVED) {
-    try {
-      const r = await fetch('note', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(note)});
-      if (!r.ok) throw new Error(r.status);
-      mark = `📨 #${(await r.json()).id} отправлено агенту: ${esc(text)}`;
-    } catch (err) {
-      showToast(`Сервер не ответил (${err.message}) — закройте окно и откройте страницу заново`);
-      return;
-    }
-  } else {
+  const s = {file: p.file, side: p.side, line: p.end, text, state: SERVED ? 'sending' : 'copied'};
+  if (!SERVED) {
     const lang = (p.path.split('.').pop() || '');
     const md = `${where(p)}\n\`\`\`${lang}\n${p.code}\n\`\`\`\n${text}`;
     try { await navigator.clipboard.writeText(md); } catch (err) {
       const t = document.createElement('textarea');
       t.value = md; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
     }
-    mark = `📋 скопировано для агента — вставьте в терминал: ${esc(text)}`;
     showToast('Фрагмент с комментарием в буфере обмена');
   }
   const last = p.rows[p.rows.length - 1];
   const other = [...p.other.querySelectorAll('tbody tr')][p.all.indexOf(last)];
-  addRow(last, other, mark, 'sent-row');
-  sent.push({file: p.file, side: p.side, line: p.end, mark});
+  sent.push(s);
+  const k = sent.length - 1;
+  addRow(last, other, markSpan(k), 'sent-row');
   closeAsk();
   window.getSelection().removeAllRanges();
+  if (!SERVED) return;
+  // Сервер отвечает, когда watch напечатал фрагмент агенту, но не позже чем через 10 с
+  try {
+    const r = await post('note', note);
+    if (!r.ok) throw new Error(r.status);
+    const res = await r.json();
+    s.id = res.id;
+    s.state = res.delivered ? 'ok' : 'late';
+    if (!res.delivered) setAgent(AGENT_OFF);
+  } catch (err) {
+    s.state = 'fail';
+    s.err = err.message;
+    showToast(`Сервер не ответил (${err.message}) — закройте окно и откройте страницу заново`);
+  }
+  refresh(k);
 }
 
 ask.addEventListener('click', e => {
@@ -458,7 +517,8 @@ function build() {
   bar.innerHTML = `<button data-a="open">Развернуть всё</button><button data-a="close">Свернуть всё</button>`
     + `<span class="legend muted"><span style="background:var(--moved)">перенесено</span>`
     + `<span style="background:var(--cmt)">💬 комментарий агента</span>`
-    + `<span style="background:var(--sent)">выделите строки — 💬 агенту</span></span>`;
+    + `<span style="background:var(--sent)">выделите строки — 💬 агенту</span></span>`
+    + `<span id="agent-state" hidden></span>`;
   bar.addEventListener('click', e => {
     const a = e.target.dataset.a;
     if (a) document.querySelectorAll('details.file').forEach(d => { d.open = a === 'open'; });
@@ -490,6 +550,13 @@ function build() {
 }
 
 build();
+if (SERVED) {
+  heartbeat();
+  setInterval(heartbeat, 60000);
+  // Закрытая вкладка прощается сразу; обновлённая снова шлёт alive при загрузке
+  addEventListener('pagehide', () => post('bye', {tab: TAB}, {keepalive: true}).catch(() => {}));
+  addEventListener('pageshow', e => { if (e.persisted) heartbeat(); });
+}
 </script>
 </body>
 </html>

@@ -3,3 +3,11 @@ version: 0.1.0
 description: Открывает MR в браузере side-by-side с механикой (переименования, переносы, форматирование) и комментариями агента к строкам
 author: Sergei Malykh
 type: hybrid
+targets:
+  - claude
+# Скиллы только для работы над agent-diff в этом репозитории: apm install --dev ставит их
+# в .claude/ рядом, а установка пакета в другие проекты и apm pack их не берут
+devDependencies:
+  apm:
+    - git: xronos-i-am/writing-instructions
+    - mattpocock/skills

@@ -3,8 +3,6 @@ version: 0.1.1
 description: Открывает MR в браузере side-by-side с механикой (переименования, переносы, форматирование) и комментариями агента к строкам
 author: Sergei Malykh
 type: hybrid
-targets:
-  - claude
 # Обвязка разработки: dev-скиллы, git-хуки и выпуск версии приходят из skill-kit;
 # установка пакета в другие проекты и apm pack их не берут
 devDependencies:

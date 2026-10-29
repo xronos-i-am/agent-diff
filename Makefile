@@ -10,7 +10,7 @@ install:
 	ln -sfn $(SKILL_DIR)/scripts/agent-diff $(HOME)/.local/bin/agent-diff
 
 dev:
-	apm update --yes
+	apm update --yes --target claude
 	git config core.hooksPath $(KIT)/githooks
 
 # make release [minor|major] — по умолчанию patch; слово после release уходит в release.sh, и он

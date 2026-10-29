@@ -78,11 +78,54 @@ def load_annotations(path, files):
             "groups": groups, "comments": comments}, warnings
 
 
-def build_page(path):
+def read_delivered(path):
+    try:
+        with open(os.path.join(path, "delivered")) as f:
+            return int(f.read().strip() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def read_jsonl(path, name):
+    """Записи файла по порядку; недописанная последняя строка ещё не запись."""
+    records = []
+    try:
+        with open(os.path.join(path, name)) as f:
+            for line in f:
+                if not line.endswith("\n"):
+                    break
+                if line.strip():
+                    records.append(json.loads(line))
+    except OSError:
+        pass
+    return records
+
+
+def ann_version(path):
+    """Версия аннотации — время её правки: страница по ней узнаёт, что агент переписал annotations.json."""
+    try:
+        return str(os.stat(os.path.join(path, "annotations.json")).st_mtime_ns)
+    except OSError:
+        return "0"
+
+
+def page_data(path):
+    """Данные страницы: карта, аннотация и переписка — фрагменты человека и ответы агента на них."""
+    version = ann_version(path)
     with open(os.path.join(path, "map.json")) as f:
         data = json.load(f)
     ann, warnings = load_annotations(path, data["files"])
     data["ann"] = ann
+    data["ann_version"] = version
+    # Переписка живёт в файлах каталога, а не на странице: после перезагрузки она снова на своих строках
+    data["notes"] = read_jsonl(path, "feedback.jsonl")
+    data["replies"] = read_jsonl(path, "replies.jsonl")
+    data["delivered"] = read_delivered(path)
+    return data, warnings
+
+
+def build_page(path):
+    data, warnings = page_data(path)
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     with open(PAGE) as f:
         template = f.read()

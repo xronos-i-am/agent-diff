@@ -68,6 +68,8 @@ code { font-family: ui-monospace, monospace; font-size: 14px; background: var(--
 /* Свой комментарий заметен так же, как комментарий агента: сплошной фон и цветной край, только синие */
 tr.sent-row td { background: var(--mine); border-left: 3px solid var(--mine-edge); }
 tr.picked td { background: var(--sent) !important; }
+.cmt-file.sent-file { background: var(--mine); border-left-color: var(--mine-edge); }
+.reply { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--mine-edge); white-space: pre-wrap; }
 .st { display: inline-block; width: 1em; text-align: center; font-weight: 700; }
 .st.ok { color: var(--ok); }
 .st.bad { color: var(--bad); cursor: help; }
@@ -102,11 +104,12 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 <script id="data" type="application/json">__DATA__</script>
 <script>
 const D = JSON.parse(document.getElementById('data').textContent);
-const A = D.ann;
+let A = D.ann;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const fmt = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 const label = f => f.old && f.new && f.old !== f.new ? `${f.old} → ${f.new}` : (f.new || f.old);
 const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
+const pathOf = (f, side) => (side === 'old' ? f.old || f.new : f.new || f.old);
 const viewedKey = i => `agent-diff:${D.head}:${D.files[i].new || D.files[i].old}`;
 
 const ROLE = {read: 'читать', same: 'то же самое', differs: 'отличается'};
@@ -131,7 +134,7 @@ function fileBlock(i, role, note, open) {
   d.id = `f${i}`;
   const viewed = store(viewedKey(i)) === '1';
   if (viewed) d.classList.add('viewed');
-  d.open = open && !viewed;
+  d.open = open;
   d.innerHTML = `<summary><span class="path">${esc(label(f))}</span><span class="stat">${esc(stat(f))}</span>`
     + (role ? `<span class="badge ${role}">${ROLE[role] || esc(role)}</span>` : '')
     + (note ? `<span class="note">${fmt(note)}</span>` : '')
@@ -335,6 +338,8 @@ function decorate(i, el) {
     const rows = s.side === 'old' ? L : R;
     const idx = rows.findIndex(tr => num(tr) === s.line);
     if (idx >= 0) addRow(rows[idx], (s.side === 'old' ? R : L)[idx], markSpan(k), 'sent-row');
+    // Строку из раскрытого контекста после перезагрузки не видно: фрагмент встаёт над диффом файла
+    else el.insertAdjacentHTML('afterbegin', `<div class="cmt-file sent-file">${s.side}:${s.line} ${markSpan(k)}</div>`);
   });
 }
 
@@ -345,6 +350,11 @@ const ask = document.getElementById('ask');
 const toast = document.getElementById('toast');
 let picked = null;
 const sent = [];
+// Ответы агента по номеру фрагмента: ответ может прийти раньше, чем страница узнала номер своего фрагмента
+const replies = {};
+let cursor = 0;
+let annVersion = D.ann_version;
+let pendingAnn = null;
 const TAB = Math.random().toString(36).slice(2);
 const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
 let agentOff = null;
@@ -362,7 +372,8 @@ function markInner(s) {
     late: '<span class="st bad" title="агент пока не получил — дойдёт, когда он снова начнёт слушать">✗</span>',
     fail: `<span class="st bad" title="сервер не принял комментарий (${esc(s.err)})">✗</span>`,
   }[s.state];
-  return `${icon} ${s.id ? `#${s.id} ` : ''}${esc(s.text)}`;
+  return `${icon} ${s.id ? `#${s.id} ` : ''}${esc(s.text)}`
+    + (replies[s.id] || []).map(t => `<div class="reply">🤖 ${fmt(t)}</div>`).join('');
 }
 const markSpan = k => `<span data-sent="${k}">${markInner(sent[k])}</span>`;
 // Отметка есть и в невидимой копии строки на другой стороне: правятся обе, чтобы высота совпадала
@@ -420,7 +431,7 @@ function pick() {
   const side = sideIdx === 0 ? 'old' : 'new';
   return {
     file,
-    path: side === 'old' ? (f.old || f.new) : (f.new || f.old), side,
+    path: pathOf(f, side), side,
     start: lineNum(rows[0]), end: lineNum(rows[rows.length - 1]),
     code: rows.map(tr => (tr.querySelector('.d2h-code-line-ctn') || {}).textContent || '').join('\n'),
     rows, other: panes[1 - sideIdx], all,
@@ -434,6 +445,50 @@ function closeAsk() {
   askBtn.style.display = 'none';
   if (picked) picked.rows.forEach(tr => tr.classList.remove('picked'));
   picked = null;
+  // После текущего обработчика: раскрытие строк сначала допишет f.view, и новая разметка его покажет
+  if (pendingAnn) setTimeout(() => { if (pendingAnn) rebuild(pendingAnn); }, 0);
+}
+
+// Новая аннотация без перезагрузки: раскрытые файлы и место чтения остаются, где были
+function rebuild(ann) {
+  if (ask.style.display === 'block') { pendingAnn = ann; return; }
+  pendingAnn = null;
+  closeAsk();
+  const files = [...document.querySelectorAll('details.file')];
+  const opened = new Set(files.filter(d => d.open).map(d => +d.id.slice(1)));
+  const anchor = files.find(d => d.getBoundingClientRect().bottom > 0);
+  const top = anchor && anchor.getBoundingClientRect().top;
+  A = ann;
+  build(opened);
+  setAgent(agentOff);
+  // Открытые файлы рисуются в requestAnimationFrame из build: прокрутка правится после них
+  if (anchor) requestAnimationFrame(() => {
+    const el = document.getElementById(anchor.id);
+    if (el) window.scrollBy(0, el.getBoundingClientRect().top - top);
+  });
+}
+
+const keepReply = r => (replies[r.id] = replies[r.id] || []).push(r.text);
+
+function addReply(r) {
+  keepReply(r);
+  sent.forEach((s, k) => { if (s.id === r.id) refresh(k); });
+}
+
+// Long-poll: сервер отвечает, как только агент ответил на фрагмент или переписал аннотацию
+async function listen() {
+  try {
+    const r = await post('events', {cursor, ann: annVersion});
+    if (!r.ok) throw new Error(r.status);
+    const ev = await r.json();
+    (ev.replies || []).forEach(addReply);
+    if (ev.cursor !== undefined) cursor = ev.cursor;
+    if (ev.ann) { annVersion = ev.ann_version; rebuild(ev.ann); }
+    listen();
+  } catch (err) {
+    // Сервер погас или перезапущен с новым адресом: повтор в ритме alive при молчащем агенте
+    setTimeout(listen, 5000);
+  }
 }
 
 document.addEventListener('mouseup', e => {
@@ -515,7 +570,9 @@ ask.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeAsk();
 });
 
-function build() {
+// opened — номера файлов, раскрытых до перерисовки; без него раскрыто то, что велит аннотация
+function build(opened) {
+  const isOpen = (i, open) => (opened ? opened.has(i) : open && store(viewedKey(i)) !== '1');
   const app = document.getElementById('app');
   const total = D.files.reduce((s, f) => [s[0] + f.add, s[1] + f.del], [0, 0]);
   let h = `<h1>${esc(D.title)}</h1><div class="meta">${esc(D.repo)} · ${D.old.slice(0, 10)}..${D.head.slice(0, 10)}`
@@ -547,7 +604,7 @@ function build() {
     const sec = document.createElement('section');
     sec.id = `g${k}`;
     sec.innerHTML = `<h2>${k + 1}. ${esc(g.title)}</h2>` + (g.description ? `<div class="summary">${fmt(g.description)}</div>` : '');
-    g.files.forEach(x => sec.appendChild(fileBlock(x.file, x.role, x.note, x.role !== 'same')));
+    g.files.forEach(x => sec.appendChild(fileBlock(x.file, x.role, x.note, isOpen(x.file, x.role !== 'same'))));
     app.appendChild(sec);
   });
 
@@ -562,14 +619,23 @@ function build() {
     const h3 = document.createElement('h3');
     h3.textContent = `${title} (${ids.length})`;
     mech.appendChild(h3);
-    ids.forEach(i => mech.appendChild(fileBlock(i, null, null, false)));
+    ids.forEach(i => mech.appendChild(fileBlock(i, null, null, isOpen(i, false))));
   }
   app.appendChild(mech);
 }
 
+// Переписка из прошлых загрузок страницы: фрагменты встают на свои строки вместе с ответами
+for (const n of D.notes || []) {
+  const file = D.files.findIndex(f => pathOf(f, n.side) === n.path);
+  if (file >= 0) sent.push({file, side: n.side, line: n.end, text: n.text, id: n.id,
+                            state: n.id <= D.delivered ? 'ok' : 'late'});
+}
+(D.replies || []).forEach(keepReply);
+cursor = (D.replies || []).length;
 build();
 if (SERVED) {
   heartbeat();
+  listen();
   // Закрытая вкладка прощается сразу; обновлённая снова шлёт alive при загрузке
   addEventListener('pagehide', () => post('bye', {tab: TAB}, {keepalive: true}).catch(() => {}));
   addEventListener('pageshow', e => { if (e.persisted) heartbeat(); });

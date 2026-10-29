@@ -1,4 +1,5 @@
-"""Обмен со страницей: сервер принимает выделенные фрагменты, watch доставляет их агенту."""
+"""Обмен со страницей: сервер принимает выделенные фрагменты, watch доставляет их агенту,
+а ответы агента и правки аннотации сервер отдаёт странице."""
 
 import contextlib
 import http.server
@@ -10,7 +11,7 @@ import sys
 import threading
 import time
 
-from page import build_page, open_window
+from page import ann_version, build_page, open_window, page_data, read_delivered, read_jsonl
 
 
 # Вкладка шлёт alive раз в минуту: молчит три — закрыта, даже если bye не дошёл
@@ -21,14 +22,36 @@ WATCH_TTL = 120
 DELIVER_WAIT = 10
 # Без вкладок и без агента сервер ждёт меньше: комментарии со страницы всё равно некому получить
 NO_AGENT_IDLE = 5 * 60
+# Сколько POST events ждёт ответа агента или правки аннотации, прежде чем ответить пусто:
+# висящий запрос держит поток сервера, а страница переподключается сразу, так что ждать дольше незачем
+EVENTS_WAIT = 25
+# Как часто POST events проверяет файлы: ответ агента появляется на странице с такой задержкой
+EVENTS_POLL = 0.3
+# Сколько раз GET пробует собрать страницу, пока агент дописывает annotations.json: около трёх секунд
+GET_RETRIES = 10
 
 
-def read_delivered(path):
-    try:
-        with open(os.path.join(path, "delivered")) as f:
-            return int(f.read().strip() or 0)
-    except (OSError, ValueError):
-        return 0
+def pending_events(path, cursor, version):
+    """Что страница ещё не видела: ответы после первых cursor и аннотация, если её версия не version.
+
+    Пустой словарь — нового нет; аннотация, которая не разбирается как JSON, ещё дописывается."""
+    events = {}
+    replies = read_jsonl(path, "replies.jsonl")[cursor:]
+    if replies:
+        events.update(replies=replies, cursor=cursor + len(replies))
+    if ann_version(path) != version:
+        with contextlib.suppress(ValueError):
+            data, _ = page_data(path)
+            events.update(ann=data["ann"], ann_version=data["ann_version"])
+    return events
+
+
+def write_reply(path, note_id, text):
+    """Дописывает ответ агента на фрагмент #note_id в replies.jsonl; фрагмента нет — ValueError."""
+    if not any(r["id"] == note_id for r in read_jsonl(path, "feedback.jsonl")):
+        raise ValueError(f"нет фрагмента #{note_id}")
+    with open(os.path.join(path, "replies.jsonl"), "a") as f:
+        f.write(json.dumps({"id": note_id, "text": text}, ensure_ascii=False) + "\n")
 
 
 def listening(now, watch_mtime, delivered, posted):
@@ -80,14 +103,19 @@ def serve(path, open_browser, port, idle_minutes=30):
         def do_GET(self):
             if self.path != f"/{token}/":
                 return self.reply(404, "нет такой страницы", "text/plain; charset=utf-8")
-            # Страница собирается заново на каждый запрос: правка аннотации видна после обновления
-            page_html, _ = build_page(path)
-            self.reply(200, page_html, "text/html; charset=utf-8")
+            # Страница собирается заново на каждый запрос: в ней последняя аннотация и вся переписка
+            for _ in range(GET_RETRIES):
+                with contextlib.suppress(ValueError):
+                    page_html, _ = build_page(path)
+                    return self.reply(200, page_html, "text/html; charset=utf-8")
+                time.sleep(EVENTS_POLL)
+            self.reply(503, "агент дописывает annotations.json — обновите страницу через пару секунд",
+                       "text/plain; charset=utf-8")
 
         def do_POST(self):
             # application/json с чужого сайта браузер шлёт только после preflight, а на него сервер не отвечает
             action = self.path.removeprefix(f"/{token}/")
-            if action not in ("note", "alive", "bye") or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            if action not in ("note", "alive", "bye", "events") or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self.reply(404, "нет такого адреса", "text/plain; charset=utf-8")
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             getattr(self, f"post_{action}")(body)
@@ -97,6 +125,14 @@ def serve(path, open_browser, port, idle_minutes=30):
                 tabs[str(body.get("tab"))] = time.time()
             self.reply(200, json.dumps({"listening": agent_listening(), "delivered": read_delivered(path)}),
                        "application/json")
+
+        def post_events(self, body):
+            # Long-poll: запрос висит, пока не появится новое, и страница получает ответ агента сразу
+            deadline = time.time() + EVENTS_WAIT
+            while not (events := pending_events(path, int(body.get("cursor") or 0), str(body.get("ann")))) \
+                    and time.time() < deadline:
+                time.sleep(EVENTS_POLL)
+            self.reply(200, json.dumps(events, ensure_ascii=False), "application/json")
 
         def post_bye(self, body):
             with lock:
@@ -158,6 +194,15 @@ def serve(path, open_browser, port, idle_minutes=30):
 
 # Длинный фрагмент целиком лежит в feedback.jsonl: в уведомлении агенту хватает начала
 WATCH_CODE_LINES = 40
+
+
+def send_reply(path, note_id, text):
+    """Ответ агента на фрагмент #note_id: страница показывает его под фрагментом."""
+    write_reply(path, note_id, text)
+    if os.path.exists(os.path.join(path, "server.url")):
+        print(f"ответ на #{note_id} на странице")
+    else:
+        print(f"ответ на #{note_id} записан, но сервер страницы погас: его покажет страница от нового --serve")
 
 
 def watch(path):

@@ -21,6 +21,7 @@
                                 сервер гаснет сам, когда страница закрыта
   agent-diff --watch DIR        фрагменты со страницы, которые агент ещё не получил; выходит
                                 вслед за сервером
+  agent-diff --reply DIR N      ответ агента из stdin на фрагмент #N: страница показывает его сама
 
 Механика посчитана git и difftastic, а не пересказана; комментарии агента на странице помечены.
 """
@@ -42,7 +43,7 @@ from mechanics import blocks, classify, entries, moved_lines  # noqa: E402
 from page import render_page  # noqa: E402
 from prepare import prepare  # noqa: E402
 from resolve import resolve, short_target  # noqa: E402
-from server import serve, watch  # noqa: E402
+from server import send_reply, serve, watch  # noqa: E402
 
 
 def main():
@@ -62,6 +63,7 @@ def main():
     p.add_argument("--idle-minutes", type=int, default=30,
                    help="через сколько минут без открытой страницы --serve гаснет (по умолчанию 30)")
     p.add_argument("--watch", metavar="DIR", help="печатать фрагменты из DIR, которые агент ещё не получил, и ждать новых")
+    p.add_argument("--reply", nargs=2, metavar=("DIR", "N"), help="показать на странице ответ из stdin на фрагмент #N")
     p.add_argument("--no-open", action="store_true", help="не открывать страницу в браузере")
     args = p.parse_args()
 
@@ -73,6 +75,15 @@ def main():
         return
     if args.watch:
         watch(os.path.abspath(args.watch))
+        return
+    if args.reply:
+        text = sys.stdin.read().strip()
+        if not args.reply[1].isdigit() or not text:
+            sys.exit("agent-diff: нужны номер фрагмента и текст ответа в stdin")
+        try:
+            send_reply(os.path.abspath(args.reply[0]), int(args.reply[1]), text)
+        except ValueError as e:
+            sys.exit(f"agent-diff: {e}")
         return
 
     os.chdir(out("rev-parse", "--show-toplevel"))

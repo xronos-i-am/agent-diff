@@ -1,4 +1,5 @@
-"""Сервер страницы и watch: когда агент слушает, когда сервер гаснет, и живой обмен фрагментом."""
+"""Сервер страницы и watch: когда агент слушает, когда сервер гаснет, что нового у страницы,
+и живой обмен фрагментом и ответом."""
 
 import json
 import os
@@ -7,6 +8,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.request
@@ -15,7 +17,9 @@ import urllib.request
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
-from server import DELIVER_WAIT, NO_AGENT_IDLE, TAB_TTL, WATCH_TTL, listening, should_stop  # noqa: E402
+from page import ann_version  # noqa: E402
+from server import (DELIVER_WAIT, EVENTS_WAIT, NO_AGENT_IDLE, TAB_TTL, WATCH_TTL, listening,  # noqa: E402
+                    pending_events, should_stop, write_reply)
 
 NOW = 1_000_000.0
 
@@ -69,6 +73,52 @@ class ShouldStopTest(unittest.TestCase):
         self.assertFalse(should_stop(NOW, NOW - 10 * self.IDLE, {"a": NOW - 60}, 0, False, self.IDLE))
 
 
+class PendingEventsTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        with open(os.path.join(self.dir, "map.json"), "w") as f:
+            json.dump({"title": "t", "files": []}, f)
+        with open(os.path.join(self.dir, "feedback.jsonl"), "w") as f:
+            f.write(json.dumps({"id": 1, "text": "зачем?"}) + "\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def write_ann(self, text):
+        with open(os.path.join(self.dir, "annotations.json"), "w") as f:
+            f.write(text)
+
+    def test_nothing_new(self):
+        self.assertEqual(pending_events(self.dir, 0, ann_version(self.dir)), {})
+
+    def test_replies_after_cursor(self):
+        write_reply(self.dir, 1, "первый")
+        write_reply(self.dir, 1, "второй")
+        ev = pending_events(self.dir, 1, ann_version(self.dir))
+        self.assertEqual(ev, {"replies": [{"id": 1, "text": "второй"}], "cursor": 2})
+
+    def test_unfinished_reply_line_waits(self):
+        with open(os.path.join(self.dir, "replies.jsonl"), "w") as f:
+            f.write('{"id": 1, "te')
+        self.assertEqual(pending_events(self.dir, 0, ann_version(self.dir)), {})
+
+    def test_reply_to_unknown_fragment(self):
+        with self.assertRaises(ValueError):
+            write_reply(self.dir, 2, "ответ")
+
+    def test_new_annotation(self):
+        old = ann_version(self.dir)
+        self.write_ann('{"summary": "суть", "groups": []}')
+        ev = pending_events(self.dir, 0, old)
+        self.assertEqual(ev["ann"]["summary"], "суть")
+        self.assertEqual(ev["ann_version"], ann_version(self.dir))
+        self.assertEqual(pending_events(self.dir, 0, ev["ann_version"]), {})
+
+    def test_annotation_being_written_waits(self):
+        self.write_ann('{"summary": ')
+        self.assertEqual(pending_events(self.dir, 0, "0"), {})
+
+
 class ExchangeTest(unittest.TestCase):
     """Настоящие --serve и --watch: фрагмент доходит, а watch выходит вслед за остановленным сервером."""
 
@@ -96,8 +146,34 @@ class ExchangeTest(unittest.TestCase):
     def post(self, action, body):
         req = urllib.request.Request(self.url + action, json.dumps(body).encode(),
                                      {"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=DELIVER_WAIT + 5) as r:
+        with urllib.request.urlopen(req, timeout=max(DELIVER_WAIT, EVENTS_WAIT) + 5) as r:
             return json.load(r)
+
+    def test_reply_reaches_waiting_page_and_survives_reload(self):
+        note = {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x = 1", "text": "зачем?"}
+        self.assertEqual(self.post("note", note)["id"], 1)
+        tool = os.path.join(SCRIPTS, "agent-diff")
+        replier = subprocess.Popen([sys.executable, "-B", tool, "--reply", self.dir, "1"],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        # Страница уже ждёт событий, когда агент отвечает
+        threading.Timer(0.5, replier.communicate, ["чтобы `x` был задан"]).start()
+        started = time.time()
+        ev = self.post("events", {"cursor": 0, "ann": ann_version(self.dir)})
+        self.assertLess(time.time() - started, EVENTS_WAIT)
+        self.assertEqual(ev, {"replies": [{"id": 1, "text": "чтобы `x` был задан"}], "cursor": 1})
+        replier.wait(timeout=5)
+        self.assertEqual(replier.returncode, 0)
+        with urllib.request.urlopen(self.url, timeout=5) as r:
+            page = r.read().decode()
+        self.assertIn('"replies": [{"id": 1, "text": "чтобы `x` был задан"}]', page)
+        self.assertIn('"text": "зачем?"', page)
+
+    def test_reply_to_unknown_fragment_fails(self):
+        tool = os.path.join(SCRIPTS, "agent-diff")
+        r = subprocess.run([sys.executable, "-B", tool, "--reply", self.dir, "7"], input="ответ",
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr.strip(), "agent-diff: нет фрагмента #7")
 
     def test_fragment_delivered_and_watch_exits_after_server(self):
         note = {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x = 1", "text": "зачем?"}

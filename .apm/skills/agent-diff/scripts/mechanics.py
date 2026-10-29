@@ -10,14 +10,8 @@ from gitcmd import DIFF, git
 from patch import HUNK
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
-
-
 LEAD = re.compile(r"^\x1b\[([0-9;]*)m")
-
-
 OLD_MOVED, NEW_MOVED = "35", "36"
-
-
 MOVED_COLORS = [
     "color.diff.oldMoved=magenta", "color.diff.oldMovedAlternative=magenta",
     "color.diff.newMoved=cyan", "color.diff.newMovedAlternative=cyan",

@@ -8,13 +8,15 @@
                                 MR !123 так же
   agent-diff https://github.com/owner/repo/commit/<sha>
                                 коммит против первого родителя (и …/-/commit/<sha> в GitLab)
-  agent-diff 123                MR !123 или, если remote на github.com, PR #123
   agent-diff main...feature     от merge-base до feature
   agent-diff A..B               от A до B
   agent-diff feature            то же, что <ветка по умолчанию>...feature
-  agent-diff 123 --html         и страница: side-by-side дифф, перенос подсвечен
+  agent-diff                    незакоммиченные правки, с индексом и новыми файлами; в worktree —
+                                ещё и его коммиты от общего предка с веткой основного чекаута
+  agent-diff <цель> --html      и страница: side-by-side дифф, перенос подсвечен
 
-  agent-diff 123 --prepare DIR  данные страницы и дифф с номерами строк для агента
+  agent-diff <цель> --prepare DIR
+                                данные страницы и дифф с номерами строк для агента
   agent-diff --render DIR       страница из DIR с комментариями агента (DIR/annotations.json)
   agent-diff --serve DIR        та же страница с сервера: выделенный фрагмент уходит агенту
   agent-diff --watch DIR        фрагменты со страницы, которые агент ещё не получил
@@ -44,9 +46,9 @@ from server import serve, watch  # noqa: E402
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("target", nargs="?", help="ссылка на MR, PR или коммит, номер, диапазон A...B / A..B или ветка")
+    p.add_argument("target", nargs="?", help="ссылка на MR, PR или коммит, диапазон A...B / A..B или ветка; без цели — рабочее дерево")
     p.add_argument("--remote", help="remote MR (по умолчанию тот, на чей репозиторий указывает ссылка, иначе origin)")
-    p.add_argument("--base", help="база вместо ветки по умолчанию remote")
+    p.add_argument("--base", help="база вместо ветки по умолчанию remote или ветки основного чекаута")
     p.add_argument("-M", "--renames", type=int, default=30,
                    help="порог сходства для переименований, %% (по умолчанию 30)")
     p.add_argument("--min-lines", type=int, default=3,
@@ -69,8 +71,6 @@ def main():
     if args.watch:
         watch(os.path.abspath(args.watch))
         return
-    if not args.target:
-        p.error("нужна ссылка на MR или коммит, номер, диапазон или ветка")
 
     os.chdir(out("rev-parse", "--show-toplevel"))
     old, head, title, desc = resolve(args.target, args.remote, args.base)

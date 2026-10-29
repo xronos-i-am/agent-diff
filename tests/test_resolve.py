@@ -158,6 +158,7 @@ class ParseLink(unittest.TestCase):
         self.assertEqual(resolve.short_target("https://gitlab.example.com/g/app/-/merge_requests/7"), "mr-7")
         self.assertEqual(resolve.short_target("https://github.com/corp/app/commit/" + "a" * 40), "commit-" + "a" * 10)
         self.assertEqual(resolve.short_target("origin/feature"), "origin/feature")
+        self.assertEqual(resolve.short_target(None), "worktree")
 
 
 class PullRequest(Base):
@@ -211,15 +212,9 @@ class PullRequest(Base):
         self.assertEqual(msg, "agent-diff: в репозитории нет remote для github.com/other/repo; "
                               "запустите в клоне github.com/other/repo или укажите --remote")
 
-    def test_number_on_github_remote_is_pr(self):
-        _, head, title, _ = resolve.resolve("8", "upstream", None)
-        self.assertEqual(head, self.pr8)
-        self.assertTrue(title.startswith("PR #8 corp/app: "))
-
-    def test_number_on_local_path_remote_fails(self):
-        sh("git", "remote", "add", "local", self.hub)
-        msg = self.fails("6", "local", None)
-        self.assertIn("remote local не указывает на GitHub или GitLab", msg)
+    def test_number_asks_for_link(self):
+        msg = self.fails("6", "upstream", None)
+        self.assertEqual(msg, "agent-diff: номер 6 не называет репозиторий; дайте ссылку на MR или PR")
 
 
 class MergeRequest(Base):
@@ -231,11 +226,6 @@ class MergeRequest(Base):
         self.assertEqual(title, "MR !7 grp/sub/app: gl/main...refs/mr/7")
         self.assertEqual(desc, "MR\n\nТекст")
         self.assertEqual(self.cli_calls(), ["glab mr view 7 -R https://gitlab.example.com/grp/sub/app -F json"])
-
-    def test_number_on_gitlab_remote_is_mr(self):
-        _, head, title, _ = resolve.resolve("7", "gl", None)
-        self.assertEqual(head, self.feature)
-        self.assertTrue(title.startswith("MR !7 grp/sub/app: "))
 
 
 class Commit(Base):
@@ -277,6 +267,86 @@ class Range(Base):
                          (self.root, self.main, f"{self.root}..{self.main}", ""))
         old, head, title, desc = resolve.resolve("origin/release", None, None)
         self.assertEqual((old, head, title), (self.root, self.release, "origin/main...origin/release"))
+
+
+def write(repo, name, text):
+    with open(os.path.join(repo, name), "w") as f:
+        f.write(text)
+
+
+def tree(rev):
+    return sh("git", "ls-tree", "-r", "--name-only", rev).split("\n")
+
+
+class WorkTree(Base):
+    """Без цели: в основном чекауте клона work — незакоммиченные правки, в worktree — ещё и его коммиты."""
+
+    def test_clean_checkout_has_no_changes(self):
+        old, head, title, _ = resolve.resolve(None, None, None)
+        self.assertEqual((old, head), (self.main, self.main))
+
+    def test_snapshot_takes_index_unstaged_and_untracked_but_not_ignored(self):
+        write(self.work, ".gitignore", "*.log\n")
+        write(self.work, "staged.txt", "1")
+        sh("git", "add", "staged.txt")
+        write(self.work, "a.txt", "правка")
+        write(self.work, "new.txt", "1")
+        write(self.work, "debug.log", "1")
+        status = sh("git", "status", "--porcelain")
+        old, head, title, _ = resolve.resolve(None, None, None)
+        self.assertEqual(old, self.main)
+        self.assertEqual(sh("git", "rev-parse", f"{head}^"), self.main)
+        self.assertEqual(sorted(tree(head)), [".gitignore", "a.txt", "new.txt", "staged.txt"])
+        self.assertEqual(sh("git", "show", f"{head}:a.txt"), "правка")
+        self.assertEqual(title, f"рабочее дерево: HEAD..{head[:10]}")
+        # Настоящий индекс и рабочее дерево остались как были
+        self.assertEqual(sh("git", "status", "--porcelain"), status)
+
+    def test_branch_of_main_checkout_is_not_whole_history(self):
+        # В основном чекауте на ветке feature — только незакоммиченное, без коммитов ветки
+        sh("git", "checkout", "-q", "-b", "feature", "upstream/main")
+        commit(self.work, "f.txt", "1")
+        old, head, *_ = resolve.resolve(None, None, None)
+        self.assertEqual(old, head)
+
+    def add_worktree(self):
+        wt = self.work + "-wt"
+        sh("git", "worktree", "add", "-q", "-b", "wt", wt)
+        return wt
+
+    def test_worktree_from_merge_base_with_branch_of_main_checkout(self):
+        # Невыпушенный коммит main — база worktree, а не чужой коммит в его диффе
+        local = commit(self.work, "a.txt", "локально")
+        wt = self.add_worktree()
+        mine = commit(wt, "w.txt", "1")
+        commit(self.work, "a.txt", "после worktree")
+        write(wt, "w.txt", "2")
+        os.chdir(wt)
+        old, head, title, _ = resolve.resolve(None, None, None)
+        self.assertEqual(old, local)
+        self.assertEqual(sh("git", "rev-parse", f"{head}^"), mine)
+        self.assertEqual(title, f"worktree wt: main...{head[:10]}")
+
+    def test_clean_worktree_shows_its_commits(self):
+        wt = self.add_worktree()
+        mine = commit(wt, "w.txt", "1")
+        os.chdir(wt)
+        old, head, *_ = resolve.resolve(None, None, None)
+        self.assertEqual((old, head), (self.main, mine))
+
+    def test_detached_main_checkout_falls_back_to_default_branch(self):
+        wt = self.add_worktree()
+        sh("git", "checkout", "-q", "--detach", self.root)
+        mine = commit(wt, "w.txt", "1")
+        os.chdir(wt)
+        old, head, title, _ = resolve.resolve(None, None, None)
+        self.assertEqual((old, head), (self.main, mine))
+        self.assertTrue(title.startswith("worktree wt: origin/main..."))
+
+    def test_explicit_base_wins(self):
+        commit(self.work, "a.txt", "3")
+        old, *_ = resolve.resolve(None, None, self.root)
+        self.assertEqual(old, self.root)
 
 
 if __name__ == "__main__":

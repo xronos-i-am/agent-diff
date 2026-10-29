@@ -21,7 +21,11 @@ make install
 
 ```
 /agent-diff https://gitlab.example.com/group/project/-/merge_requests/123
+/agent-diff feature     # ветка против ветки по умолчанию
+/agent-diff             # незакоммиченные правки; в worktree — ещё и его коммиты
 ```
+
+Без аргумента в дифф идут индекс, неиндексированные правки и новые файлы, кроме игнорируемых. В worktree база — общий предок с веткой, на которой стоит основной чекаут, а если он не на ветке — с веткой по умолчанию remote; `--base` её перекрывает.
 
 Агент размечает MR и открывает страницу в отдельном окне Chrome. Чтобы спросить агента о коде, выделите строки в диффе, нажмите «💬 агенту» и напишите комментарий — агент ответит в терминале. Кнопки в строке `@@` показывают скрытые строки между изменениями: по 20 за раз или все сразу.
 
@@ -31,9 +35,9 @@ make install
 agent-diff https://github.com/owner/repo/pull/6                           # карта PR
 agent-diff https://gitlab.example.com/group/project/-/merge_requests/123  # карта MR
 agent-diff https://github.com/owner/repo/commit/<sha>                    # карта коммита
-agent-diff 123                  # MR !123, а если remote на github.com — PR #123
 agent-diff main...feature       # карта любого диапазона
-agent-diff 123 --html           # страница с side-by-side диффом
+agent-diff                      # карта незакоммиченных правок или worktree
+agent-diff feature --html       # страница с side-by-side диффом
 ```
 
 На странице, открытой без агента, «💬 агенту» копирует фрагмент с комментарием в буфер обмена — его можно вставить в любую сессию.

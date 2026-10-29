@@ -1,10 +1,12 @@
-"""Цель agent-diff — ссылка на MR, PR или коммит, номер, диапазон или ветка — как база и голова в git."""
+"""Цель agent-diff — ссылка на MR, PR или коммит, диапазон, ветка или рабочее дерево — как база и голова в git."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 from gitcmd import git, out
 
@@ -123,8 +125,57 @@ def resolve_commit(host, path, sha, remote, base):
     return old, head, f"Коммит {head[:10]} {path}: {b}..{head[:10]}", desc
 
 
+def snapshot():
+    """Коммит поверх HEAD со всем рабочим деревом — индексом, неиндексированными правками и
+    неотслеживаемыми файлами, кроме игнорируемых, — или сам HEAD, если правок нет. Снимок
+    собирается во временном индексе, так что настоящий индекс и рабочее дерево не меняются,
+    а git show <снимок>:<путь> работает, как для любого коммита."""
+    head = out("rev-parse", "HEAD")
+    with tempfile.TemporaryDirectory() as tmp:
+        index = os.path.join(tmp, "index")
+        # Копия настоящего индекса хранит его сведения о файлах: git add не перечитывает все файлы
+        real = out("rev-parse", "--path-format=absolute", "--git-path", "index")
+        if os.path.exists(real):
+            shutil.copy(real, index)
+        env = {**os.environ, "GIT_INDEX_FILE": index}
+        git("add", "-A", env=env)
+        tree = git("write-tree", env=env).stdout.strip()
+    if tree == out("rev-parse", "HEAD^{tree}"):
+        return head
+    return out("-c", "user.name=agent-diff", "-c", "user.email=agent-diff@localhost",
+               "commit-tree", tree, "-p", head, "-m", "незакоммиченные правки")
+
+
+def main_checkout_branch():
+    """Ветка основного чекаута — первой записи git worktree list — или None, если он не на ветке."""
+    for line in out("worktree", "list", "--porcelain").split("\n"):
+        if not line:
+            return None
+        if line.startswith("branch refs/heads/"):
+            return line[len("branch refs/heads/"):]
+    return None
+
+
+def resolve_worktree(remote, base):
+    """Рабочее дерево без цели. В основном чекауте — только незакоммиченные правки поверх HEAD.
+    В worktree — ещё и его коммиты: от общего предка с веткой основного чекаута, куда worktree
+    вольётся, а если основной чекаут не на ветке — с веткой по умолчанию remote."""
+    git_dir, common_dir = out("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").split("\n")
+    head = snapshot()
+    if base:
+        b = base
+    elif git_dir == common_dir:
+        return out("rev-parse", "HEAD"), head, f"рабочее дерево: HEAD..{head[:10]}", ""
+    else:
+        b = main_checkout_branch() or default_branch(remote)
+    branch = out("branch", "--show-current") or "HEAD"
+    return out("merge-base", b, "HEAD"), head, f"worktree {branch}: {b}...{head[:10]}", ""
+
+
 def short_target(target):
-    """Ссылка — как pr-<N>, mr-<N> или commit-<хеш>, остальное — как есть."""
+    """Ссылка — как pr-<N>, mr-<N> или commit-<хеш>, без цели — worktree, остальное — как есть."""
+    if not target:
+        return "worktree"
     link = parse_link(target)
     if not link:
         return target
@@ -134,19 +185,18 @@ def short_target(target):
 
 def resolve(target, remote, base):
     """База, голова, заголовок карты и описание (пустое, если цель — не MR и не коммит)."""
+    if not target:
+        return resolve_worktree(remote or "origin", base)
     link = parse_link(target)
     if link and link[0] == "commit":
         return resolve_commit(*link[1:], remote, base)
     if link:
         kind, host, path, n = link
         return resolve_mr(kind, host, path, n, remote or remote_for(host, path), base)
-    remote = remote or "origin"
     if target.isdigit():
-        repos = remote_repos(remote)
-        if not repos:
-            sys.exit(f"agent-diff: remote {remote} не указывает на GitHub или GitLab; дайте ссылку на MR")
-        kind = "pr" if repos[0][0] == "github.com" else "mr"
-        return resolve_mr(kind, *repos[0], target, remote, base)
+        # В форке origin — свой репозиторий, а MR открыт в чужом: номер не говорит, в каком
+        sys.exit(f"agent-diff: номер {target} не называет репозиторий; дайте ссылку на MR или PR")
+    remote = remote or "origin"
     if "..." in target:
         b, h = target.split("...", 1)
         return out("merge-base", b or "HEAD", h or "HEAD"), out("rev-parse", h or "HEAD"), target, ""

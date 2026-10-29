@@ -1,6 +1,6 @@
-# Скилл ставится в ~/.claude/skills через APM, а agent-diff в терминале — ссылка на ту же
-# установленную копию: одна команда возвращает обе, и версии не расходятся
-SKILL_DIR := $(HOME)/.claude/skills/agent-diff
+# Скилл ставится через APM в скиллы пользователя — $CLAUDE_CONFIG_DIR/skills, а без него ~/.claude/skills, —
+# а agent-diff в терминале — ссылка на ту же установленную копию: одна команда возвращает обе, и версии не расходятся
+SKILL_DIR := $(or $(CLAUDE_CONFIG_DIR),$(HOME)/.claude)/skills/agent-diff
 # Обвязка разработки приходит из skill-kit той версии, что записана в apm.yml
 KIT := .claude/skills/skill-kit
 

@@ -21,7 +21,6 @@ make install
 
 ```
 /agent-diff https://gitlab.example.com/group/project/-/merge_requests/123
-/agent-diff feature     # ветка против ветки по умолчанию
 /agent-diff             # незакоммиченные правки; в worktree — ещё и его коммиты
 ```
 
@@ -37,7 +36,7 @@ agent-diff https://gitlab.example.com/group/project/-/merge_requests/123  # ка
 agent-diff https://github.com/owner/repo/commit/<sha>                    # карта коммита
 agent-diff main...feature       # карта любого диапазона
 agent-diff                      # карта незакоммиченных правок или worktree
-agent-diff feature --html       # страница с side-by-side диффом
+agent-diff --html               # страница с side-by-side диффом
 ```
 
 На странице, открытой без агента, «💬 агенту» копирует фрагмент с комментарием в буфер обмена — его можно вставить в любую сессию.

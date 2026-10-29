@@ -260,13 +260,16 @@ class Commit(Base):
 
 
 class Range(Base):
-    def test_ranges_and_branch(self):
+    def test_ranges(self):
         self.assertEqual(resolve.resolve(f"{self.release}...{self.main}", None, None),
                          (self.root, self.main, f"{self.release}...{self.main}", ""))
         self.assertEqual(resolve.resolve(f"{self.root}..{self.main}", None, None),
                          (self.root, self.main, f"{self.root}..{self.main}", ""))
-        old, head, title, desc = resolve.resolve("origin/release", None, None)
-        self.assertEqual((old, head, title), (self.root, self.release, "origin/main...origin/release"))
+
+    def test_branch_asks_for_link_or_range(self):
+        msg = self.fails("origin/release", None, None)
+        self.assertEqual(msg, "agent-diff: origin/release — не ссылка и не диапазон; дайте ссылку на MR, PR или коммит, "
+                              "диапазон A...B или запустите без цели")
 
 
 def write(repo, name, text):

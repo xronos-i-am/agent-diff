@@ -1,4 +1,4 @@
-"""Цель agent-diff — ссылка на MR, PR или коммит, диапазон, ветка или рабочее дерево — как база и голова в git."""
+"""Цель agent-diff — ссылка на MR, PR или коммит, диапазон или рабочее дерево — как база и голова в git."""
 
 import json
 import os
@@ -196,12 +196,12 @@ def resolve(target, remote, base):
     if target.isdigit():
         # В форке origin — свой репозиторий, а MR открыт в чужом: номер не говорит, в каком
         sys.exit(f"agent-diff: номер {target} не называет репозиторий; дайте ссылку на MR или PR")
-    remote = remote or "origin"
     if "..." in target:
         b, h = target.split("...", 1)
         return out("merge-base", b or "HEAD", h or "HEAD"), out("rev-parse", h or "HEAD"), target, ""
     if ".." in target:
         b, h = target.split("..", 1)
         return out("rev-parse", b or "HEAD"), out("rev-parse", h or "HEAD"), target, ""
-    b = base or default_branch(remote)
-    return out("merge-base", b, target), out("rev-parse", target), f"{b}...{target}", ""
+    # Свою ветку показывает запуск без цели из её worktree, а чужую — ссылка на её MR
+    sys.exit(f"agent-diff: {target} — не ссылка и не диапазон; дайте ссылку на MR, PR или коммит, "
+             f"диапазон A...B или запустите без цели")

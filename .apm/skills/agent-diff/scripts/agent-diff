@@ -10,7 +10,6 @@
                                 коммит против первого родителя (и …/-/commit/<sha> в GitLab)
   agent-diff main...feature     от merge-base до feature
   agent-diff A..B               от A до B
-  agent-diff feature            то же, что <ветка по умолчанию>...feature
   agent-diff                    незакоммиченные правки, с индексом и новыми файлами; в worktree —
                                 ещё и его коммиты от общего предка с веткой основного чекаута
   agent-diff <цель> --html      и страница: side-by-side дифф, перенос подсвечен
@@ -46,7 +45,7 @@ from server import serve, watch  # noqa: E402
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("target", nargs="?", help="ссылка на MR, PR или коммит, диапазон A...B / A..B или ветка; без цели — рабочее дерево")
+    p.add_argument("target", nargs="?", help="ссылка на MR, PR или коммит или диапазон A...B / A..B; без цели — рабочее дерево")
     p.add_argument("--remote", help="remote MR (по умолчанию тот, на чей репозиторий указывает ссылка, иначе origin)")
     p.add_argument("--base", help="база вместо ветки по умолчанию remote или ветки основного чекаута")
     p.add_argument("-M", "--renames", type=int, default=30,

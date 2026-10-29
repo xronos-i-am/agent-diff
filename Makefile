@@ -1,16 +1,18 @@
 # Скилл ставится в ~/.claude/skills через APM, а agent-diff в терминале — ссылка на ту же
 # установленную копию: одна команда возвращает обе, и версии не расходятся
 SKILL_DIR := $(HOME)/.claude/skills/agent-diff
-# Обвязка разработки приходит из skill-kit: make dev ставит его свежую версию и включает его хуки
+# Обвязка разработки приходит из skill-kit той версии, что закреплена в apm.yml
 KIT := .claude/skills/skill-kit
 
-.PHONY: install dev release
+.PHONY: install setup release
 install:
 	apm install -g $(CURDIR) --target claude
 	ln -sfn $(SKILL_DIR)/scripts/agent-diff $(HOME)/.local/bin/agent-diff
 
-dev:
-	apm update --yes --target claude
+# После клона, смены тега skill-kit в apm.yml и правки своего скилла: ставит зависимости по
+# apm.lock.yaml, переставляет рабочую копию скилла и включает хуки skill-kit
+setup:
+	apm install --target claude
 	git config core.hooksPath $(KIT)/githooks
 
 # make release [minor|major] — по умолчанию patch; слово после release уходит в release.sh, и он

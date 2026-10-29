@@ -375,8 +375,11 @@ function setAgent(msg) {
   ask.querySelector('[data-a=send]').disabled = !!msg;
 }
 
-// Сервер гаснет, когда вкладок нет: alive раз в минуту держит его, а ответ говорит, слушает ли агент
+// Сервер гаснет, когда вкладок нет: alive раз в минуту держит его, а ответ говорит, слушает ли агент.
+// Пока агент не слушает, alive идёт каждые 5 с: страница открывается раньше, чем агент ставит watch,
+// и кнопка оживает сразу, как он начал слушать, а не через минуту
 async function heartbeat() {
+  clearTimeout(heartbeat.t);
   try {
     const r = await post('alive', {tab: TAB});
     if (!r.ok) throw new Error(r.status);
@@ -386,6 +389,7 @@ async function heartbeat() {
   } catch (err) {
     setAgent('Сервер страницы не отвечает: комментарии не дойдут');
   }
+  heartbeat.t = setTimeout(heartbeat, agentOff ? 5000 : 60000);
 }
 
 function showToast(text) {
@@ -487,7 +491,11 @@ async function send() {
     const res = await r.json();
     s.id = res.id;
     s.state = res.delivered ? 'ok' : 'late';
-    if (!res.delivered) setAgent(AGENT_OFF);
+    if (!res.delivered) {
+      setAgent(AGENT_OFF);
+      clearTimeout(heartbeat.t);
+      heartbeat.t = setTimeout(heartbeat, 5000);
+    }
   } catch (err) {
     s.state = 'fail';
     s.err = err.message;
@@ -560,7 +568,6 @@ function build() {
 build();
 if (SERVED) {
   heartbeat();
-  setInterval(heartbeat, 60000);
   // Закрытая вкладка прощается сразу; обновлённая снова шлёт alive при загрузке
   addEventListener('pagehide', () => post('bye', {tab: TAB}, {keepalive: true}).catch(() => {}));
   addEventListener('pageshow', e => { if (e.persisted) heartbeat(); });

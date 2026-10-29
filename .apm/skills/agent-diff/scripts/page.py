@@ -137,7 +137,7 @@ def window_cmd(url):
 
     Нет ни того, ни другого — печатает, что адрес открывать вручную, и возвращает None."""
     chrome = next((b for b in ("google-chrome", "chromium", "chromium-browser") if shutil.which(b)), None)
-    cmd = [chrome, f"--app={url}"] if chrome else ["xdg-open", url] if shutil.which("xdg-open") else None
+    cmd = [chrome, "--start-maximized", f"--app={url}"] if chrome else ["xdg-open", url] if shutil.which("xdg-open") else None
     if cmd is None:
         print("нет ни Chrome, ни xdg-open — откройте адрес вручную")
     return cmd

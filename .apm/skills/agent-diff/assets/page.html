@@ -10,11 +10,11 @@
 <script src="https://cdn.jsdelivr.net/npm/diff2html@3.4.56/bundles/js/diff2html-ui.min.js"></script>
 <style>
 :root { --bg: #fff; --fg: #1f2328; --muted: #656d76; --line: #d0d7de; --panel: #f6f8fa;
-        --moved: rgba(130, 80, 223, .22); --cmt: #fff8c5; --cmt-edge: #d4a72c; --accent: #0969da;
+        --moved: rgba(130, 80, 223, .22); --moved-edge: #8250df; --cmt: #fff8c5; --cmt-edge: #d4a72c; --accent: #0969da;
         --sent: rgba(9, 105, 218, .12); --mine: #ddf4ff; --mine-edge: #54aeff; --ok: #1a7f37; --bad: #cf222e; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --line: #30363d; --panel: #161b22;
-          --moved: rgba(163, 113, 247, .28); --cmt: #3b2e0a; --cmt-edge: #9e6a03; --accent: #4493f8;
+          --moved: rgba(163, 113, 247, .28); --moved-edge: #a371f7; --cmt: #3b2e0a; --cmt-edge: #9e6a03; --accent: #4493f8;
           --sent: rgba(68, 147, 248, .16); --mine: #0c2d6b; --mine-edge: #1f6feb; --ok: #3fb950; --bad: #f85149; }
 }
 * { box-sizing: border-box; }
@@ -68,6 +68,10 @@ code { font-family: ui-monospace, monospace; font-size: 14px; background: var(--
 /* Свой комментарий заметен так же, как комментарий агента: сплошной фон и цветной край, только синие */
 tr.sent-row td { background: var(--mine); border-left: 3px solid var(--mine-edge); }
 tr.picked td { background: var(--sent) !important; }
+tr.cmt-row.mv-link td { background: var(--moved); border-left: 3px solid var(--moved-edge); padding: 2px 10px; }
+.mv-link .cmt-body { font-size: 14px; }
+/* !important: фон перенесённых строк тоже !important, а вспышка должна его перебить */
+tr.jump td { background: var(--sent) !important; box-shadow: inset 0 0 0 2px var(--accent); }
 .cmt-body button.reply-btn { margin-top: 6px; font-size: 14px; }
 .cmt-file.sent-file { background: var(--mine); border-left-color: var(--mine-edge); }
 .reply { white-space: pre-wrap; }
@@ -152,10 +156,16 @@ function fileBlock(i, role, note, open) {
   if (general.length) fc.innerHTML = general.map(c => `<div class="cmt-file">🤖 ${fmt(c.text)}</div>`).join('');
   else fc.remove();
   const draw = () => { if (!d.dataset.drawn) { d.dataset.drawn = '1'; drawDiff(i, d.querySelector('.diff')); } };
+  // Переход к перенесённому блоку рисует файл сразу: событие toggle приходит позже, чем нужна прокрутка
+  d.draw = draw;
   d.addEventListener('toggle', () => d.open && draw());
   if (d.open) requestAnimationFrame(draw);
   return d;
 }
+
+// Путь и строки блока переноса на стороне old (откуда) или new (куда)
+const pairSide = (p, side) => (side === 'old' ? [p.from, p.from_start, p.from_end] : [p.to, p.to_start, p.to_end]);
+const sidePath = (f, side) => (side === 'old' ? f.old : f.new);
 
 function movedTitle(side, path, n) {
   for (const p of D.pairs) {
@@ -294,7 +304,7 @@ function lineNum(tr) {
 }
 
 // Строка под строкой диффа; невидимая копия на другой стороне держит строки обеих таблиц на одной высоте
-function addRow(tr, other, inner, cls) {
+function addRow(tr, other, inner, cls, before) {
   const make = ghost => {
     const r = document.createElement('tr');
     r.className = `cmt-row ${cls}` + (ghost ? ' ghost' : '');
@@ -302,8 +312,8 @@ function addRow(tr, other, inner, cls) {
     return r;
   };
   const rows = [make(false), make(true)];
-  tr.after(rows[0]);
-  other.after(rows[1]);
+  tr[before ? 'before' : 'after'](rows[0]);
+  other[before ? 'before' : 'after'](rows[1]);
   // Обе панели одной ширины, поэтому текст и его невидимая копия переносятся одинаково
   const pane = tr.closest('.d2h-file-side-diff');
   const width = Math.max(200, pane.clientWidth - 90);
@@ -326,6 +336,21 @@ function decorate(i, el) {
   R.forEach(tr => {
     const n = num(tr);
     if (n !== null && mn.has(n) && tr.querySelector('.d2h-ins')) { tr.classList.add('mv'); tr.title = movedTitle('new', f.new, n); }
+  });
+  // Над первой строкой перенесённого блока — ссылка на парный блок: подсказку при наведении никто не замечает
+  D.pairs.forEach((p, k) => {
+    for (const side of ['old', 'new']) {
+      const [path, start, end] = pairSide(p, side);
+      if (sidePath(f, side) !== path) continue;
+      const other = side === 'old' ? 'new' : 'old';
+      const [opath, ostart, oend] = pairSide(p, other);
+      const [rows, others] = side === 'old' ? [L, R] : [R, L];
+      // Первая строка блока бывает пустой или контекстной: метка встаёт над первой подсвеченной
+      const idx = rows.findIndex(tr => num(tr) >= start && num(tr) <= end && tr.classList.contains('mv'));
+      const label = `${side === 'old' ? '↳ в' : '↰ из'} ${opath}:${ostart}–${oend}`;
+      if (idx >= 0) addRow(rows[idx], others[idx], `<a href="#" data-jump="${k}" data-side="${other}">${esc(label)}</a>`,
+                           'mv-link', true);
+    }
   });
   // С конца: вставка после той же строки иначе перевернула бы порядок комментариев
   const own = A.comments.filter(c => c.file === i && c.line !== null).reverse();
@@ -351,7 +376,9 @@ function decorate(i, el) {
 
 // Последняя строка комментариев под строкой диффа: новая ветка встаёт после аннотации и прежних веток
 function below(tr) {
-  while (tr.nextElementSibling && tr.nextElementSibling.classList.contains('cmt-row')) tr = tr.nextElementSibling;
+  // Ссылка на перенесённый блок стоит над следующей строкой диффа и относится к ней
+  const next = r => r.nextElementSibling;
+  while (next(tr) && next(tr).classList.contains('cmt-row') && !next(tr).classList.contains('mv-link')) tr = next(tr);
   return tr;
 }
 
@@ -571,7 +598,30 @@ askBtn.addEventListener('click', () => {
   openAsk(parseInt(askBtn.style.left, 10), parseInt(askBtn.style.top, 10), where(picked));
 });
 
+// Переход к парному перенесённому блоку: файл раскрывается, блок встаёт в середину экрана и вспыхивает
+document.addEventListener('click', e => {
+  const a = e.target.closest('a[data-jump]');
+  if (!a) return;
+  e.preventDefault();
+  const side = a.dataset.side;
+  const [path, start, end] = pairSide(D.pairs[+a.dataset.jump], side);
+  const d = document.getElementById(`f${D.files.findIndex(f => sidePath(f, side) === path)}`);
+  if (!d) { showToast(`${path} нет на странице`); return; }
+  d.open = true;
+  d.draw();
+  const pane = d.querySelectorAll('.d2h-file-side-diff')[side === 'old' ? 0 : 1];
+  const rows = pane ? [...pane.querySelectorAll('tbody tr')].filter(tr => {
+    const n = lineNum(tr);
+    return n !== null && n >= start && n <= end && tr.classList.contains('mv');
+  }) : [];
+  if (!rows.length) { d.scrollIntoView(); showToast(`в диффе ${path} не нашлось строк ${start}–${end}`); return; }
+  rows[0].scrollIntoView({block: 'center'});
+  rows.forEach(tr => tr.classList.add('jump'));
+  setTimeout(() => rows.forEach(tr => tr.classList.remove('jump')), 1500);
+});
+
 // Ответ в ветке берёт фрагмент из её первого комментария: выделять строки заново не нужно
+
 document.addEventListener('click', e => {
   const b = e.target.closest('button.reply-btn');
   if (!b || ask.style.display === 'block') return;
@@ -701,6 +751,15 @@ for (const n of D.notes || []) {
 cursor = (D.replies || []).length;
 build();
 if (SERVED) {
+  // Окно на весь экран при первом открытии: --start-maximized Chrome пропускает, когда он уже запущен.
+  // Только раз за вкладку: обновление страницы не должно отменять размер, который человек выставил сам
+  try {
+    if (!sessionStorage.getItem('agent-diff:sized')) {
+      sessionStorage.setItem('agent-diff:sized', '1');
+      window.moveTo(0, 0);
+      window.resizeTo(screen.availWidth, screen.availHeight);
+    }
+  } catch (err) { /* без хранилища размер остаётся, какой дал браузер */ }
   heartbeat();
   listen();
   // Закрытая вкладка прощается сразу; обновлённая снова шлёт alive при загрузке

@@ -18,7 +18,7 @@ sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
 from page import ann_version  # noqa: E402
-from server import (DELIVER_WAIT, EVENTS_WAIT, NO_AGENT_IDLE, TAB_TTL, WATCH_TTL, listening,  # noqa: E402
+from server import (DELIVER_WAIT, EVENTS_WAIT, NO_AGENT_IDLE, TAB_TTL, WATCH_TTL, WINDOW_IDLE, listening,  # noqa: E402
                     pending_events, should_stop, wait_watch, write_reply)
 
 NOW = 1_000_000.0
@@ -71,6 +71,15 @@ class ShouldStopTest(unittest.TestCase):
 
     def test_open_tab_keeps_server_without_agent(self):
         self.assertFalse(should_stop(NOW, NOW - 10 * self.IDLE, {"a": NOW - 60}, 0, False, self.IDLE))
+
+    def test_closed_window_stops_after_window_idle(self):
+        started = NOW - 10 * self.IDLE
+        self.assertFalse(should_stop(NOW, started, {}, NOW - WINDOW_IDLE + 1, True, self.IDLE, True))
+        self.assertTrue(should_stop(NOW, started, {}, NOW - WINDOW_IDLE - 1, True, self.IDLE, True))
+
+    def test_closed_window_with_open_tab_keeps_server(self):
+        # Окно ушло в уже запущенный Chrome того же профиля, и его процесс вышел сразу, а вкладка жива
+        self.assertFalse(should_stop(NOW, NOW - 10 * self.IDLE, {"a": NOW - 60}, 0, True, self.IDLE, True))
 
 
 class WaitWatchTest(unittest.TestCase):
@@ -152,9 +161,17 @@ class ExchangeTest(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         with open(os.path.join(self.dir, "map.json"), "w") as f:
             json.dump({"title": "t", "files": []}, f)
+        # Поддельный Chrome записывает свои аргументы вместо окна
+        self.bin = tempfile.mkdtemp()
+        self.chrome_args = os.path.join(self.bin, "args")
+        chrome = os.path.join(self.bin, "google-chrome")
+        with open(chrome, "w") as f:
+            f.write(f'#!/bin/sh\nprintf "%s\\n" "$@" > {self.chrome_args}\n')
+        os.chmod(chrome, 0o755)
+        env = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"]}
         tool = os.path.join(SCRIPTS, "agent-diff")
         self.server = subprocess.Popen([sys.executable, "-B", tool, "--serve", self.dir, "--no-open"],
-                                       stdout=subprocess.PIPE, text=True)
+                                       stdout=subprocess.PIPE, text=True, env=env)
         line = self.server.stdout.readline()
         self.assertTrue(line.startswith("страница: "), line)
         self.url = line.split(" ", 1)[1].strip()
@@ -168,6 +185,7 @@ class ExchangeTest(unittest.TestCase):
             p.wait()
             p.stdout.close()
         shutil.rmtree(self.dir)
+        shutil.rmtree(self.bin)
 
     def post(self, action, body):
         req = urllib.request.Request(self.url + action, json.dumps(body).encode(),
@@ -232,6 +250,25 @@ class ExchangeTest(unittest.TestCase):
         self.assertIn("◆ agent-diff #1 · a.py new:3", out)
         self.assertIn("комментарий: зачем?", out)
         self.assertTrue(out.rstrip().endswith("разбор окончен: страница закрыта"), out)
+
+    def test_open_asks_server_for_window(self):
+        tool = os.path.join(SCRIPTS, "agent-diff")
+        r = subprocess.run([sys.executable, "-B", tool, "--open", self.dir], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), f"страница: {self.url}")
+        deadline = time.time() + 5
+        while not os.path.exists(self.chrome_args) and time.time() < deadline:
+            time.sleep(0.1)
+        with open(self.chrome_args) as f:
+            self.assertIn(f"--app={self.url}", f.read().split("\n"))
+
+    def test_open_after_server_stopped_fails(self):
+        self.server.send_signal(signal.SIGTERM)
+        self.server.wait(timeout=5)
+        tool = os.path.join(SCRIPTS, "agent-diff")
+        r = subprocess.run([sys.executable, "-B", tool, "--open", self.dir], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr.strip(), "agent-diff: сервер страницы погас: запустите --serve заново")
 
     def test_post_without_token_is_rejected(self):
         base = self.url.rsplit("/", 2)[0] + "/"

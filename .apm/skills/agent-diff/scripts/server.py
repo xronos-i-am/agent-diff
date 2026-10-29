@@ -10,6 +10,7 @@ import signal
 import sys
 import threading
 import time
+import urllib.request
 
 from page import ann_version, build_page, open_window, page_data, read_delivered, read_jsonl, window_cmd
 
@@ -22,6 +23,9 @@ WATCH_TTL = 120
 DELIVER_WAIT = 10
 # Без вкладок и без агента сервер ждёт меньше: комментарии со страницы всё равно некому получить
 NO_AGENT_IDLE = 5 * 60
+# Окно, которое открыл сервер, закрыто: заново его открывает --open, а не ссылка из чата, так что ждать
+# полчаса незачем; минуты хватает на перезагрузку и на --open вслед за случайным закрытием
+WINDOW_IDLE = 60
 # Сколько POST events ждёт ответа агента или правки аннотации, прежде чем ответить пусто:
 # висящий запрос держит поток сервера, а страница переподключается сразу, так что ждать дольше незачем
 EVENTS_WAIT = 25
@@ -80,12 +84,15 @@ def listening(now, watch_mtime, delivered, posted):
     return not any(i > delivered and now - t > DELIVER_WAIT for i, t in posted.items())
 
 
-def should_stop(now, started, tabs, bye_at, agent, idle_limit):
-    """Пора гаснуть: вкладок нет дольше idle_limit, а без агента — дольше NO_AGENT_IDLE.
+def should_stop(now, started, tabs, bye_at, agent, idle_limit, window_closed=False):
+    """Пора гаснуть: вкладок нет дольше idle_limit, без агента — дольше NO_AGENT_IDLE,
+    а когда закрыты все окна, которые открыл сервер, — дольше WINDOW_IDLE.
 
-    tabs — когда каждая вкладка последний раз слала alive, bye_at — когда последняя попрощалась."""
+    started — когда сервер запущен или последний раз открыл окно, tabs — когда каждая вкладка последний раз
+    слала alive, bye_at — когда последняя попрощалась."""
     present = max([started, bye_at] + [t + TAB_TTL for t in tabs.values()])
-    return now - present > (idle_limit if agent else min(idle_limit, NO_AGENT_IDLE))
+    limit = idle_limit if agent else min(idle_limit, NO_AGENT_IDLE)
+    return now - present > (min(limit, WINDOW_IDLE) if window_closed else limit)
 
 
 def serve(path, open_browser, port, idle_minutes=30):
@@ -96,7 +103,9 @@ def serve(path, open_browser, port, idle_minutes=30):
     alive = os.path.join(path, "watch.alive")
     lock = threading.Lock()
     tabs, posted = {}, {}
-    state = {"started": time.time(), "bye_at": 0.0}
+    # Процессы окон, которые открыл сервер: закрыты все — страницу закрыли, а не ушли в другую вкладку
+    windows = []
+    state = {"started": time.time(), "opened_at": 0.0, "bye_at": 0.0}
 
     def agent_listening():
         try:
@@ -137,7 +146,7 @@ def serve(path, open_browser, port, idle_minutes=30):
         def do_POST(self):
             # application/json с чужого сайта браузер шлёт только после preflight, а на него сервер не отвечает
             action = self.path.removeprefix(f"/{token}/")
-            if action not in ("note", "alive", "bye", "events") or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            if action not in ("note", "alive", "bye", "events", "open") or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self.reply(404, "нет такого адреса", "text/plain; charset=utf-8")
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             getattr(self, f"post_{action}")(body)
@@ -161,6 +170,12 @@ def serve(path, open_browser, port, idle_minutes=30):
                 tabs.pop(str(body.get("tab")), None)
                 state["bye_at"] = time.time()
             self.reply(200, "{}", "application/json")
+
+        def post_open(self, body):
+            cmd = window_cmd(url)
+            if cmd:
+                open_page_window(cmd)
+            self.reply(200, json.dumps({"opened": bool(cmd)}), "application/json")
 
         def post_note(self, note):
             with lock:
@@ -193,9 +208,17 @@ def serve(path, open_browser, port, idle_minutes=30):
     # Без браузера строка «откройте адрес вручную» нужна сразу, рядом со строкой страницы
     cmd = window_cmd(url) if open_browser else None
 
+    def open_page_window(cmd):
+        proc = open_window(cmd)
+        with lock:
+            state["opened_at"] = time.time()
+            # xdg-open выходит, как только передал адрес браузеру: его выход не значит, что страницу закрыли
+            if cmd[0] != "xdg-open":
+                windows.append(proc)
+
     def open_after_watch():
         wait_watch(alive, state["started"], OPEN_WAIT)
-        open_window(cmd)
+        open_page_window(cmd)
 
     if cmd:
         threading.Thread(target=open_after_watch, daemon=True).start()
@@ -205,7 +228,11 @@ def serve(path, open_browser, port, idle_minutes=30):
             time.sleep(5)
             with lock:
                 tabs_ = dict(tabs)
-            if should_stop(time.time(), state["started"], tabs_, state["bye_at"], agent_listening(), idle_minutes * 60):
+                # poll заодно забирает код выхода закрытого окна, и зомби Chrome не остаётся
+                window_closed = bool(windows) and all(w.poll() is not None for w in windows)
+                started = max(state["started"], state["opened_at"])
+            if should_stop(time.time(), started, tabs_, state["bye_at"], agent_listening(), idle_minutes * 60,
+                           window_closed):
                 print("сервер остановлен: страница закрыта", flush=True)
                 srv.shutdown()
                 return
@@ -240,6 +267,22 @@ def send_reply(path, note_id, text):
         print(f"ответ на #{note_id} на странице")
     else:
         print(f"ответ на #{note_id} записан, но сервер страницы погас: его покажет страница от нового --serve")
+
+
+def open_page(path):
+    """Просит запущенный --serve снова открыть окно страницы; сервер погас — ValueError."""
+    try:
+        with open(os.path.join(path, "server.url")) as f:
+            url = f.read().strip()
+    except FileNotFoundError:
+        raise ValueError("сервер страницы погас: запустите --serve заново") from None
+    req = urllib.request.Request(url + "open", b"{}", {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            opened = json.load(r)["opened"]
+    except OSError:
+        raise ValueError("сервер страницы погас: запустите --serve заново") from None
+    print(f"страница: {url}" if opened else f"нет ни Chrome, ни xdg-open — откройте адрес вручную: {url}")
 
 
 def watch(path):

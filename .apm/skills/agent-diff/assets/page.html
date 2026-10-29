@@ -54,7 +54,11 @@ td.mv, tr.mv td { background: var(--moved) !important; }
 tr.cmt-row td { background: var(--cmt); border-left: 3px solid var(--cmt-edge); padding: 6px 10px; }
 /* Таблица шире панели из-за длинных строк кода: текст держится в ширине панели и у её левого края */
 .cmt-body { position: sticky; left: 4.5em; margin-left: 4.5em; white-space: normal; color: var(--fg);
-            font: 16px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; }
+            font: 16px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif;
+            max-width: max(200px, calc(100cqw - 90px)); }
+/* Ширина текста — от видимой ширины панели, а не от таблицы: она меняется вместе с окном.
+   Обе панели одной ширины, поэтому текст и его невидимая копия переносятся одинаково */
+.diff .d2h-file-side-diff { container-type: inline-size; }
 tr.cmt-row.ghost td { visibility: hidden; }
 /* Кнопки раскрытия — столбик иконок в столбце номеров строки @@: строка растёт под их число */
 td.expand { direction: ltr; padding: 0; display: flex; flex-direction: column; }
@@ -314,10 +318,6 @@ function addRow(tr, other, inner, cls, before) {
   const rows = [make(false), make(true)];
   tr[before ? 'before' : 'after'](rows[0]);
   other[before ? 'before' : 'after'](rows[1]);
-  // Обе панели одной ширины, поэтому текст и его невидимая копия переносятся одинаково
-  const pane = tr.closest('.d2h-file-side-diff');
-  const width = Math.max(200, pane.clientWidth - 90);
-  tr.closest('.d2h-files-diff').querySelectorAll('.cmt-body').forEach(b => { b.style.maxWidth = `${width}px`; });
   return rows;
 }
 
@@ -751,15 +751,6 @@ for (const n of D.notes || []) {
 cursor = (D.replies || []).length;
 build();
 if (SERVED) {
-  // Окно на весь экран при первом открытии: --start-maximized Chrome пропускает, когда он уже запущен.
-  // Только раз за вкладку: обновление страницы не должно отменять размер, который человек выставил сам
-  try {
-    if (!sessionStorage.getItem('agent-diff:sized')) {
-      sessionStorage.setItem('agent-diff:sized', '1');
-      window.moveTo(0, 0);
-      window.resizeTo(screen.availWidth, screen.availHeight);
-    }
-  } catch (err) { /* без хранилища размер остаётся, какой дал браузер */ }
   heartbeat();
   listen();
   // Закрытая вкладка прощается сразу; обновлённая снова шлёт alive при загрузке

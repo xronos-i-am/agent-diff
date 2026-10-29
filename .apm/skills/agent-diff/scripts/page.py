@@ -9,6 +9,8 @@ import subprocess
 from patch import hunk_lines
 
 PAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "assets", "page.html")
+# Свой профиль — свой процесс Chrome: окно уже запущенного Chrome флаги размера пропускает
+CHROME_PROFILE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "agent-diff", "chrome")
 
 
 def load_annotations(path, files):
@@ -133,11 +135,16 @@ def build_page(path):
 
 
 def window_cmd(url):
-    """Команда окна Chrome без вкладок и адресной строки, а без Chrome — браузера по умолчанию.
+    """Команда развёрнутого окна Chrome без вкладок и адресной строки, а без Chrome — браузера по умолчанию.
 
     Нет ни того, ни другого — печатает, что адрес открывать вручную, и возвращает None."""
     chrome = next((b for b in ("google-chrome", "chromium", "chromium-browser") if shutil.which(b)), None)
-    cmd = [chrome, "--start-maximized", f"--app={url}"] if chrome else ["xdg-open", url] if shutil.which("xdg-open") else None
+    if chrome:
+        # Новый профиль без этих флагов встречает приветствием, вопросом о браузере по умолчанию
+        # и паролем связки ключей — до страницы человек добирается через три окна
+        return [chrome, f"--user-data-dir={CHROME_PROFILE}", "--no-first-run", "--no-default-browser-check",
+                "--password-store=basic", "--start-maximized", f"--app={url}"]
+    cmd = ["xdg-open", url] if shutil.which("xdg-open") else None
     if cmd is None:
         print("нет ни Chrome, ни xdg-open — откройте адрес вручную")
     return cmd

@@ -6,3 +6,4 @@ SKILL_DIR := $(HOME)/.claude/skills/agent-diff
 install:
 	apm install -g $(CURDIR) --target claude
 	ln -sfn $(SKILL_DIR)/scripts/agent-diff $(HOME)/.local/bin/agent-diff
+	git config core.hooksPath githooks

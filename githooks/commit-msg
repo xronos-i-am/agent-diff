@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+# commit-msg: сообщение коммита не называет AI-агентов — ни подписью Co-Authored-By, ни текстом
+pattern='claude|anthropic|cursor|chatgpt|gpt-?[0-9]|copilot|openai|gemini|codex|devin|windsurf|aider|amazon ?q|tabnine|cody'
+if grep -Eqi "$pattern" "$1"; then
+  echo "Commit message must not mention Claude/Cursor/GPT or other AI coding agents." >&2
+  exit 1
+fi

@@ -5,9 +5,8 @@ author: Sergei Malykh
 type: hybrid
 targets:
   - claude
-# Скиллы только для работы над agent-diff в этом репозитории: apm install --dev ставит их
-# в .claude/ рядом, а установка пакета в другие проекты и apm pack их не берут
+# Обвязка разработки: dev-скиллы, git-хуки и выпуск версии приходят из skill-kit;
+# установка пакета в другие проекты и apm pack их не берут
 devDependencies:
   apm:
-    - git: xronos-i-am/writing-instructions
-    - mattpocock/skills
+    - git: xronos-i-am/skill-kit

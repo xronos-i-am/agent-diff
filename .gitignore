@@ -1,5 +1,4 @@
 __pycache__/
-
-# APM dependencies
-apm_modules/
 .claude/
+apm_modules/
+apm.lock.yaml

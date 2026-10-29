@@ -68,8 +68,10 @@ code { font-family: ui-monospace, monospace; font-size: 14px; background: var(--
 /* Свой комментарий заметен так же, как комментарий агента: сплошной фон и цветной край, только синие */
 tr.sent-row td { background: var(--mine); border-left: 3px solid var(--mine-edge); }
 tr.picked td { background: var(--sent) !important; }
+.cmt-body button.reply-btn { margin-top: 6px; font-size: 14px; }
 .cmt-file.sent-file { background: var(--mine); border-left-color: var(--mine-edge); }
-.reply { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--mine-edge); white-space: pre-wrap; }
+.reply { white-space: pre-wrap; }
+.sent-file-where { margin: 4px 0 0; font-size: 14px; }
 .st { display: inline-block; width: 1em; text-align: center; font-weight: 700; }
 .st.ok { color: var(--ok); }
 .st.bad { color: var(--bad); cursor: help; }
@@ -147,7 +149,7 @@ function fileBlock(i, role, note, open) {
   });
   const general = A.comments.filter(c => c.file === i && c.line === null);
   const fc = d.querySelector('.file-cmts');
-  if (general.length) fc.innerHTML = general.map(c => `<div class="cmt-file">${fmt(c.text)}</div>`).join('');
+  if (general.length) fc.innerHTML = general.map(c => `<div class="cmt-file">🤖 ${fmt(c.text)}</div>`).join('');
   else fc.remove();
   const draw = () => { if (!d.dataset.drawn) { d.dataset.drawn = '1'; drawDiff(i, d.querySelector('.diff')); } };
   d.addEventListener('toggle', () => d.open && draw());
@@ -299,12 +301,14 @@ function addRow(tr, other, inner, cls) {
     r.innerHTML = `<td colspan="2"><div class="cmt-body">${inner}</div></td>`;
     return r;
   };
-  tr.after(make(false));
-  other.after(make(true));
+  const rows = [make(false), make(true)];
+  tr.after(rows[0]);
+  other.after(rows[1]);
   // Обе панели одной ширины, поэтому текст и его невидимая копия переносятся одинаково
   const pane = tr.closest('.d2h-file-side-diff');
   const width = Math.max(200, pane.clientWidth - 90);
   tr.closest('.d2h-files-diff').querySelectorAll('.cmt-body').forEach(b => { b.style.maxWidth = `${width}px`; });
+  return rows;
 }
 
 function decorate(i, el) {
@@ -330,17 +334,25 @@ function decorate(i, el) {
     const idx = rows.findIndex(tr => num(tr) === c.line);
     if (idx < 0) continue;
     const [mine, other] = c.side === 'old' ? [L[idx], R[idx]] : [R[idx], L[idx]];
-    addRow(mine, other, `💬 ${fmt(c.text)}`, 'agent');
+    addRow(mine, other, `🤖 ${fmt(c.text)}`, 'agent');
   }
   // Отметки отправленных фрагментов: перерисовка после раскрытия строк иначе их сотрёт
+  let lost = '';
   sent.forEach((s, k) => {
-    if (s.file !== i) return;
+    if (s.file !== i || s.thread) return;
     const rows = s.side === 'old' ? L : R;
     const idx = rows.findIndex(tr => num(tr) === s.line);
-    if (idx >= 0) addRow(rows[idx], (s.side === 'old' ? R : L)[idx], markSpan(k), 'sent-row');
-    // Строку из раскрытого контекста после перезагрузки не видно: фрагмент встаёт над диффом файла
-    else el.insertAdjacentHTML('afterbegin', `<div class="cmt-file sent-file">${s.side}:${s.line} ${markSpan(k)}</div>`);
+    if (idx >= 0) drawThread(k, below(rows[idx]), below((s.side === 'old' ? R : L)[idx]));
+    // Строку из раскрытого контекста после перезагрузки не видно: ветка встаёт над диффом файла
+    else lost += `<div class="muted sent-file-where">${s.side}:${s.line}</div><div data-sent-file="${k}">${fileThread(k)}</div>`;
   });
+  if (lost) el.insertAdjacentHTML('afterbegin', lost);
+}
+
+// Последняя строка комментариев под строкой диффа: новая ветка встаёт после аннотации и прежних веток
+function below(tr) {
+  while (tr.nextElementSibling && tr.nextElementSibling.classList.contains('cmt-row')) tr = tr.nextElementSibling;
+  return tr;
 }
 
 // Выделение в панели диффа → фрагмент с привязкой к файлу, стороне и строкам
@@ -363,8 +375,8 @@ const post = (action, body, extra) => fetch(action, {
   method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), ...extra,
 });
 
-// Отметка фрагмента — одна иконка, она меняется на месте: отправляется → ✓ получил или ✗ не получил
-function markInner(s) {
+// Реплика человека начинается иконкой, она меняется на месте: отправляется → ✓ получил или ✗ не получил
+function markEntry(s) {
   if (s.state === 'copied') return `📋 скопировано для агента — вставьте в терминал: ${esc(s.text)}`;
   const icon = {
     sending: '<span class="st spin" title="отправляется"></span>',
@@ -372,12 +384,49 @@ function markInner(s) {
     late: '<span class="st bad" title="агент пока не получил — дойдёт, когда он снова начнёт слушать">✗</span>',
     fail: `<span class="st bad" title="сервер не принял комментарий (${esc(s.err)})">✗</span>`,
   }[s.state];
-  return `${icon} ${s.id ? `#${s.id} ` : ''}${esc(s.text)}`
-    + (replies[s.id] || []).map(t => `<div class="reply">🤖 ${fmt(t)}</div>`).join('');
+  return `${icon} ${s.id ? `#${s.id} ` : ''}${esc(s.text)}`;
 }
-const markSpan = k => `<span data-sent="${k}">${markInner(sent[k])}</span>`;
-// Отметка есть и в невидимой копии строки на другой стороне: правятся обе, чтобы высота совпадала
-const refresh = k => document.querySelectorAll(`[data-sent="${k}"]`).forEach(el => { el.innerHTML = markInner(sent[k]); });
+
+// Ветка — первый фрагмент, ответы человека в ней и ответы агента по порядку, все под одной строкой диффа.
+// Для человека ответ агента — то же, что комментарий аннотации, поэтому и выглядит так же
+function threadItems(s) {
+  const items = [];
+  for (const x of [s, ...(s.id ? sent.filter(y => y.thread === s.id) : [])]) {
+    items.push(['sent-row', markEntry(x)]);
+    (replies[x.id] || []).forEach(t => items.push(['agent', `<div class="reply">🤖 ${fmt(t)}</div>`]));
+  }
+  // Отвечают на ответ агента: пока его нет, продолжать разговор не на что
+  if (SERVED && items[items.length - 1][0] === 'agent')
+    items[items.length - 1][1] += `<div><button class="reply-btn" data-thread="${s.id}">↩ ответить</button></div>`;
+  return items;
+}
+
+// С конца: каждая строка встаёт сразу под строкой диффа
+function drawThread(k, tr, other) {
+  threadItems(sent[k]).reverse().forEach(([cls, inner]) => {
+    addRow(tr, other, inner, cls).forEach(row => { row.dataset.sent = k; });
+  });
+}
+
+const fileThread = k => threadItems(sent[k]).map(([cls, inner]) =>
+  `<div class="cmt-file${cls === 'sent-row' ? ' sent-file' : ''}">${inner}</div>`).join('');
+
+// Ответ в ветке рисуется под строкой её первого фрагмента: свою строку диффа ему выделять не из чего
+const rootOf = k => (sent[k].thread ? sent.findIndex(x => x.id === sent[k].thread) : k);
+
+// Ветка перерисовывается целиком и в невидимой копии на другой стороне: высоты строк совпадают
+function refresh(k) {
+  const r = rootOf(k);
+  if (r < 0) return;
+  document.querySelectorAll(`[data-sent-file="${r}"]`).forEach(el => { el.innerHTML = fileThread(r); });
+  const rows = [...document.querySelectorAll(`tr[data-sent="${r}"]`)];
+  const mine = rows.find(x => !x.classList.contains('ghost'));
+  const ghost = rows.find(x => x.classList.contains('ghost'));
+  if (!mine || !ghost) return;
+  const [tr, other] = [mine.previousElementSibling, ghost.previousElementSibling];
+  rows.forEach(x => x.remove());
+  drawThread(r, tr, other);
+}
 
 function setAgent(msg) {
   agentOff = msg;
@@ -504,26 +553,41 @@ document.addEventListener('mouseup', e => {
   }, 0);
 });
 
-askBtn.addEventListener('click', () => {
-  if (!picked) return;
-  picked.rows.forEach(tr => tr.classList.add('picked'));
-  ask.querySelector('.where').textContent = where(picked);
+function openAsk(left, top, title) {
+  ask.querySelector('.where').textContent = title;
   ask.querySelector('pre').textContent = picked.code;
   ask.querySelector('[data-a=send]').textContent = SERVED ? 'Отправить агенту' : 'Скопировать для агента';
-  ask.style.left = `${Math.min(parseInt(askBtn.style.left, 10), window.scrollX + document.documentElement.clientWidth - 580)}px`;
-  ask.style.top = askBtn.style.top;
+  ask.style.left = `${Math.min(left, window.scrollX + document.documentElement.clientWidth - 580)}px`;
+  ask.style.top = `${top}px`;
   askBtn.style.display = 'none';
   ask.style.display = 'block';
   ask.querySelector('textarea').value = '';
   ask.querySelector('textarea').focus();
+}
+
+askBtn.addEventListener('click', () => {
+  if (!picked) return;
+  picked.rows.forEach(tr => tr.classList.add('picked'));
+  openAsk(parseInt(askBtn.style.left, 10), parseInt(askBtn.style.top, 10), where(picked));
+});
+
+// Ответ в ветке берёт фрагмент из её первого комментария: выделять строки заново не нужно
+document.addEventListener('click', e => {
+  const b = e.target.closest('button.reply-btn');
+  if (!b || ask.style.display === 'block') return;
+  if (agentOff) { showToast(agentOff); return; }
+  const s = sent.find(x => x.id === +b.dataset.thread);
+  picked = {file: s.file, path: s.path, side: s.side, start: s.start, end: s.end, code: s.code, thread: s.id, rows: []};
+  openAsk(e.pageX, e.pageY + 8, `ответ в ветке #${s.id} · ${where(picked)}`);
 });
 
 async function send() {
   const text = ask.querySelector('textarea').value.trim();
   if (!picked || !text || (SERVED && agentOff)) return;
   const p = picked;
-  const note = {path: p.path, side: p.side, start: p.start, end: p.end, code: p.code, text};
-  const s = {file: p.file, side: p.side, line: p.end, text, state: SERVED ? 'sending' : 'copied'};
+  const note = {path: p.path, side: p.side, start: p.start, end: p.end, code: p.code, text, thread: p.thread || null};
+  const s = {file: p.file, path: p.path, side: p.side, start: p.start, end: p.end, code: p.code, line: p.end, text,
+             thread: p.thread || null, state: SERVED ? 'sending' : 'copied'};
   if (!SERVED) {
     const lang = (p.path.split('.').pop() || '');
     const md = `${where(p)}\n\`\`\`${lang}\n${p.code}\n\`\`\`\n${text}`;
@@ -533,11 +597,13 @@ async function send() {
     }
     showToast('Фрагмент с комментарием в буфере обмена');
   }
-  const last = p.rows[p.rows.length - 1];
-  const other = [...p.other.querySelectorAll('tbody tr')][p.all.indexOf(last)];
   sent.push(s);
   const k = sent.length - 1;
-  addRow(last, other, markSpan(k), 'sent-row');
+  if (s.thread) refresh(k);
+  else {
+    const last = p.rows[p.rows.length - 1];
+    drawThread(k, below(last), below([...p.other.querySelectorAll('tbody tr')][p.all.indexOf(last)]));
+  }
   closeAsk();
   window.getSelection().removeAllRanges();
   if (!SERVED) return;
@@ -591,7 +657,7 @@ function build(opened) {
   bar.className = 'toolbar';
   bar.innerHTML = `<button data-a="open">Развернуть всё</button><button data-a="close">Свернуть всё</button>`
     + `<span class="legend muted"><span style="background:var(--moved)">перенесено</span>`
-    + `<span style="background:var(--cmt)">💬 комментарий агента</span>`
+    + `<span style="background:var(--cmt)">🤖 агент</span>`
     + `<span style="background:var(--mine)">выделите строки — 💬 агенту</span></span>`
     + `<span id="agent-state" hidden></span>`;
   bar.addEventListener('click', e => {
@@ -627,7 +693,8 @@ function build(opened) {
 // Переписка из прошлых загрузок страницы: фрагменты встают на свои строки вместе с ответами
 for (const n of D.notes || []) {
   const file = D.files.findIndex(f => pathOf(f, n.side) === n.path);
-  if (file >= 0) sent.push({file, side: n.side, line: n.end, text: n.text, id: n.id,
+  if (file >= 0) sent.push({file, path: n.path, side: n.side, start: n.start, end: n.end, code: n.code, line: n.end,
+                            text: n.text, id: n.id, thread: n.thread || null,
                             state: n.id <= D.delivered ? 'ok' : 'late'});
 }
 (D.replies || []).forEach(keepReply);

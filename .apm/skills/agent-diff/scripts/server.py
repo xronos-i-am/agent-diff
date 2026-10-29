@@ -165,7 +165,7 @@ def serve(path, open_browser, port, idle_minutes=30):
                 if os.path.exists(feedback):
                     with open(feedback) as f:
                         count = sum(1 for _ in f)
-                record = {"id": count + 1, **{k: note.get(k) for k in ("path", "side", "start", "end", "code", "text")}}
+                record = {"id": count + 1, **{k: note.get(k) for k in ("path", "side", "start", "end", "code", "text", "thread")}}
                 with open(feedback, "a") as f:
                     f.write(json.dumps(record, ensure_ascii=False) + "\n")
                 posted[record["id"]] = time.time()
@@ -220,6 +220,14 @@ def serve(path, open_browser, port, idle_minutes=30):
 
 # Длинный фрагмент целиком лежит в feedback.jsonl: в уведомлении агенту хватает начала
 WATCH_CODE_LINES = 40
+# Ответ в ветке напоминает агенту его последний ответ в ней: начала хватает, чтобы узнать разговор
+WATCH_REPLY_LINES = 5
+
+
+def last_reply(replies, ids):
+    """Последний ответ агента на фрагменты ids или None."""
+    texts = [r["text"] for r in replies if r["id"] in ids]
+    return texts[-1] if texts else None
 
 
 def send_reply(path, note_id, text):
@@ -252,10 +260,24 @@ def watch(path):
                     continue
                 lines = (r.get("code") or "").split("\n")
                 where = f"{r.get('side')}:{r.get('start')}" + (f"–{r.get('end')}" if r.get("end") != r.get("start") else "")
-                out_ = [f"◆ agent-diff #{r['id']} · {r.get('path')} {where}"]
-                out_ += [f"  │ {line}" for line in lines[:WATCH_CODE_LINES]]
-                if len(lines) > WATCH_CODE_LINES:
-                    out_.append(f"  │ … ещё {len(lines) - WATCH_CODE_LINES} строк — #{r['id']} в {feedback}")
+                thread = r.get("thread")
+                if thread:
+                    # Код ветки агент уже видел в её первом фрагменте: вместо кода — его последний ответ в ветке
+                    ids = {x["id"] for x in records if x["id"] == thread or x.get("thread") == thread}
+                    out_ = [f"◆ agent-diff #{r['id']} · ответ в ветке #{thread} · {r.get('path')} {where}"]
+                    answer = last_reply(read_jsonl(path, "replies.jsonl"), ids - {r["id"]})
+                    if answer:
+                        answer_lines = answer.split("\n")
+                        out_.append("  твой последний ответ в ветке:")
+                        out_ += [f"  🤖 {line}" for line in answer_lines[:WATCH_REPLY_LINES]]
+                        if len(answer_lines) > WATCH_REPLY_LINES:
+                            out_.append(f"  🤖 … ещё {len(answer_lines) - WATCH_REPLY_LINES} строк — "
+                                        f"в {os.path.join(path, 'replies.jsonl')}")
+                else:
+                    out_ = [f"◆ agent-diff #{r['id']} · {r.get('path')} {where}"]
+                    out_ += [f"  │ {line}" for line in lines[:WATCH_CODE_LINES]]
+                    if len(lines) > WATCH_CODE_LINES:
+                        out_.append(f"  │ … ещё {len(lines) - WATCH_CODE_LINES} строк — #{r['id']} в {feedback}")
                 out_.append(f"  комментарий: {r.get('text')}")
                 print("\n".join(out_), flush=True)
                 seen = r["id"]

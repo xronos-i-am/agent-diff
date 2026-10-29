@@ -194,6 +194,24 @@ class ExchangeTest(unittest.TestCase):
         self.assertIn('"replies": [{"id": 1, "text": "чтобы `x` был задан"}]', page)
         self.assertIn('"text": "зачем?"', page)
 
+    def test_thread_reply_shows_last_agent_answer_instead_of_code(self):
+        note = {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x = 1", "text": "зачем?"}
+        self.assertEqual(self.post("note", note)["id"], 1)
+        write_reply(self.dir, 1, "старый ответ")
+        write_reply(self.dir, 1, "чтобы `x` был задан")
+        self.assertEqual(self.post("note", {**note, "text": "а если нет?", "thread": 1}),
+                         {"id": 2, "delivered": True})
+
+        self.server.send_signal(signal.SIGTERM)
+        self.server.wait(timeout=5)
+        out, _ = self.watch.communicate(timeout=5)
+        thread_block = out.split("◆ agent-diff #2")[1]
+        self.assertTrue(thread_block.startswith(" · ответ в ветке #1 · a.py new:3"), thread_block)
+        self.assertIn("  🤖 чтобы `x` был задан", thread_block)
+        self.assertNotIn("старый ответ", thread_block)
+        self.assertNotIn("x = 1", thread_block)
+        self.assertIn("комментарий: а если нет?", thread_block)
+
     def test_reply_to_unknown_fragment_fails(self):
         tool = os.path.join(SCRIPTS, "agent-diff")
         r = subprocess.run([sys.executable, "-B", tool, "--reply", self.dir, "7"], input="ответ",

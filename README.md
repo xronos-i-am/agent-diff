@@ -37,12 +37,12 @@ agent-diff 123 --html           # страница: side-by-side дифф, пе�
 
 ## Разработка
 
-```bash
-make setup               # dev-скиллы, рабочая копия /agent-diff и git-хуки из skill-kit
-make release [minor]     # новая версия в apm.yml, тег vX.Y.Z и push
-```
+Обвязка разработки приходит из приватного пакета [skill-kit](https://github.com/xronos-i-am/skill-kit): без доступа к нему `make setup` не пройдёт, а `make install` пройдёт.
 
-Обвязка разработки приходит из приватного пакета `xronos-i-am/skill-kit`: без доступа к нему `make setup` не пройдёт, а `make install` — пройдёт.
+| Команда | Когда |
+| --- | --- |
+| `make setup` | после клона, после правки скилла и чтобы взять свежий skill-kit. Если он обновился, поднимает его версию в `apm.yml` — закоммитьте |
+| `make release [minor\|major]` | выпустить версию скилла: тег `vX.Y.Z` и push |
 
 ## Устройство
 

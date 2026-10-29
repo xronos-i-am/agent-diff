@@ -2,7 +2,13 @@
 """Механическая карта MR: какие изменения — переименование, перенос кода, пробелы
 или форматирование, а какие остаются читать.
 
-  agent-diff 123                MR !123 из GitLab против ветки по умолчанию remote
+  agent-diff https://github.com/owner/repo/pull/6
+                                PR #6 против его целевой ветки, из remote с этим репозиторием
+  agent-diff https://gitlab.example.com/group/project/-/merge_requests/123
+                                MR !123 так же
+  agent-diff https://github.com/owner/repo/commit/<sha>
+                                коммит против первого родителя (и …/-/commit/<sha> в GitLab)
+  agent-diff 123                MR !123 или, если remote на github.com, PR #123
   agent-diff main...feature     от merge-base до feature
   agent-diff A..B               от A до B
   agent-diff feature            то же, что <ветка по умолчанию>...feature
@@ -29,7 +35,10 @@ import sys
 import tempfile
 from collections import defaultdict
 
-GIT = ["git", "-c", "core.quotepath=false"]
+# __pycache__ рядом с resolve.py попал бы в установленный скилл
+sys.dont_write_bytecode = True
+from resolve import git, out, resolve, short_target  # noqa: E402
+
 DIFF = ["diff", "--no-ext-diff", "--no-textconv"]
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 LEAD = re.compile(r"^\x1b\[([0-9;]*)m")
@@ -41,49 +50,6 @@ MOVED_COLORS = [
     "color.diff.frag=normal", "color.diff.meta=normal",
     "color.diff.func=normal", "color.diff.context=normal",
 ]
-
-
-def git(*args, check=True, text=True):
-    r = subprocess.run(GIT + list(args), capture_output=True, text=text)
-    if check and r.returncode != 0:
-        err = r.stderr if text else r.stderr.decode(errors="replace")
-        sys.exit(f"agent-diff: git {' '.join(args)}\n{err.strip()}")
-    return r
-
-
-def out(*args):
-    return git(*args).stdout.strip()
-
-
-def default_branch(remote):
-    r = git("symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD", check=False)
-    if r.returncode == 0:
-        return r.stdout.strip()
-    for name in ("main", "master"):
-        if git("rev-parse", "--verify", "-q", f"{remote}/{name}", check=False).returncode == 0:
-            return f"{remote}/{name}"
-    sys.exit(f"agent-diff: не нашёл ветку по умолчанию {remote}; укажите --base")
-
-
-def resolve(target, remote, base):
-    if target.isdigit():
-        ref = f"refs/mr/{target}"
-        b = base or default_branch(remote)
-        refspecs = [f"+refs/merge-requests/{target}/head:{ref}"]
-        # Устаревшая база дала бы чужие коммиты из неё в карте MR
-        if b.startswith(f"{remote}/"):
-            branch = b[len(remote) + 1:]
-            refspecs.append(f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}")
-        git("fetch", "-q", remote, *refspecs)
-        return out("merge-base", b, ref), out("rev-parse", ref), f"MR !{target}: {b}...{ref}"
-    if "..." in target:
-        b, h = target.split("...", 1)
-        return out("merge-base", b or "HEAD", h or "HEAD"), out("rev-parse", h or "HEAD"), target
-    if ".." in target:
-        b, h = target.split("..", 1)
-        return out("rev-parse", b or "HEAD"), out("rev-parse", h or "HEAD"), target
-    b = base or default_branch(remote)
-    return out("merge-base", b, target), out("rev-parse", target), f"{b}...{target}"
 
 
 class Entry:
@@ -282,16 +248,6 @@ def stat(e):
     return s
 
 
-def mr_description(target):
-    if not target.isdigit() or not shutil.which("glab"):
-        return ""
-    r = subprocess.run(["glab", "mr", "view", target, "-F", "json"], capture_output=True, text=True)
-    if r.returncode != 0:
-        return ""
-    d = json.loads(r.stdout)
-    return f"{d.get('title', '')}\n\n{d.get('description') or ''}".strip()
-
-
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)")
 
 
@@ -349,7 +305,7 @@ NUMBERED_HEADER = ("# Перед строкой два столбца номер
                    "# У добавленной строки заполнен только правый, у удалённой — только левый.\n\n")
 
 
-def prepare(path, target, title, old, head, items, groups, olds, news, pairs, card, renames):
+def prepare(path, desc, title, old, head, items, groups, olds, news, pairs, card, renames):
     os.makedirs(path, exist_ok=True)
     category = {id(e): k for k, es in groups.items() for e in es}
     moved_old, moved_new = defaultdict(list), defaultdict(list)
@@ -385,7 +341,6 @@ def prepare(path, target, title, old, head, items, groups, olds, news, pairs, ca
         with open(os.path.join(path, name), "w") as f:
             f.write(NUMBERED_HEADER + "\n".join(chunks))
     with open(os.path.join(path, "mr.md"), "w") as f:
-        desc = mr_description(target) if target else ""
         f.write(f"# Описание MR\n\n{desc or '(нет)'}\n\n# Коммиты\n\n")
         f.write(out("log", "--format=- %h %s", f"{old}..{head}") + "\n")
 
@@ -586,8 +541,8 @@ def watch(path):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("target", nargs="?", help="номер MR, диапазон A...B / A..B или ветка")
-    p.add_argument("--remote", default="origin")
+    p.add_argument("target", nargs="?", help="ссылка на MR, PR или коммит, номер, диапазон A...B / A..B или ветка")
+    p.add_argument("--remote", help="remote MR (по умолчанию тот, на чей репозиторий указывает ссылка, иначе origin)")
     p.add_argument("--base", help="база вместо ветки по умолчанию remote")
     p.add_argument("-M", "--renames", type=int, default=30,
                    help="порог сходства для переименований, %% (по умолчанию 30)")
@@ -612,10 +567,10 @@ def main():
         watch(os.path.abspath(args.watch))
         return
     if not args.target:
-        p.error("нужен номер MR, диапазон или ветка")
+        p.error("нужна ссылка на MR или коммит, номер, диапазон или ветка")
 
     os.chdir(out("rev-parse", "--show-toplevel"))
-    old, head, title = resolve(args.target, args.remote, args.base)
+    old, head, title, desc = resolve(args.target, args.remote, args.base)
     items = entries(old, head, args.renames)
     if not items:
         print(f"{title}: изменений нет")
@@ -636,11 +591,11 @@ def main():
 
     path = args.prepare
     if args.html and not path:
-        name = re.sub(r"[^\w.-]+", "_", f"{os.path.basename(os.getcwd())}-{args.target}")
+        name = re.sub(r"[^\w.-]+", "_", f"{os.path.basename(os.getcwd())}-{short_target(args.target)}")
         path = os.path.join(tempfile.gettempdir(), "agent-diff", name)
     if path:
         path = os.path.abspath(path)
-        prepare(path, args.target, title, old, head, items, groups, olds, news, pairs, card, args.renames)
+        prepare(path, desc, title, old, head, items, groups, olds, news, pairs, card, args.renames)
         print(f"\nданные: {path}/map.json\nдифф для агента: {path}/read.diff\n"
               f"дифф механики и удалённых: {path}/other.diff\nописание и коммиты: {path}/mr.md")
     if args.html:

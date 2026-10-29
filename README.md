@@ -12,7 +12,7 @@ make install
 
 Нужны `git` и `python3`. Желательны:
 - `difftastic` (`difft`) — чтобы отмечать изменения «только форматирование»;
-- `glab` — чтобы в разметке было описание MR;
+- `gh` и `glab` — чтобы в разметке было описание PR GitHub и MR GitLab, а база бралась из его целевой ветки;
 - `xdg-open` — чтобы страница открывалась сама.
 
 ## Использование
@@ -20,7 +20,7 @@ make install
 В сессии Claude Code внутри репозитория MR:
 
 ```
-/agent-diff 123
+/agent-diff https://gitlab.example.com/group/project/-/merge_requests/123
 ```
 
 Агент размечает MR и открывает страницу в отдельном окне Chrome. Чтобы спросить агента о коде, выделите строки в диффе, нажмите «💬 агенту» и напишите комментарий — агент ответит в терминале. Кнопки в строке `@@` показывают скрытые строки между изменениями: по 20 за раз или все сразу.
@@ -28,7 +28,10 @@ make install
 В терминале, без агента:
 
 ```bash
-agent-diff 123                  # карта MR !123 из GitLab
+agent-diff https://github.com/owner/repo/pull/6                           # карта PR
+agent-diff https://gitlab.example.com/group/project/-/merge_requests/123  # карта MR
+agent-diff https://github.com/owner/repo/commit/<sha>                    # карта коммита
+agent-diff 123                  # MR !123, а если remote на github.com — PR #123
 agent-diff main...feature       # карта любого диапазона
 agent-diff 123 --html           # страница с side-by-side диффом
 ```
@@ -42,4 +45,5 @@ agent-diff 123 --html           # страница с side-by-side диффом
 | Команда | Когда |
 | --- | --- |
 | `make setup` | после клона, после правки скилла и чтобы обновить skill-kit. Если изменился `apm.yml` — закоммитьте его |
+| `make test` | после правки скрипта |
 | `make release [minor\|major]` | выпустить новую версию скилла |

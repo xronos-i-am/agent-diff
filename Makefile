@@ -4,7 +4,7 @@ SKILL_DIR := $(HOME)/.claude/skills/agent-diff
 # Обвязка разработки приходит из skill-kit той версии, что записана в apm.yml
 KIT := .claude/skills/skill-kit
 
-.PHONY: install setup release
+.PHONY: install setup test release
 install:
 	apm install -g $(CURDIR) --target claude
 	ln -sfn $(SKILL_DIR)/scripts/agent-diff $(HOME)/.local/bin/agent-diff
@@ -15,6 +15,10 @@ setup:
 	apm install --target claude
 	$(KIT)/bump-kit.sh
 	git config core.hooksPath $(KIT)/githooks
+
+# Тесты лежат вне .apm/skills, поэтому в установленный скилл не попадают
+test:
+	python3 -B -m unittest discover -s tests
 
 # make release [minor|major] — по умолчанию patch; слово после release уходит в release.sh, и он
 # проверяет его до выпуска, а не make — после

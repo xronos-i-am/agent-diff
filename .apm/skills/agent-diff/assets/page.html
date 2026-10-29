@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" media="screen and (prefers-color-scheme: light)">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" media="screen and (prefers-color-scheme: dark)">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/diff2html@3.4.56/bundles/css/diff2html.min.css">
+<script src="https://cdn.jsdelivr.net/npm/diff2html@3.4.56/bundles/js/diff2html-ui.min.js"></script>
+<style>
+:root { --bg: #fff; --fg: #1f2328; --muted: #656d76; --line: #d0d7de; --panel: #f6f8fa;
+        --moved: rgba(130, 80, 223, .22); --cmt: #fff8c5; --cmt-edge: #d4a72c; --accent: #0969da;
+        --sent: rgba(9, 105, 218, .12); }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --line: #30363d; --panel: #161b22;
+          --moved: rgba(163, 113, 247, .28); --cmt: #3b2e0a; --cmt-edge: #9e6a03; --accent: #4493f8;
+          --sent: rgba(68, 147, 248, .16); }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+       font: 14px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1800px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+h2 { font-size: 17px; margin: 32px 0 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+.meta, .muted { color: var(--muted); }
+.summary { font-size: 15px; margin: 12px 0; max-width: 1000px; }
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 12px 0; }
+.box h3 { font-size: 14px; margin: 0 0 4px; }
+.box ul, .box ol { margin: 0; padding-left: 20px; }
+.toolbar { position: sticky; top: 0; z-index: 20; background: var(--bg); padding: 8px 0;
+           border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+button { font: inherit; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px;
+         background: var(--panel); color: var(--fg); cursor: pointer; }
+a { color: var(--accent); text-decoration: none; }
+pre.card { overflow-x: auto; font-size: 12px; }
+details.file { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; }
+details.file > summary { cursor: pointer; padding: 6px 10px; background: var(--panel); border-radius: 6px;
+                         display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+details.file[open] > summary { border-bottom: 1px solid var(--line); border-radius: 6px 6px 0 0; }
+details.file.viewed > summary { opacity: .55; }
+.path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; word-break: break-all; }
+.stat { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); }
+.badge { font-size: 11px; padding: 0 6px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
+.badge.read { color: var(--accent); border-color: var(--accent); }
+.badge.differs { color: #bc4c00; border-color: #bc4c00; }
+.note { color: var(--muted); }
+.viewed-box { margin-left: auto; font-size: 12px; color: var(--muted); }
+.file-cmts { padding: 6px 10px; }
+.diff .d2h-file-header { display: none; }
+.diff .d2h-file-wrapper { border: 0; margin: 0; border-radius: 0; }
+td.mv, tr.mv td { background: var(--moved) !important; }
+tr.cmt-row td { background: var(--cmt); border-left: 3px solid var(--cmt-edge); padding: 6px 10px; }
+/* Таблица шире панели из-за длинных строк кода: текст держится в ширине панели и у её левого края */
+.cmt-body { position: sticky; left: 4.5em; margin-left: 4.5em; white-space: normal; color: var(--fg);
+            font: 13px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; }
+tr.cmt-row.ghost td { visibility: hidden; }
+.expand button { padding: 0 6px; margin-right: 6px; font-size: 12px; }
+.cmt-file { background: var(--cmt); border-left: 3px solid var(--cmt-edge); padding: 6px 10px; margin: 4px 0; }
+code { font-family: ui-monospace, monospace; font-size: 12px; background: var(--panel);
+       padding: 0 4px; border-radius: 4px; border: 1px solid var(--line); }
+.legend span { display: inline-block; padding: 0 6px; border-radius: 4px; margin-right: 6px; }
+tr.sent-row td { background: var(--sent); border-left: 3px solid var(--accent); padding: 6px 10px; }
+tr.picked td { background: var(--sent) !important; }
+#ask-btn { position: absolute; z-index: 30; display: none; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
+#ask { position: absolute; z-index: 31; display: none; width: min(560px, calc(100vw - 32px));
+       background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px;
+       box-shadow: 0 4px 16px rgba(0, 0, 0, .3); }
+#ask .where { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+#ask pre { max-height: 160px; overflow: auto; margin: 0 0 8px; font-size: 12px; background: var(--panel);
+           border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+#ask textarea { width: 100%; min-height: 70px; font: inherit; color: var(--fg); background: var(--bg);
+                border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+#ask .actions { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+#ask .hint { margin-left: auto; font-size: 12px; color: var(--muted); }
+#toast { position: fixed; bottom: 16px; right: 16px; z-index: 40; display: none; background: var(--panel);
+         border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<button id="ask-btn">💬 агенту</button>
+<div id="ask"><div class="where"></div><pre></pre>
+<textarea placeholder="Комментарий к фрагменту"></textarea>
+<div class="actions"><button data-a="send"></button><button data-a="cancel">Отмена</button>
+<span class="hint">Ctrl+Enter — отправить, Esc — отмена</span></div></div>
+<div id="toast"></div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const D = JSON.parse(document.getElementById('data').textContent);
+const A = D.ann;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const fmt = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+const label = f => f.old && f.new && f.old !== f.new ? `${f.old} → ${f.new}` : (f.new || f.old);
+const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
+const viewedKey = i => `agent-diff:${D.head}:${D.files[i].new || D.files[i].old}`;
+
+const ROLE = {read: 'читать', same: 'то же самое', differs: 'отличается'};
+const CATEGORY = {
+  renamed: 'Переименованы без правок', copied: 'Скопированы без правок',
+  whitespace: 'Только пробелы и пустые строки', formatting: 'Только форматирование (difftastic)',
+  moved: 'Только перенос кода', deleted: 'Удалены', binary: 'Бинарные', read: 'Остальное',
+};
+
+function stat(f) {
+  let s = `+${f.add} −${f.del}`;
+  if (f.moved_add || f.moved_del) s += ` · перенесено +${f.moved_add} −${f.moved_del}`;
+  if (f.status === 'A') s += ' · новый';
+  if (f.status === 'R' && f.old !== f.new) s += ` · переименован, ${f.sim}%`;
+  return s;
+}
+
+function fileBlock(i, role, note, open) {
+  const f = D.files[i];
+  const d = document.createElement('details');
+  d.className = 'file';
+  d.id = `f${i}`;
+  const viewed = store(viewedKey(i)) === '1';
+  if (viewed) d.classList.add('viewed');
+  d.open = open && !viewed;
+  d.innerHTML = `<summary><span class="path">${esc(label(f))}</span><span class="stat">${esc(stat(f))}</span>`
+    + (role ? `<span class="badge ${role}">${ROLE[role] || esc(role)}</span>` : '')
+    + (note ? `<span class="note">${fmt(note)}</span>` : '')
+    + `<label class="viewed-box" onclick="event.stopPropagation()"><input type="checkbox" ${viewed ? 'checked' : ''}> просмотрен</label></summary>`
+    + `<div class="file-cmts"></div><div class="diff"></div>`;
+  d.querySelector('.viewed-box input').addEventListener('change', e => {
+    store(viewedKey(i), e.target.checked ? '1' : '0');
+    d.classList.toggle('viewed', e.target.checked);
+    if (e.target.checked) d.open = false;
+  });
+  const general = A.comments.filter(c => c.file === i && c.line === null);
+  const fc = d.querySelector('.file-cmts');
+  if (general.length) fc.innerHTML = general.map(c => `<div class="cmt-file">${fmt(c.text)}</div>`).join('');
+  else fc.remove();
+  const draw = () => { if (!d.dataset.drawn) { d.dataset.drawn = '1'; drawDiff(i, d.querySelector('.diff')); } };
+  d.addEventListener('toggle', () => d.open && draw());
+  if (d.open) requestAnimationFrame(draw);
+  return d;
+}
+
+function movedTitle(side, path, n) {
+  for (const p of D.pairs) {
+    if (side === 'old' && p.from === path && p.from_start <= n && n <= p.from_end)
+      return `перенесено в ${p.to}:${p.to_start}–${p.to_end}`;
+    if (side === 'new' && p.to === path && p.to_start <= n && n <= p.to_end)
+      return `перенесено из ${p.from}:${p.from_start}–${p.from_end}`;
+  }
+  return side === 'old' ? 'перенесено (строка ушла в другое место)' : 'перенесено (строка пришла из другого места)';
+}
+
+// Раскрытие скрытых строк: страница держит патч файла ханками и дописывает в них контекст из f.lines.
+// Строки вне ханков в обеих версиях одинаковы, поэтому текста новой версии хватает обеим сторонам.
+const EXPAND_STEP = 20;
+const HUNK_HEAD = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/;
+
+function parsePatch(patch) {
+  const head = [], hunks = [];
+  for (const l of patch.split('\n')) {
+    const m = l.match(HUNK_HEAD);
+    if (m) hunks.push({o: +m[1], n: +m[3], tail: m[5], body: []});
+    else if (hunks.length) { if (l) hunks[hunks.length - 1].body.push(l); }
+    else head.push(l);
+  }
+  return {head, hunks};
+}
+
+const counts = h => h.body.reduce((c, l) => [c[0] + (l[0] !== '+' && l[0] !== '\\'), c[1] + (l[0] !== '-' && l[0] !== '\\')], [0, 0]);
+
+function printPatch(p) {
+  return p.head.concat(p.hunks.flatMap(h => {
+    const [co, cn] = counts(h);
+    return [`@@ -${h.o},${co} +${h.n},${cn} @@${h.tail}`, ...h.body];
+  })).join('\n') + '\n';
+}
+
+// Новый файл, удалённый и патч из двух diff --git целиком видны или не сводятся к одной паре версий
+function expandable(f, p) {
+  return f.lines.length && p.head.filter(l => l.startsWith('diff --git ')).length === 1
+    && p.hunks.every(h => counts(h).every(c => c > 0));
+}
+
+// Промежуток k — строки новой версии перед ханком k, а k = hunks.length — после последнего: [from, to]
+function gap(p, total, k) {
+  const prev = p.hunks[k - 1];
+  const from = prev ? prev.n + counts(prev)[1] : 1;
+  const to = k < p.hunks.length ? p.hunks[k].n - 1 : total;
+  return [from, to];
+}
+
+function expand(f, k, dir, size) {
+  const p = parsePatch(f.view);
+  const [from, to] = gap(p, f.lines.length, k);
+  const n = Math.min(size, to - from + 1);
+  const ctx = (a, b) => f.lines.slice(a - 1, b).map(l => ' ' + l);
+  if (dir === 'down') p.hunks[k - 1].body.push(...ctx(from, from + n - 1));
+  else {
+    const h = p.hunks[k];
+    h.body.unshift(...ctx(to - n + 1, to));
+    h.o -= n;
+    h.n -= n;
+  }
+  if (n === to - from + 1 && k > 0 && k < p.hunks.length) {
+    p.hunks[k - 1].body.push(...p.hunks[k].body);
+    p.hunks.splice(k, 1);
+  }
+  f.view = printPatch(p);
+}
+
+function expandControls(i, el) {
+  const f = D.files[i];
+  const p = parsePatch(f.view);
+  if (!expandable(f, p)) return;
+  const sides = el.querySelectorAll('.d2h-file-side-diff tbody');
+  const info = [...sides[0].querySelectorAll('tr')].filter(tr => tr.querySelector('td.d2h-info'));
+  if (info.length !== p.hunks.length) return;
+  const tail = gap(p, f.lines.length, p.hunks.length);
+  if (tail[1] >= tail[0]) {
+    for (const tb of sides)
+      tb.insertAdjacentHTML('beforeend', '<tr><td class="d2h-code-side-linenumber d2h-info"></td>'
+        + '<td class="d2h-info"><div class="d2h-code-side-line"></div></td></tr>');
+    info.push(sides[0].lastElementChild);
+  }
+  info.forEach((tr, k) => {
+    const [from, to] = gap(p, f.lines.length, k);
+    const left = to - from + 1;
+    if (left <= 0) return;
+    const btn = (dir, size, text) => `<button data-dir="${dir}" data-size="${size}">${text}</button>`;
+    let h = '';
+    if (left <= 2 * EXPAND_STEP) h = btn(k ? 'down' : 'up', left, `↕ ${left} стр.`);
+    else h = (k ? btn('down', EXPAND_STEP, `↓ ${EXPAND_STEP}`) : '')
+      + (k < p.hunks.length ? btn('up', EXPAND_STEP, `↑ ${EXPAND_STEP}`) : '') + btn(k ? 'down' : 'up', left, `↕ все ${left}`);
+    const line = tr.querySelector('.d2h-code-side-line');
+    const box = document.createElement('span');
+    box.className = 'expand';
+    box.innerHTML = h;
+    line.prepend(box);
+    box.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      closeAsk();
+      expand(f, k, b.dataset.dir, +b.dataset.size);
+      el.innerHTML = '';
+      drawDiff(i, el);
+    });
+  });
+}
+
+function drawDiff(i, el) {
+  const f = D.files[i];
+  if (!f.patch || !f.patch.includes('@@')) {
+    el.innerHTML = `<div class="file-cmts muted">${f.binary ? 'бинарный файл' : 'текст не изменился'}</div>`;
+    return;
+  }
+  f.view = f.view || f.patch;
+  const ui = new Diff2HtmlUI(el, f.view, {
+    outputFormat: 'side-by-side', drawFileList: false, matching: 'lines', diffStyle: 'word',
+    highlight: true, colorScheme: 'auto', fileContentToggle: false, stickyFileHeaders: false,
+    synchronisedScroll: true,
+  });
+  ui.draw();
+  ui.highlightCode();
+  decorate(i, el);
+  expandControls(i, el);
+}
+
+function lineNum(tr) {
+  if (tr.classList.contains('cmt-row') || tr.querySelector('.d2h-info')) return null;
+  const td = tr.querySelector('.d2h-code-side-linenumber');
+  const n = td ? parseInt(td.textContent.trim(), 10) : NaN;
+  return isNaN(n) ? null : n;
+}
+
+// Строка под строкой диффа; невидимая копия на другой стороне держит строки обеих таблиц на одной высоте
+function addRow(tr, other, inner, cls) {
+  const make = ghost => {
+    const r = document.createElement('tr');
+    r.className = `cmt-row ${cls}` + (ghost ? ' ghost' : '');
+    r.innerHTML = `<td colspan="2"><div class="cmt-body">${inner}</div></td>`;
+    return r;
+  };
+  tr.after(make(false));
+  other.after(make(true));
+  // Обе панели одной ширины, поэтому текст и его невидимая копия переносятся одинаково
+  const pane = tr.closest('.d2h-file-side-diff');
+  const width = Math.max(200, pane.clientWidth - 90);
+  tr.closest('.d2h-files-diff').querySelectorAll('.cmt-body').forEach(b => { b.style.maxWidth = `${width}px`; });
+}
+
+function decorate(i, el) {
+  const f = D.files[i];
+  const sides = el.querySelectorAll('.d2h-file-side-diff');
+  if (sides.length < 2) return;
+  const L = [...sides[0].querySelectorAll('tbody tr')];
+  const R = [...sides[1].querySelectorAll('tbody tr')];
+  const num = lineNum;
+  const mo = new Set(f.moved_old), mn = new Set(f.moved_new);
+  L.forEach(tr => {
+    const n = num(tr);
+    if (n !== null && mo.has(n) && tr.querySelector('.d2h-del')) { tr.classList.add('mv'); tr.title = movedTitle('old', f.old, n); }
+  });
+  R.forEach(tr => {
+    const n = num(tr);
+    if (n !== null && mn.has(n) && tr.querySelector('.d2h-ins')) { tr.classList.add('mv'); tr.title = movedTitle('new', f.new, n); }
+  });
+  // С конца: вставка после той же строки иначе перевернула бы порядок комментариев
+  const own = A.comments.filter(c => c.file === i && c.line !== null).reverse();
+  for (const c of own) {
+    const rows = c.side === 'old' ? L : R;
+    const idx = rows.findIndex(tr => num(tr) === c.line);
+    if (idx < 0) continue;
+    const [mine, other] = c.side === 'old' ? [L[idx], R[idx]] : [R[idx], L[idx]];
+    addRow(mine, other, `💬 ${fmt(c.text)}`, 'agent');
+  }
+  // Отметки отправленных фрагментов: перерисовка после раскрытия строк иначе их сотрёт
+  for (const s of sent.filter(s => s.file === i)) {
+    const rows = s.side === 'old' ? L : R;
+    const idx = rows.findIndex(tr => num(tr) === s.line);
+    if (idx >= 0) addRow(rows[idx], (s.side === 'old' ? R : L)[idx], s.mark, 'sent-row');
+  }
+}
+
+// Выделение в панели диффа → фрагмент с привязкой к файлу, стороне и строкам
+const SERVED = location.protocol.startsWith('http');
+const askBtn = document.getElementById('ask-btn');
+const ask = document.getElementById('ask');
+const toast = document.getElementById('toast');
+let picked = null;
+const sent = [];
+
+function showToast(text) {
+  toast.textContent = text;
+  toast.style.display = 'block';
+  clearTimeout(showToast.t);
+  showToast.t = setTimeout(() => { toast.style.display = 'none'; }, 3000);
+}
+
+function pick() {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed) return null;
+  const el = n => (n.nodeType === 1 ? n : n.parentElement);
+  const a = el(sel.anchorNode).closest('tr'), b = el(sel.focusNode).closest('tr');
+  const pane = a && a.closest('.d2h-file-side-diff');
+  if (!pane || !b || b.closest('.d2h-file-side-diff') !== pane) return null;
+  const block = pane.closest('details.file');
+  const panes = [...block.querySelectorAll('.d2h-file-side-diff')];
+  const sideIdx = panes.indexOf(pane);
+  const all = [...pane.querySelectorAll('tbody tr')];
+  const [i1, i2] = [all.indexOf(a), all.indexOf(b)].sort((x, y) => x - y);
+  const rows = all.slice(i1, i2 + 1).filter(tr => lineNum(tr) !== null);
+  if (!rows.length) return null;
+  const file = +block.id.slice(1);
+  const f = D.files[file];
+  const side = sideIdx === 0 ? 'old' : 'new';
+  return {
+    file,
+    path: side === 'old' ? (f.old || f.new) : (f.new || f.old), side,
+    start: lineNum(rows[0]), end: lineNum(rows[rows.length - 1]),
+    code: rows.map(tr => (tr.querySelector('.d2h-code-line-ctn') || {}).textContent || '').join('\n'),
+    rows, other: panes[1 - sideIdx], all,
+  };
+}
+
+function where(p) { return `${p.path} ${p.side}:${p.start}${p.end !== p.start ? '–' + p.end : ''}`; }
+
+function closeAsk() {
+  ask.style.display = 'none';
+  askBtn.style.display = 'none';
+  if (picked) picked.rows.forEach(tr => tr.classList.remove('picked'));
+  picked = null;
+}
+
+document.addEventListener('mouseup', e => {
+  if (ask.contains(e.target) || e.target === askBtn) return;
+  setTimeout(() => {
+    const p = pick();
+    if (!p) { if (ask.style.display !== 'block') askBtn.style.display = 'none'; return; }
+    if (ask.style.display === 'block') return;
+    picked = p;
+    askBtn.style.left = `${e.pageX + 8}px`;
+    askBtn.style.top = `${e.pageY + 8}px`;
+    askBtn.style.display = 'block';
+  }, 0);
+});
+
+askBtn.addEventListener('click', () => {
+  if (!picked) return;
+  picked.rows.forEach(tr => tr.classList.add('picked'));
+  ask.querySelector('.where').textContent = where(picked);
+  ask.querySelector('pre').textContent = picked.code;
+  ask.querySelector('[data-a=send]').textContent = SERVED ? 'Отправить агенту' : 'Скопировать для агента';
+  ask.style.left = `${Math.min(parseInt(askBtn.style.left, 10), window.scrollX + document.documentElement.clientWidth - 580)}px`;
+  ask.style.top = askBtn.style.top;
+  askBtn.style.display = 'none';
+  ask.style.display = 'block';
+  ask.querySelector('textarea').value = '';
+  ask.querySelector('textarea').focus();
+});
+
+async function send() {
+  const text = ask.querySelector('textarea').value.trim();
+  if (!picked || !text) return;
+  const p = picked;
+  const note = {path: p.path, side: p.side, start: p.start, end: p.end, code: p.code, text};
+  let mark;
+  if (SERVED) {
+    try {
+      const r = await fetch('note', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(note)});
+      if (!r.ok) throw new Error(r.status);
+      mark = `📨 #${(await r.json()).id} отправлено агенту: ${esc(text)}`;
+    } catch (err) {
+      showToast(`Сервер не ответил (${err.message}) — закройте окно и откройте страницу заново`);
+      return;
+    }
+  } else {
+    const lang = (p.path.split('.').pop() || '');
+    const md = `${where(p)}\n\`\`\`${lang}\n${p.code}\n\`\`\`\n${text}`;
+    try { await navigator.clipboard.writeText(md); } catch (err) {
+      const t = document.createElement('textarea');
+      t.value = md; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
+    }
+    mark = `📋 скопировано для агента — вставьте в терминал: ${esc(text)}`;
+    showToast('Фрагмент с комментарием в буфере обмена');
+  }
+  const last = p.rows[p.rows.length - 1];
+  const other = [...p.other.querySelectorAll('tbody tr')][p.all.indexOf(last)];
+  addRow(last, other, mark, 'sent-row');
+  sent.push({file: p.file, side: p.side, line: p.end, mark});
+  closeAsk();
+  window.getSelection().removeAllRanges();
+}
+
+ask.addEventListener('click', e => {
+  if (e.target.dataset.a === 'send') send();
+  if (e.target.dataset.a === 'cancel') closeAsk();
+});
+ask.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send();
+  if (e.key === 'Escape') closeAsk();
+});
+
+function build() {
+  const app = document.getElementById('app');
+  const total = D.files.reduce((s, f) => [s[0] + f.add, s[1] + f.del], [0, 0]);
+  let h = `<h1>${esc(D.title)}</h1><div class="meta">${esc(D.repo)} · ${D.old.slice(0, 10)}..${D.head.slice(0, 10)}`
+    + ` · файлов ${D.files.length}, +${total[0]} −${total[1]}</div>`;
+  if (A.summary) h += `<div class="summary">${fmt(A.summary)}</div>`;
+  if (A.discrepancies && A.discrepancies.length)
+    h += `<div class="box"><h3>Расхождения с описанием MR</h3><ul>${A.discrepancies.map(x => `<li>${fmt(x)}</li>`).join('')}</ul></div>`;
+  const placed = new Set(A.groups.flatMap(g => g.files.map(x => x.file)));
+  const unplaced = D.files.map((f, i) => i).filter(i => !placed.has(i) && D.files[i].category in CATEGORY);
+  h += `<div class="box"><h3>Порядок чтения</h3><ol>${A.groups.map((g, k) =>
+    `<li><a href="#g${k}">${esc(g.title)}</a> <span class="muted">(${g.files.length})</span></li>`).join('')}`
+    + (unplaced.length ? `<li><a href="#mech">Механика</a></li>` : '') + `</ol></div>`;
+  app.innerHTML = h;
+
+  const bar = document.createElement('div');
+  bar.className = 'toolbar';
+  bar.innerHTML = `<button data-a="open">Развернуть всё</button><button data-a="close">Свернуть всё</button>`
+    + `<span class="legend muted"><span style="background:var(--moved)">перенесено</span>`
+    + `<span style="background:var(--cmt)">💬 комментарий агента</span>`
+    + `<span style="background:var(--sent)">выделите строки — 💬 агенту</span></span>`;
+  bar.addEventListener('click', e => {
+    const a = e.target.dataset.a;
+    if (a) document.querySelectorAll('details.file').forEach(d => { d.open = a === 'open'; });
+  });
+  app.appendChild(bar);
+
+  A.groups.forEach((g, k) => {
+    const sec = document.createElement('section');
+    sec.id = `g${k}`;
+    sec.innerHTML = `<h2>${k + 1}. ${esc(g.title)}</h2>` + (g.description ? `<div class="summary">${fmt(g.description)}</div>` : '');
+    g.files.forEach(x => sec.appendChild(fileBlock(x.file, x.role, x.note, x.role !== 'same')));
+    app.appendChild(sec);
+  });
+
+  if (!unplaced.length) return;
+
+  const mech = document.createElement('section');
+  mech.id = 'mech';
+  mech.innerHTML = '<h2>Механика — свёрнуто</h2>';
+  for (const [key, title] of Object.entries(CATEGORY)) {
+    const ids = unplaced.filter(i => D.files[i].category === key);
+    if (!ids.length) continue;
+    const h3 = document.createElement('h3');
+    h3.textContent = `${title} (${ids.length})`;
+    mech.appendChild(h3);
+    ids.forEach(i => mech.appendChild(fileBlock(i, null, null, false)));
+  }
+  app.appendChild(mech);
+}
+
+build();
+</script>
+</body>
+</html>

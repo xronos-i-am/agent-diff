@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-GIT = ["git", "-c", "core.quotepath=false"]
+from gitcmd import git, out
 
 # Хвосты вроде /files, /diffs, ?…, #… после номера или хеша отбрасываются. Коммит внутри PR
 # стоит раньше PR: ссылка …/pull/6/commits/<sha> ведёт на коммит, а не на весь PR
@@ -21,18 +21,6 @@ LINKS = [
 ]
 # git@host:path, ssh://user@host:port/path, https://user:token@host/path — с .git и без
 REMOTE_URL = re.compile(r"^(?:[a-z][a-z+]*://)?(?:[^@/]+@)?(?P<host>[^/:]+)(?::\d+)?[:/](?P<path>.+?)(?:\.git)?/?$")
-
-
-def git(*args, check=True, text=True):
-    r = subprocess.run(GIT + list(args), capture_output=True, text=text)
-    if check and r.returncode != 0:
-        err = r.stderr if text else r.stderr.decode(errors="replace")
-        sys.exit(f"agent-diff: git {' '.join(args)}\n{err.strip()}")
-    return r
-
-
-def out(*args):
-    return git(*args).stdout.strip()
 
 
 def default_branch(remote):

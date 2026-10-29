@@ -11,49 +11,50 @@
 <style>
 :root { --bg: #fff; --fg: #1f2328; --muted: #656d76; --line: #d0d7de; --panel: #f6f8fa;
         --moved: rgba(130, 80, 223, .22); --cmt: #fff8c5; --cmt-edge: #d4a72c; --accent: #0969da;
-        --sent: rgba(9, 105, 218, .12); --ok: #1a7f37; --bad: #cf222e; }
+        --sent: rgba(9, 105, 218, .12); --mine: #ddf4ff; --mine-edge: #54aeff; --ok: #1a7f37; --bad: #cf222e; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --line: #30363d; --panel: #161b22;
           --moved: rgba(163, 113, 247, .28); --cmt: #3b2e0a; --cmt-edge: #9e6a03; --accent: #4493f8;
-          --sent: rgba(68, 147, 248, .16); --ok: #3fb950; --bad: #f85149; }
+          --sent: rgba(68, 147, 248, .16); --mine: #0c2d6b; --mine-edge: #1f6feb; --ok: #3fb950; --bad: #f85149; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg);
-       font: 14px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; }
+       font: 16px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; }
 main { max-width: 1800px; margin: 0 auto; padding: 16px; }
-h1 { font-size: 20px; margin: 0 0 4px; }
-h2 { font-size: 17px; margin: 32px 0 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+h1 { font-size: 23px; margin: 0 0 4px; }
+h2 { font-size: 19px; margin: 32px 0 4px; padding-top: 8px; border-top: 1px solid var(--line); }
 .meta, .muted { color: var(--muted); }
-.summary { font-size: 15px; margin: 12px 0; max-width: 1000px; }
+.summary { font-size: 17px; margin: 12px 0; max-width: 1000px; }
 .box { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 12px 0; }
-.box h3 { font-size: 14px; margin: 0 0 4px; }
+.box h3 { font-size: 16px; margin: 0 0 4px; }
 .box ul, .box ol { margin: 0; padding-left: 20px; }
 .toolbar { position: sticky; top: 0; z-index: 20; background: var(--bg); padding: 8px 0;
            border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 button { font: inherit; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px;
          background: var(--panel); color: var(--fg); cursor: pointer; }
 a { color: var(--accent); text-decoration: none; }
-pre.card { overflow-x: auto; font-size: 12px; }
+pre.card { overflow-x: auto; font-size: 14px; }
 details.file { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; }
 details.file > summary { cursor: pointer; padding: 6px 10px; background: var(--panel); border-radius: 6px;
                          display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 details.file[open] > summary { border-bottom: 1px solid var(--line); border-radius: 6px 6px 0 0; }
 details.file.viewed > summary { opacity: .55; }
 .path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; word-break: break-all; }
-.stat { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); }
-.badge { font-size: 11px; padding: 0 6px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
+.stat { font-family: ui-monospace, monospace; font-size: 14px; color: var(--muted); }
+.badge { font-size: 13px; padding: 0 6px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
 .badge.read { color: var(--accent); border-color: var(--accent); }
 .badge.differs { color: #bc4c00; border-color: #bc4c00; }
 .note { color: var(--muted); }
-.viewed-box { margin-left: auto; font-size: 12px; color: var(--muted); }
+.viewed-box { margin-left: auto; font-size: 14px; color: var(--muted); }
 .file-cmts { padding: 6px 10px; }
 .diff .d2h-file-header { display: none; }
+.diff .d2h-diff-table { font-size: 15px; }
 .diff .d2h-file-wrapper { border: 0; margin: 0; border-radius: 0; }
 td.mv, tr.mv td { background: var(--moved) !important; }
 tr.cmt-row td { background: var(--cmt); border-left: 3px solid var(--cmt-edge); padding: 6px 10px; }
 /* Таблица шире панели из-за длинных строк кода: текст держится в ширине панели и у её левого края */
 .cmt-body { position: sticky; left: 4.5em; margin-left: 4.5em; white-space: normal; color: var(--fg);
-            font: 13px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; }
+            font: 16px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; }
 tr.cmt-row.ghost td { visibility: hidden; }
 /* Кнопки раскрытия — столбик иконок в столбце номеров строки @@: строка растёт под их число */
 td.expand { direction: ltr; padding: 0; display: flex; flex-direction: column; }
@@ -61,10 +62,11 @@ td.expand button { height: 20px; padding: 0; border: 0; border-radius: 0; backgr
                    color: var(--accent); font-size: 17px; font-weight: 700; line-height: 20px; }
 td.expand button:hover { background: var(--accent); color: var(--bg); }
 .cmt-file { background: var(--cmt); border-left: 3px solid var(--cmt-edge); padding: 6px 10px; margin: 4px 0; }
-code { font-family: ui-monospace, monospace; font-size: 12px; background: var(--panel);
+code { font-family: ui-monospace, monospace; font-size: 14px; background: var(--panel);
        padding: 0 4px; border-radius: 4px; border: 1px solid var(--line); }
 .legend span { display: inline-block; padding: 0 6px; border-radius: 4px; margin-right: 6px; }
-tr.sent-row td { background: var(--sent); border-left: 3px solid var(--accent); padding: 6px 10px; }
+/* Свой комментарий заметен так же, как комментарий агента: сплошной фон и цветной край, только синие */
+tr.sent-row td { background: var(--mine); border-left: 3px solid var(--mine-edge); }
 tr.picked td { background: var(--sent) !important; }
 .st { display: inline-block; width: 1em; text-align: center; font-weight: 700; }
 .st.ok { color: var(--ok); }
@@ -78,13 +80,13 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 #ask { position: absolute; z-index: 31; display: none; width: min(560px, calc(100vw - 32px));
        background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px;
        box-shadow: 0 4px 16px rgba(0, 0, 0, .3); }
-#ask .where { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-#ask pre { max-height: 160px; overflow: auto; margin: 0 0 8px; font-size: 12px; background: var(--panel);
+#ask .where { font-family: ui-monospace, monospace; font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+#ask pre { max-height: 160px; overflow: auto; margin: 0 0 8px; font-size: 14px; background: var(--panel);
            border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
 #ask textarea { width: 100%; min-height: 70px; font: inherit; color: var(--fg); background: var(--bg);
                 border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
 #ask .actions { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
-#ask .hint { margin-left: auto; font-size: 12px; color: var(--muted); }
+#ask .hint { margin-left: auto; font-size: 14px; color: var(--muted); }
 #toast { position: fixed; bottom: 16px; right: 16px; z-index: 40; display: none; background: var(--panel);
          border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
 </style>
@@ -533,7 +535,7 @@ function build() {
   bar.innerHTML = `<button data-a="open">Развернуть всё</button><button data-a="close">Свернуть всё</button>`
     + `<span class="legend muted"><span style="background:var(--moved)">перенесено</span>`
     + `<span style="background:var(--cmt)">💬 комментарий агента</span>`
-    + `<span style="background:var(--sent)">выделите строки — 💬 агенту</span></span>`
+    + `<span style="background:var(--mine)">выделите строки — 💬 агенту</span></span>`
     + `<span id="agent-state" hidden></span>`;
   bar.addEventListener('click', e => {
     const a = e.target.dataset.a;

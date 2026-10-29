@@ -11,6 +11,18 @@ from patch import hunk_lines
 PAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "assets", "page.html")
 # Свой профиль — свой процесс Chrome: окно уже запущенного Chrome флаги размера пропускает
 CHROME_PROFILE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "agent-diff", "chrome")
+# Окну страницы из Chrome нужен только показ страницы и микрофон, которого флаги не касаются.
+# Новый профиль без этих флагов встречает приветствием, вопросом о браузере по умолчанию и паролем
+# связки ключей и выбором поисковика, предлагает перевод, после закрытия убийством процесса — восстановить
+# страницы, а в фоне ставит расширения и ходит в сеть
+CHROME_FLAGS = [
+    "--no-first-run", "--no-default-browser-check", "--password-store=basic",
+    "--disable-search-engine-choice-screen", "--hide-crash-restore-bubble",
+    "--disable-features=Translate,MediaRouter,OptimizationHints",
+    "--disable-extensions", "--disable-default-apps", "--disable-sync", "--disable-component-update",
+    "--disable-background-networking", "--disable-client-side-phishing-detection", "--no-pings",
+    "--start-maximized",
+]
 
 
 def load_annotations(path, files):
@@ -140,10 +152,7 @@ def window_cmd(url):
     Нет ни того, ни другого — печатает, что адрес открывать вручную, и возвращает None."""
     chrome = next((b for b in ("google-chrome", "chromium", "chromium-browser") if shutil.which(b)), None)
     if chrome:
-        # Новый профиль без этих флагов встречает приветствием, вопросом о браузере по умолчанию
-        # и паролем связки ключей — до страницы человек добирается через три окна
-        return [chrome, f"--user-data-dir={CHROME_PROFILE}", "--no-first-run", "--no-default-browser-check",
-                "--password-store=basic", "--start-maximized", f"--app={url}"]
+        return [chrome, f"--user-data-dir={CHROME_PROFILE}", *CHROME_FLAGS, f"--app={url}"]
     cmd = ["xdg-open", url] if shutil.which("xdg-open") else None
     if cmd is None:
         print("нет ни Chrome, ни xdg-open — откройте адрес вручную")

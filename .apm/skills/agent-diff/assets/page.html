@@ -55,7 +55,11 @@ tr.cmt-row td { background: var(--cmt); border-left: 3px solid var(--cmt-edge); 
 .cmt-body { position: sticky; left: 4.5em; margin-left: 4.5em; white-space: normal; color: var(--fg);
             font: 13px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; }
 tr.cmt-row.ghost td { visibility: hidden; }
-.expand button { padding: 0 6px; margin-right: 6px; font-size: 12px; }
+/* Кнопки раскрытия — столбик иконок в столбце номеров строки @@: строка растёт под их число */
+td.expand { direction: ltr; padding: 0; display: flex; flex-direction: column; }
+td.expand button { height: 20px; padding: 0; border: 0; border-radius: 0; background: transparent;
+                   color: var(--accent); font-size: 17px; font-weight: 700; line-height: 20px; }
+td.expand button:hover { background: var(--accent); color: var(--bg); }
 .cmt-file { background: var(--cmt); border-left: 3px solid var(--cmt-edge); padding: 6px 10px; margin: 4px 0; }
 code { font-family: ui-monospace, monospace; font-size: 12px; background: var(--panel);
        padding: 0 4px; border-radius: 4px; border: 1px solid var(--line); }
@@ -218,38 +222,42 @@ function expandControls(i, el) {
   const f = D.files[i];
   const p = parsePatch(f.view);
   if (!expandable(f, p)) return;
-  const sides = el.querySelectorAll('.d2h-file-side-diff tbody');
-  const info = [...sides[0].querySelectorAll('tr')].filter(tr => tr.querySelector('td.d2h-info'));
-  if (info.length !== p.hunks.length) return;
+  const sides = [...el.querySelectorAll('.d2h-file-side-diff tbody')];
+  const info = sides.map(tb => [...tb.querySelectorAll('tr')].filter(tr => tr.querySelector('td.d2h-info')));
+  if (info.some(rows => rows.length !== p.hunks.length)) return;
   const tail = gap(p, f.lines.length, p.hunks.length);
-  if (tail[1] >= tail[0]) {
-    for (const tb of sides)
+  if (tail[1] >= tail[0])
+    sides.forEach((tb, s) => {
       tb.insertAdjacentHTML('beforeend', '<tr><td class="d2h-code-side-linenumber d2h-info"></td>'
         + '<td class="d2h-info"><div class="d2h-code-side-line"></div></td></tr>');
-    info.push(sides[0].lastElementChild);
-  }
-  info.forEach((tr, k) => {
+      info[s].push(tb.lastElementChild);
+    });
+  // Сверху вниз, как промежуток лежит на странице: ↓ дописывает его к ханку выше, ↑ — к ханку ниже
+  info[0].forEach((_, k) => {
     const [from, to] = gap(p, f.lines.length, k);
     const left = to - from + 1;
     if (left <= 0) return;
-    const btn = (dir, size, text) => `<button data-dir="${dir}" data-size="${size}">${text}</button>`;
-    let h = '';
-    if (left <= 2 * EXPAND_STEP) h = btn(k ? 'down' : 'up', left, `↕ ${left} стр.`);
-    else h = (k ? btn('down', EXPAND_STEP, `↓ ${EXPAND_STEP}`) : '')
-      + (k < p.hunks.length ? btn('up', EXPAND_STEP, `↑ ${EXPAND_STEP}`) : '') + btn(k ? 'down' : 'up', left, `↕ все ${left}`);
-    const line = tr.querySelector('.d2h-code-side-line');
-    const box = document.createElement('span');
-    box.className = 'expand';
-    box.innerHTML = h;
-    line.prepend(box);
-    box.addEventListener('click', e => {
-      const b = e.target.closest('button');
-      if (!b) return;
-      closeAsk();
-      expand(f, k, b.dataset.dir, +b.dataset.size);
-      el.innerHTML = '';
-      drawDiff(i, el);
-    });
+    const btn = (dir, size, icon, title) =>
+      `<button data-dir="${dir}" data-size="${size}" title="${title}">${icon}</button>`;
+    const all = btn(k ? 'down' : 'up', left, '↕', `все ${left} стр.`);
+    const btns = left <= 2 * EXPAND_STEP ? [all]
+      : [k ? btn('down', EXPAND_STEP, '↓', `${EXPAND_STEP} стр. ниже`) : '', all,
+         k < p.hunks.length ? btn('up', EXPAND_STEP, '↑', `${EXPAND_STEP} стр. выше`) : ''].filter(Boolean);
+    for (const rows of info) {
+      const tr = rows[k];
+      tr.querySelector('.d2h-code-side-line').style.minHeight = `${btns.length * 20}px`;
+      const td = tr.querySelector('.d2h-code-side-linenumber');
+      td.classList.add('expand');
+      td.innerHTML = btns.join('');
+      td.addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        closeAsk();
+        expand(f, k, b.dataset.dir, +b.dataset.size);
+        el.innerHTML = '';
+        drawDiff(i, el);
+      });
+    }
   });
 }
 

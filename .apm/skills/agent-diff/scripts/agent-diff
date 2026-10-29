@@ -17,8 +17,10 @@
   agent-diff <цель> --prepare DIR
                                 данные страницы и дифф с номерами строк для агента
   agent-diff --render DIR       страница из DIR с комментариями агента (DIR/annotations.json)
-  agent-diff --serve DIR        та же страница с сервера: выделенный фрагмент уходит агенту
-  agent-diff --watch DIR        фрагменты со страницы, которые агент ещё не получил
+  agent-diff --serve DIR        та же страница с сервера: выделенный фрагмент уходит агенту;
+                                сервер гаснет сам, когда страница закрыта
+  agent-diff --watch DIR        фрагменты со страницы, которые агент ещё не получил; выходит
+                                вслед за сервером
 
 Механика посчитана git и difftastic, а не пересказана; комментарии агента на странице помечены.
 """
@@ -57,6 +59,8 @@ def main():
     p.add_argument("--render", metavar="DIR", help="собрать страницу из DIR (с annotations.json, если есть)")
     p.add_argument("--serve", metavar="DIR", help="отдавать страницу из DIR и принимать фрагменты для агента")
     p.add_argument("--port", type=int, default=0, help="порт для --serve (по умолчанию свободный)")
+    p.add_argument("--idle-minutes", type=int, default=30,
+                   help="через сколько минут без открытой страницы --serve гаснет (по умолчанию 30)")
     p.add_argument("--watch", metavar="DIR", help="печатать фрагменты из DIR, которые агент ещё не получил, и ждать новых")
     p.add_argument("--no-open", action="store_true", help="не открывать страницу в браузере")
     args = p.parse_args()
@@ -65,7 +69,7 @@ def main():
         render_page(args.render, not args.no_open)
         return
     if args.serve:
-        serve(os.path.abspath(args.serve), not args.no_open, args.port)
+        serve(os.path.abspath(args.serve), not args.no_open, args.port, args.idle_minutes)
         return
     if args.watch:
         watch(os.path.abspath(args.watch))

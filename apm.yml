@@ -8,4 +8,4 @@ type: hybrid
 devDependencies:
   apm:
     - git: xronos-i-am/skill-kit
-      ref: v0.1.4
+      ref: v0.1.5

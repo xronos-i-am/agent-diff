@@ -92,6 +92,7 @@ tr.jump td { background: var(--sent) !important; box-shadow: inset 0 0 0 2px var
            border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 #agent-state { color: var(--bad); font-weight: 600; }
+#thinking { color: var(--accent); font-weight: 600; }
 button:disabled { opacity: .5; cursor: not-allowed; }
 #ask-btn { position: absolute; z-index: 30; display: none; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
 #ask { position: absolute; z-index: 31; display: none; width: min(560px, calc(100vw - 32px));
@@ -457,8 +458,22 @@ const fileThread = k => threadItems(sent[k]).map(([cls, inner]) =>
 // Ответ в ветке рисуется под строкой её первого фрагмента: свою строку диффа ему выделять не из чего
 const rootOf = k => (sent[k].thread ? sent.findIndex(x => x.id === sent[k].thread) : k);
 
+// Агент получил фрагмент и ещё не ответил или получил просьбу о повторном анализе: человек ждёт его,
+// и панель показывает, что ответ готовится, — иначе после ✓ на странице ничего не происходит
+function drawThinking() {
+  const el = document.getElementById('thinking');
+  if (!el) return;
+  const ids = sent.filter(s => s.id && s.state === 'ok' && !replies[s.id]).map(s => `#${s.id}`);
+  const parts = [];
+  if (ids.length) parts.push(`думает над ${ids.join(', ')}`);
+  if (reask && reask.state === 'ok') parts.push('разбирает заново');
+  el.hidden = agentOff !== null || !parts.length;
+  el.innerHTML = `<span class="st spin"></span> Агент ${parts.join(' и ')}`;
+}
+
 // Ветка перерисовывается целиком и в невидимой копии на другой стороне: высоты строк совпадают
 function refresh(k) {
+  drawThinking();
   const r = rootOf(k);
   if (r < 0) return;
   document.querySelectorAll(`[data-sent-file="${r}"]`).forEach(el => { el.innerHTML = fileThread(r); });
@@ -480,6 +495,7 @@ function setAgent(msg) {
   const b = document.querySelector('button[data-a=reanalyze]');
   if (b) b.hidden = !!msg;
   ask.querySelector('[data-a=send]').disabled = !!msg;
+  drawThinking();
 }
 
 // Сервер гаснет, когда вкладок нет: alive раз в минуту держит его, а ответ говорит, слушает ли агент.
@@ -607,6 +623,7 @@ function drawRe() {
   if (reask && reask.analyzed !== D.analyzed) reask = null;
   const el = document.getElementById('re-state');
   if (el) el.innerHTML = reask ? markEntry(reask) : '';
+  drawThinking();
 }
 
 const keepReply = r => (replies[r.id] = replies[r.id] || []).push(r.text);
@@ -784,6 +801,7 @@ function build(prev) {
     // Разбор ссылки не меняется, а рабочее дерево — да: заново разбирать есть что только его
     + (SERVED && D.live ? `<button data-a="reanalyze" title="Агент разберёт текущее рабочее дерево заново">Повторный анализ</button>`
                           + `<span id="re-state"></span>` : '')
+    + (SERVED ? `<span id="thinking" hidden></span>` : '')
     + `<span class="legend muted"><span style="background:var(--moved)">перенесено</span>`
     + `<span style="background:var(--cmt)">🤖 агент</span>`
     + `<span style="background:var(--mine)">выделите строки — 💬 агенту</span>`

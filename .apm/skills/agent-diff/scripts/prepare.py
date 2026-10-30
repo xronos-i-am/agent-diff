@@ -16,9 +16,23 @@ from patch import numbered
 LIVE = "live.json"
 
 
+# Файлы, где отступ — синтаксис: смена отступа в них — правка, и дифф её показывает
+INDENT_SYNTAX = {".py", ".pyi", ".yml", ".yaml", ".slim", ".haml", ".pug", ".jade", ".sass", ".styl",
+                 ".coffee", ".nim", ".fs", ".fsx", ".elm", ".hs", ".nix", ".mk"}
+INDENT_SYNTAX_NAMES = {"Makefile", "GNUmakefile", "makefile"}
+
+
+def indent_syntax(path):
+    name = os.path.basename(path)
+    return name in INDENT_SYNTAX_NAMES or os.path.splitext(name)[1].lower() in INDENT_SYNTAX
+
+
 def patch_for(e, old, head, renames):
+    """Дифф файла для страницы и агента. Строка, у которой сменился только отступ, — контекст:
+    иначе блок, вложенный на уровень глубже, выглядит удалённым и написанным заново."""
     paths = list(dict.fromkeys(p for p in (e.old, e.new) if p))
-    return git(*DIFF, "-U5", f"-M{renames}%", old, head, "--", *paths).stdout
+    space = [] if any(indent_syntax(p) for p in paths) else ["--ignore-space-change"]
+    return git(*DIFF, "-U5", *space, f"-M{renames}%", old, head, "--", *paths).stdout
 
 
 def head_lines(e, head, patch):

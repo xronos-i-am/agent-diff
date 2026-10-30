@@ -301,7 +301,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
             os.remove(url_file)
 
 
-def start(path, open_browser, port, idle_minutes):
+def start(path, open_browser, port, idle_minutes=30):
     """Запускает сервер отдельным процессом и ждёт, пока он не начнёт слушать порт; код выхода — 0, если слушает.
 
     Готов сервер, когда прислал READY в канал готовности, а не по строке вывода: упавший сервер закрывает
@@ -385,19 +385,25 @@ def send_reply(path, note_id, text):
 
 
 def open_page(path):
-    """Просит запущенный --serve снова открыть окно страницы; сервер погас — ValueError."""
+    """Просит запущенный --serve снова открыть окно страницы, а погасший сервер запускает заново; код выхода — как у start.
+
+    Окно нового сервера открывает он сам: второе окно от --open встало бы рядом."""
+    url_file = os.path.join(path, "server.url")
     try:
-        with open(os.path.join(path, "server.url")) as f:
+        with open(url_file) as f:
             url = f.read().strip()
-    except FileNotFoundError:
-        raise ValueError("сервер страницы погас: запустите --serve заново") from None
-    req = urllib.request.Request(url + "open", b"{}", {"Content-Type": "application/json"})
-    try:
+        req = urllib.request.Request(url + "open", b"{}", {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=5) as r:
             opened = json.load(r)["opened"]
     except OSError:
-        raise ValueError("сервер страницы погас: запустите --serve заново") from None
+        # server.url от сервера, которого убили без finally, новый сервер перепишет
+        code = start(path, True, 0)
+        if code == 0:
+            print(f"сервер страницы погас и запущен заново: --watch вышел вместе с ним — поставь Monitor на "
+                  f"{TOOL} --watch {path} заново")
+        return code
     print(f"страница: {url}" if opened else f"нет ни Chrome, ни xdg-open — откройте адрес вручную: {url}")
+    return 0
 
 
 def watch(path):
@@ -449,6 +455,8 @@ def watch(path):
                         out_.append(f"  │ … ещё {len(lines) - WATCH_CODE_LINES} строк — #{r['id']} в {feedback}")
                 if r.get("text") is not None:
                     out_.append(f"  комментарий: {r.get('text')}")
+                    # Номер ответа — этого блока, а не ветки: ответ встаёт под тем фрагментом, на который отвечает
+                    out_.append(f"  ответ — текст в stdin: {TOOL} --reply {path} {r['id']}")
                 print("\n".join(out_), flush=True)
                 seen = r["id"]
                 with open(delivered, "w") as f:

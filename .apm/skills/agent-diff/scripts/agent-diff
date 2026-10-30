@@ -22,7 +22,7 @@
                                 сервер уходит в фон, когда слушает порт, и гаснет сам, когда
                                 страница закрыта; --foreground — без фона
   agent-diff --stop DIR         остановить сервер страницы из DIR
-  agent-diff --open DIR         снова открыть окно страницы запущенного --serve
+  agent-diff --open DIR         снова открыть окно страницы --serve, а погасший сервер запустить заново
   agent-diff --watch DIR        фрагменты со страницы, которые агент ещё не получил; выходит
                                 вслед за сервером
   agent-diff --reply DIR N      ответ агента из stdin на фрагмент #N: страница показывает его сама
@@ -90,11 +90,7 @@ def main():
             sys.exit(f"agent-diff: {e}")
         return
     if args.open:
-        try:
-            open_page(os.path.abspath(args.open))
-        except ValueError as e:
-            sys.exit(f"agent-diff: {e}")
-        return
+        sys.exit(open_page(os.path.abspath(args.open)))
     if args.watch:
         watch(os.path.abspath(args.watch))
         return

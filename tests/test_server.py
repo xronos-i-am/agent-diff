@@ -177,7 +177,7 @@ class ExchangeTest(unittest.TestCase):
         with open(chrome, "w") as f:
             f.write(f'#!/bin/sh\nprintf "%s\\n" "$@" > {self.chrome_args}\n')
         os.chmod(chrome, 0o755)
-        env = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"]}
+        env = self.env = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"]}
         tool = os.path.join(SCRIPTS, "agent-diff")
         self.server = subprocess.Popen([sys.executable, "-B", tool, "--serve", self.dir, "--foreground", "--no-open"],
                                        stdout=subprocess.PIPE, text=True, env=env)
@@ -270,6 +270,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(self.watch.returncode, 0)
         self.assertIn("◆ agent-diff #1 · a.py new:3", out)
         self.assertIn("комментарий: зачем?", out)
+        self.assertIn(f"ответ — текст в stdin: {os.path.abspath(os.path.join(SCRIPTS, 'agent-diff'))} --reply {self.dir} 1", out)
         self.assertTrue(out.rstrip().endswith("разбор окончен: страница закрыта"), out)
 
     def test_open_asks_server_for_window(self):
@@ -283,13 +284,17 @@ class ExchangeTest(unittest.TestCase):
         with open(self.chrome_args) as f:
             self.assertIn(f"--app={self.url}", f.read().split("\n"))
 
-    def test_open_after_server_stopped_fails(self):
+    def test_open_after_server_stopped_restarts_it(self):
         self.server.send_signal(signal.SIGTERM)
         self.server.wait(timeout=5)
         tool = os.path.join(SCRIPTS, "agent-diff")
-        r = subprocess.run([sys.executable, "-B", tool, "--open", self.dir], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 1)
-        self.assertEqual(r.stderr.strip(), "agent-diff: сервер страницы погас: запустите --serve заново")
+        r = subprocess.run([sys.executable, "-B", tool, "--open", self.dir], capture_output=True, text=True,
+                           env=self.env, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("страница: http://127.0.0.1:", r.stdout)
+        self.assertIn("сервер страницы погас и запущен заново", r.stdout)
+        r = subprocess.run([sys.executable, "-B", tool, "--stop", self.dir], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_post_without_token_is_rejected(self):
         base = self.url.rsplit("/", 2)[0] + "/"

@@ -99,7 +99,8 @@ tr.jump td { background: var(--sent) !important; box-shadow: inset 0 0 0 2px var
            border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 #agent-state { color: var(--bad); font-weight: 600; }
-#thinking { color: var(--accent); font-weight: 600; }
+/* У правого края панели: слева место занято кнопками и легендой */
+#thinking { color: var(--accent); font-weight: 600; margin-left: auto; }
 button:disabled { opacity: .5; cursor: not-allowed; }
 #ask-btn { position: absolute; z-index: 30; display: none; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
 #ask { position: absolute; z-index: 31; display: none; width: min(560px, calc(100vw - 32px));
@@ -499,6 +500,9 @@ function threadItems(s) {
   for (const x of [s, ...(s.id ? sent.filter(y => y.thread === s.id) : [])]) {
     items.push(['sent-row', markEntry(x)]);
     (replies[x.id] || []).forEach(t => items.push(['agent', `<div class="reply">🤖 ${fmt(t)}</div>`]));
+    // Агент получил фрагмент и ещё не ответил: человек смотрит сюда, а не на панель
+    if (x.id && x.state === 'ok' && !replies[x.id])
+      items.push(['agent-wait', '🤖 <span class="st spin"></span> <span class="muted">думает…</span>']);
   }
   // Отвечают на ответ агента: пока его нет, продолжать разговор не на что
   if (SERVED && items[items.length - 1][0] === 'agent')
@@ -862,12 +866,12 @@ function build(prev) {
     // Разбор ссылки не меняется, а рабочее дерево — да: заново разбирать есть что только его
     + (SERVED && D.live ? `<button data-a="reanalyze" title="Агент разберёт текущее рабочее дерево заново">Повторный анализ</button>`
                           + `<span id="re-state"></span>` : '')
-    + (SERVED ? `<span id="thinking" hidden></span>` : '')
     + `<span class="legend muted"><span style="background:var(--moved)">перенесено</span>`
     + `<span style="background:var(--cmt)">🤖 агент</span>`
     + `<span style="background:var(--mine)">выделите строки — 💬 агенту</span>`
     + (D.files.some(f => f.fresh && f.fresh.length) ? `<span style="background:var(--fresh)">не разобрано</span>` : '')
-    + `</span><span id="agent-state" hidden></span>`;
+    + `</span><span id="agent-state" hidden></span>`
+    + (SERVED ? `<span id="thinking" hidden></span>` : '');
   bar.addEventListener('click', e => {
     const a = e.target.dataset.a;
     if (a === 'reanalyze') reanalyze();

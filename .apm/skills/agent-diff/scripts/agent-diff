@@ -12,6 +12,8 @@
   agent-diff A..B               от A до B
   agent-diff                    незакоммиченные правки, с индексом и новыми файлами; в worktree —
                                 ещё и его коммиты от общего предка с веткой основного чекаута
+  agent-diff --base master      коммиты ветки от общего предка с master и незакоммиченное поверх
+                                них, и в основном чекауте тоже
   agent-diff <цель> --html      и страница: side-by-side дифф, перенос подсвечен
 
   agent-diff <цель> --prepare [DIR]
@@ -50,7 +52,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("target", nargs="?", help="ссылка на MR, PR или коммит или диапазон A...B / A..B; без цели — рабочее дерево")
     p.add_argument("--remote", help="remote MR (по умолчанию тот, на чей репозиторий указывает ссылка, иначе origin)")
-    p.add_argument("--base", help="база вместо ветки по умолчанию remote или ветки основного чекаута")
+    p.add_argument("--base", help="база вместо ветки по умолчанию remote или ветки основного чекаута; без цели — "
+                   "разбор от общего предка с базой до рабочего дерева, и в основном чекауте")
     p.add_argument("-M", "--renames", type=int, default=30,
                    help="порог сходства для переименований, %% (по умолчанию 30)")
     p.add_argument("--min-lines", type=int, default=3,

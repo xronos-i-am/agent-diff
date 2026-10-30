@@ -34,6 +34,7 @@ pipx install git+https://github.com/xronos-i-am/agent-diff@<тег>
 ```
 /agent-diff https://gitlab.example.com/group/project/-/merge_requests/123
 /agent-diff             # незакоммиченные правки; в worktree — ещё и его коммиты
+/agent-diff --base master  # коммиты ветки от общего предка с master и незакоммиченное
 ```
 
 Агент размечает MR и открывает окно диффа.
@@ -62,6 +63,7 @@ agent-diff https://gitlab.example.com/group/project/-/merge_requests/123  # ка
 agent-diff https://github.com/owner/repo/commit/<sha>                    # карта коммита
 agent-diff main...feature       # карта любого диапазона
 agent-diff                      # карта незакоммиченных правок или worktree
+agent-diff --base master        # карта коммитов ветки от master и незакоммиченного
 agent-diff --html               # страница с side-by-side диффом
 ```
 

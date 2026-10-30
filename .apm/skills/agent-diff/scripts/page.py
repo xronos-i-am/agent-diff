@@ -48,7 +48,7 @@ def load_annotations(path, files):
 
     reading = [i for i, f in enumerate(files) if f["category"] == "read"]
     if ann is None:
-        return {"summary": "", "discrepancies": [], "comments": [],
+        return {"summary": "", "comments": [],
                 "groups": [{"title": "Читать", "description": "", "files": [
                     {"file": i, "role": "read", "note": ""} for i in reading]}]}, warnings
 
@@ -89,8 +89,7 @@ def load_annotations(path, files):
             line = None
         comments.append({"file": i, "side": side, "line": line, "text": c.get("text", "")})
 
-    return {"summary": ann.get("summary", ""), "discrepancies": ann.get("discrepancies", []),
-            "groups": groups, "comments": comments}, warnings
+    return {"summary": ann.get("summary", ""), "groups": groups, "comments": comments}, warnings
 
 
 def read_delivered(path):

@@ -855,8 +855,6 @@ function build(prev) {
   let h = `<h1>${esc(D.title)}</h1><div class="meta">${esc(D.repo)} · ${D.old.slice(0, 10)}..${D.head.slice(0, 10)}`
     + ` · файлов ${D.files.length}, +${total[0]} −${total[1]}</div>`;
   if (A.summary) h += `<div class="summary">${fmt(A.summary)}</div>`;
-  if (A.discrepancies && A.discrepancies.length)
-    h += `<div class="box"><h3>Расхождения с описанием MR</h3><ul>${A.discrepancies.map(x => `<li>${fmt(x)}</li>`).join('')}</ul></div>`;
   const placed = new Set(A.groups.flatMap(g => g.files.map(x => x.file)));
   const unplaced = D.files.map((f, i) => i).filter(i => !placed.has(i) && D.files[i].category in CATEGORY);
   h += `<div class="box"><h3>Порядок чтения</h3><ol>${A.groups.map((g, k) =>

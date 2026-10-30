@@ -92,6 +92,8 @@ tr.jump td { background: var(--sent) !important; box-shadow: inset 0 0 0 2px var
 .cmt-file.sent-file { background: var(--mine); border-left-color: var(--mine-edge); }
 .reply { white-space: pre-wrap; }
 .sent-file-where { margin: 4px 0 0; font-size: 14px; }
+/* Столбец значков в ветке: ✓, ✗, крутилка и 🤖 разной ширины, а текст после них начинается с одного места */
+.ic { display: inline-block; width: 1.5em; text-align: center; }
 .st { display: inline-block; width: 1em; text-align: center; font-weight: 700; }
 .st.ok { color: var(--ok); }
 .st.bad { color: var(--bad); cursor: help; }
@@ -140,6 +142,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 <script>
 let D = JSON.parse(document.getElementById('data').textContent);
 let A = D.ann;
+const ic = x => `<span class="ic">${x}</span>`;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const fmt = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 const label = f => f.old && f.new && f.old !== f.new ? `${f.old} → ${f.new}` : (f.new || f.old);
@@ -183,7 +186,7 @@ function fileBlock(i, role, note, open) {
   box.addEventListener('change', () => { d.open = !box.checked; });
   const general = A.comments.filter(c => c.file === i && c.line === null);
   const fc = d.querySelector('.file-cmts');
-  if (general.length) fc.innerHTML = general.map(c => `<div class="cmt-file">🤖 ${fmt(c.text)}</div>`).join('');
+  if (general.length) fc.innerHTML = general.map(c => `<div class="cmt-file">${ic('🤖')} ${fmt(c.text)}</div>`).join('');
   else fc.remove();
   const draw = () => { if (!d.dataset.drawn) { d.dataset.drawn = '1'; drawDiff(fileOf(d), d.querySelector('.diff')); } };
   // Переход к перенесённому блоку рисует файл сразу: событие toggle приходит позже, чем нужна прокрутка
@@ -435,7 +438,7 @@ function decorate(i, el) {
     const idx = rows.findIndex(tr => num(tr) === c.line);
     if (idx < 0) continue;
     const [mine, other] = c.side === 'old' ? [L[idx], R[idx]] : [R[idx], L[idx]];
-    addRow(mine, other, `🤖 ${fmt(c.text)}`, 'agent');
+    addRow(mine, other, `${ic('🤖')} ${fmt(c.text)}`, 'agent');
   }
   // Отметки отправленных фрагментов: перерисовка после раскрытия строк иначе их сотрёт
   let lost = '';
@@ -484,14 +487,14 @@ const post = (action, body, extra) => fetch(action, {
 
 // Реплика человека начинается иконкой, она меняется на месте: отправляется → ✓ получил или ✗ не получил
 function markEntry(s) {
-  if (s.state === 'copied') return `📋 скопировано для агента — вставьте в терминал: ${esc(s.text)}`;
+  if (s.state === 'copied') return `${ic('📋')} скопировано для агента — вставьте в терминал: ${esc(s.text)}`;
   const icon = {
     sending: '<span class="st spin" title="отправляется"></span>',
     ok: '<span class="st ok" title="агент получил">✓</span>',
     late: '<span class="st bad" title="агент пока не получил — дойдёт, когда он снова начнёт слушать">✗</span>',
     fail: `<span class="st bad" title="сервер не принял комментарий (${esc(s.err)})">✗</span>`,
   }[s.state];
-  return `${icon} ${s.id ? `#${s.id} ` : ''}${esc(s.text)}`;
+  return `${ic(icon)} ${s.id ? `#${s.id} ` : ''}${esc(s.text)}`;
 }
 
 // Ветка — первый фрагмент, ответы человека в ней и ответы агента по порядку, все под одной строкой диффа.
@@ -500,10 +503,10 @@ function threadItems(s) {
   const items = [];
   for (const x of [s, ...(s.id ? sent.filter(y => y.thread === s.id) : [])]) {
     items.push(['sent-row', markEntry(x)]);
-    (replies[x.id] || []).forEach(t => items.push(['agent', `<div class="reply">🤖 ${fmt(t)}</div>`]));
+    (replies[x.id] || []).forEach(t => items.push(['agent', `<div class="reply">${ic('🤖')} ${fmt(t)}</div>`]));
     // Агент получил фрагмент и ещё не ответил: человек смотрит сюда, а не на панель
     if (x.id && x.state === 'ok' && !replies[x.id])
-      items.push(['agent-wait', '🤖 <span class="st spin"></span> <span class="muted">думает…</span>']);
+      items.push(['agent-wait', `${ic('🤖')} <span class="st spin"></span> <span class="muted">думает…</span>`]);
   }
   // Отвечают на ответ агента: пока его нет, продолжать разговор не на что
   if (SERVED && items[items.length - 1][0] === 'agent')

@@ -54,6 +54,13 @@ details.file[open] > summary { border-bottom: 1px solid var(--line); border-radi
 .diff .d2h-diff-table { font-size: 15px; }
 .diff .d2h-file-wrapper { border: 0; margin: 0; border-radius: 0; }
 td.mv, tr.mv td { background: var(--moved) !important; }
+/* Таблица diff2html ставит номер на 1,5 px правее края панели: тень закрывает щель, где виден код */
+.diff td.d2h-code-side-linenumber { box-shadow: -2px 0 0 var(--bg); }
+/* Номер строки стоит над кодом, прокрученным вбок: полупрозрачный цвет кладётся на сплошной фон, иначе код просвечивает */
+tr.mv td.d2h-code-side-linenumber { background: linear-gradient(var(--moved), var(--moved)), var(--bg) !important; }
+tr.picked td.d2h-code-side-linenumber, tr.jump td.d2h-code-side-linenumber {
+  background: linear-gradient(var(--sent), var(--sent)), var(--bg) !important; }
+tr.jump td.d2h-code-side-linenumber { box-shadow: inset 0 0 0 2px var(--accent), -2px 0 0 var(--bg); }
 /* Строка, которой не было в разобранном снимке: серый номер, а не текст — код читается как обычно */
 td.d2h-code-side-linenumber.fresh { background: var(--fresh) !important; color: var(--fresh-fg) !important; }
 tr.cmt-row td { background: var(--cmt); border-left: 3px solid var(--cmt-edge); padding: 6px 10px; }
@@ -109,6 +116,11 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 #hbar { position: fixed; bottom: 0; z-index: 25; display: none; overflow-x: scroll; overflow-y: hidden;
         background: var(--panel); border-top: 1px solid var(--line); }
 #hbar div { height: 1px; }
+/* Вдвое выше обычного ползунка: в него проще попасть */
+#hbar::-webkit-scrollbar { height: 34px; }
+#hbar::-webkit-scrollbar-track { background: var(--panel); }
+#hbar::-webkit-scrollbar-thumb { background: var(--muted); border: 7px solid var(--panel); border-radius: 17px; }
+#hbar::-webkit-scrollbar-thumb:hover { background: var(--accent); }
 #toast { position: fixed; bottom: 16px; right: 16px; z-index: 40; display: none; background: var(--panel);
          border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
 </style>

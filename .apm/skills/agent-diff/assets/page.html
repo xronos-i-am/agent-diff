@@ -117,11 +117,12 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 #hbar { position: fixed; bottom: 0; z-index: 25; display: none; overflow-x: scroll; overflow-y: hidden;
         background: var(--panel); border-top: 1px solid var(--line); }
 #hbar div { height: 1px; }
-/* Вдвое выше обычного ползунка: в него проще попасть */
-#hbar::-webkit-scrollbar { height: 34px; }
-#hbar::-webkit-scrollbar-track { background: var(--panel); }
-#hbar::-webkit-scrollbar-thumb { background: var(--muted); border: 7px solid var(--panel); border-radius: 17px; }
-#hbar::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+/* Ползунок колонки и ползунок у края окна одной толщины: обычный тонок, и в него трудно попасть */
+#hbar::-webkit-scrollbar, .diff .d2h-file-side-diff::-webkit-scrollbar { height: 24px; }
+#hbar::-webkit-scrollbar-track, .diff .d2h-file-side-diff::-webkit-scrollbar-track { background: var(--panel); }
+#hbar::-webkit-scrollbar-thumb, .diff .d2h-file-side-diff::-webkit-scrollbar-thumb {
+  background: var(--muted); border: 5px solid var(--panel); border-radius: 12px; }
+#hbar::-webkit-scrollbar-thumb:hover, .diff .d2h-file-side-diff::-webkit-scrollbar-thumb:hover { background: var(--accent); }
 #toast { position: fixed; bottom: 16px; right: 16px; z-index: 40; display: none; background: var(--panel);
          border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
 </style>

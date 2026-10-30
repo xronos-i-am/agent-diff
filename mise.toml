@@ -1,3 +1,4 @@
-# lefthook ставит хуки kit и проверки remotes: make setup поднимает его через mise install
+# make setup ставит отсюда через mise install: apm — skill-kit и dev-скиллы, lefthook — хуки kit и проверки remotes
 [tools]
+apm = "0.35"
 lefthook = "2"

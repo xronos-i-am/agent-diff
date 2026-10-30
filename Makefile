@@ -9,7 +9,7 @@ install:
 	apm install -g $(CURDIR)
 	ln -sfn $(SKILL_DIR)/scripts/agent-diff $(HOME)/.local/bin/agent-diff
 
-# После клона и правки своего скилла: ставит lefthook из mise.toml, skill-kit и dev-скиллы,
+# После клона и правки своего скилла: ставит apm и lefthook из mise.toml, skill-kit и dev-скиллы,
 # поднимает версию kit в apm.yml и версии проверок в lefthook.yml до последних тегов и ставит хуки.
 # Прежние версии kit ставили хуки через core.hooksPath, а lefthook install пишет туда, куда он
 # указывает, — поэтому он снимается

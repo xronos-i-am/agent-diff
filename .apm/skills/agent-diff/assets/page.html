@@ -105,6 +105,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
                 border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
 #ask .actions { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 #ask .hint { margin-left: auto; font-size: 14px; color: var(--muted); }
+/* Ползунок у нижнего края окна для файла, чей собственный ползунок ниже окна */
+#hbar { position: fixed; bottom: 0; z-index: 25; display: none; overflow-x: scroll; overflow-y: hidden;
+        background: var(--panel); border-top: 1px solid var(--line); }
+#hbar div { height: 1px; }
 #toast { position: fixed; bottom: 16px; right: 16px; z-index: 40; display: none; background: var(--panel);
          border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
 </style>
@@ -117,6 +121,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 <div class="actions"><button data-a="send"></button><button data-a="cancel">Отмена</button>
 <span class="hint">Ctrl+Enter — отправить, Esc — отмена</span></div></div>
 <div id="toast"></div>
+<div id="hbar"><div></div></div>
 <script id="data" type="application/json">__DATA__</script>
 <script>
 let D = JSON.parse(document.getElementById('data').textContent);
@@ -305,7 +310,51 @@ function drawDiff(i, el) {
   ui.highlightCode();
   decorate(i, el);
   expandControls(i, el);
+  hbarLater();
 }
+
+// Колонки файла с длинными строками прокручиваются вбок ползунком внизу диффа, а в длинном диффе он ниже окна.
+// Ползунок у края окна двигает обе колонки того файла, чей дифф уходит за нижний край окна
+const hbar = document.getElementById('hbar');
+let hpanes = null, hk = 1, hqueued = false;
+const widest = panes => panes.reduce((a, b) => (b.scrollWidth > a.scrollWidth ? b : a));
+function hbarUpdate() {
+  hqueued = false;
+  const vh = document.documentElement.clientHeight;
+  hpanes = null;
+  for (const w of document.querySelectorAll('details.file[open] .d2h-files-diff')) {
+    const r = w.getBoundingClientRect();
+    if (r.top >= vh || r.bottom <= vh) continue;
+    const panes = [...w.querySelectorAll('.d2h-file-side-diff')];
+    if (panes.some(p => p.scrollWidth > p.clientWidth)) {
+      hpanes = panes;
+      Object.assign(hbar.style, {display: 'block', left: `${r.left}px`, width: `${r.width}px`});
+    }
+    break;
+  }
+  if (!hpanes) { hbar.style.display = 'none'; return; }
+  const p = widest(hpanes);
+  hk = hbar.clientWidth / p.clientWidth;
+  hbar.firstChild.style.width = `${p.scrollWidth * hk}px`;
+  hbar.scrollLeft = p.scrollLeft * hk;
+}
+function hbarLater() {
+  if (!hqueued) { hqueued = true; requestAnimationFrame(hbarUpdate); }
+}
+hbar.addEventListener('scroll', () => {
+  if (!hpanes) return;
+  const x = hbar.scrollLeft / hk;
+  for (const p of hpanes) if (Math.abs(p.scrollLeft - x) > 1) p.scrollLeft = x;
+});
+// Колонку прокрутили сами, тачпадом или её ползунком: ползунок у края идёт следом
+document.addEventListener('scroll', e => {
+  if (e.target === document) { hbarLater(); return; }
+  if (!hpanes || !hpanes.includes(e.target)) return;
+  const x = widest(hpanes).scrollLeft * hk;
+  if (Math.abs(hbar.scrollLeft - x) > 1) hbar.scrollLeft = x;
+}, true);
+addEventListener('resize', hbarLater);
+document.addEventListener('toggle', hbarLater, true);
 
 function lineNum(tr) {
   if (tr.classList.contains('cmt-row') || tr.querySelector('.d2h-info')) return null;

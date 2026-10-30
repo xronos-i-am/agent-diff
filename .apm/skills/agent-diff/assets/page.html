@@ -51,30 +51,27 @@ details.file[open] > summary { border-bottom: 1px solid var(--line); border-radi
 .viewed-box { margin-left: auto; font-size: 14px; color: var(--muted); }
 .file-cmts { padding: 6px 10px; }
 .diff .d2h-file-header { display: none; }
-.diff .d2h-diff-table { font-size: 15px; }
+.diff .d2h-diff-table { font-size: 15px; table-layout: fixed; }
+/* Длинная строка кода переносится в ширине колонки, а не уводит колонку вбок: номер — обычная ячейка слева от кода */
+.diff .d2h-file-side-diff { overflow-x: hidden; }
+.diff td.d2h-code-side-linenumber { position: static; display: table-cell; width: 4em; }
+.diff .d2h-code-side-line { display: block; width: auto; padding: 0 .5em; white-space: normal; }
+.diff .d2h-code-line-ctn { display: inline; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Выделенное слово переносится вместе со строкой, а не уходит на новую строку целым блоком */
+.diff .d2h-code-side-line ins, .diff .d2h-code-side-line del { display: inline; }
+.diff .d2h-diff-tbody td { vertical-align: top; }
 .diff .d2h-file-wrapper { border: 0; margin: 0; border-radius: 0; }
 td.mv, tr.mv td { background: var(--moved) !important; }
-/* Таблица diff2html ставит номер на 1,5 px правее края панели: тень закрывает щель, где виден код */
-.diff td.d2h-code-side-linenumber { box-shadow: -2px 0 0 var(--bg); }
-/* Номер строки стоит над кодом, прокрученным вбок: полупрозрачный цвет кладётся на сплошной фон, иначе код просвечивает */
-tr.mv td.d2h-code-side-linenumber { background: linear-gradient(var(--moved), var(--moved)), var(--bg) !important; }
-tr.picked td.d2h-code-side-linenumber, tr.jump td.d2h-code-side-linenumber {
-  background: linear-gradient(var(--sent), var(--sent)), var(--bg) !important; }
-tr.jump td.d2h-code-side-linenumber { box-shadow: inset 0 0 0 2px var(--accent), -2px 0 0 var(--bg); }
 /* Строка, которой не было в разобранном снимке: серый номер, а не текст — код читается как обычно */
 td.d2h-code-side-linenumber.fresh { background: var(--fresh) !important; color: var(--fresh-fg) !important; }
 tr.cmt-row td { background: var(--cmt); border-left: 3px solid var(--cmt-edge); padding: 6px 10px; }
-/* Таблица шире панели из-за длинных строк кода: текст держится в ширине панели и у её левого края */
-.cmt-body { position: sticky; left: 4.5em; margin-left: 4.5em; white-space: normal; color: var(--fg);
-            font: 16px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif;
-            max-width: max(200px, calc(100cqw - 90px)); }
-/* Ширина текста — от видимой ширины панели, а не от таблицы: она меняется вместе с окном.
-   Обе панели одной ширины, поэтому текст и его невидимая копия переносятся одинаково */
-.diff .d2h-file-side-diff { container-type: inline-size; }
+/* Обе панели одной ширины, поэтому текст и его невидимая копия переносятся одинаково */
+.cmt-body { margin-left: 4.5em; white-space: normal; overflow-wrap: anywhere; color: var(--fg);
+            font: 16px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; }
 tr.cmt-row.ghost td { visibility: hidden; }
 /* Кнопки раскрытия — столбик иконок в столбце номеров строки @@: строка растёт под их число */
-td.expand { direction: ltr; padding: 0; display: flex; flex-direction: column; }
-td.expand button { height: 20px; padding: 0; border: 0; border-radius: 0; background: transparent;
+td.expand { direction: ltr; padding: 0; }
+td.expand button { display: block; width: 100%; height: 20px; padding: 0; border: 0; border-radius: 0; background: transparent;
                    color: var(--accent); font-size: 17px; font-weight: 700; line-height: 20px; }
 td.expand button:hover { background: var(--accent); color: var(--bg); }
 .cmt-file { background: var(--cmt); border-left: 3px solid var(--cmt-edge); padding: 6px 10px; margin: 4px 0; }
@@ -115,16 +112,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
                 border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
 #ask .actions { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 #ask .hint { margin-left: auto; font-size: 14px; color: var(--muted); }
-/* Ползунок у нижнего края окна для файла, чей собственный ползунок ниже окна */
-#hbar { position: fixed; bottom: 0; z-index: 25; display: none; overflow-x: scroll; overflow-y: hidden;
-        background: var(--panel); border-top: 1px solid var(--line); }
-#hbar div { height: 1px; }
-/* Ползунок колонки и ползунок у края окна одной толщины: обычный тонок, и в него трудно попасть */
-#hbar::-webkit-scrollbar, .diff .d2h-file-side-diff::-webkit-scrollbar { height: 24px; }
-#hbar::-webkit-scrollbar-track, .diff .d2h-file-side-diff::-webkit-scrollbar-track { background: var(--panel); }
-#hbar::-webkit-scrollbar-thumb, .diff .d2h-file-side-diff::-webkit-scrollbar-thumb {
-  background: var(--muted); border: 5px solid var(--panel); border-radius: 12px; }
-#hbar::-webkit-scrollbar-thumb:hover, .diff .d2h-file-side-diff::-webkit-scrollbar-thumb:hover { background: var(--accent); }
 #toast { position: fixed; bottom: 16px; right: 16px; z-index: 40; display: none; background: var(--panel);
          border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
 </style>
@@ -137,7 +124,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 <div class="actions"><button data-a="send"></button><button data-a="cancel">Отмена</button>
 <span class="hint">Ctrl+Enter — отправить, Esc — отмена</span></div></div>
 <div id="toast"></div>
-<div id="hbar"><div></div></div>
 <script id="data" type="application/json">__DATA__</script>
 <script>
 let D = JSON.parse(document.getElementById('data').textContent);
@@ -321,57 +307,43 @@ function drawDiff(i, el) {
   const ui = new Diff2HtmlUI(el, f.view, {
     outputFormat: 'side-by-side', drawFileList: false, matching: 'lines', diffStyle: 'word',
     highlight: true, colorScheme: 'auto', fileContentToggle: false, stickyFileHeaders: false,
-    synchronisedScroll: true,
   });
   ui.draw();
   ui.highlightCode();
   decorate(i, el);
   expandControls(i, el);
-  hbarLater();
+  alignRows(el);
 }
 
-// Колонки файла с длинными строками прокручиваются вбок ползунком внизу диффа, а в длинном диффе он ниже окна.
-// Ползунок у края окна двигает обе колонки того файла, чей дифф уходит за нижний край окна
-const hbar = document.getElementById('hbar');
-let hpanes = null, hk = 1, hqueued = false;
-const widest = panes => panes.reduce((a, b) => (b.scrollWidth > a.scrollWidth ? b : a));
-function hbarUpdate() {
-  hqueued = false;
-  const vh = document.documentElement.clientHeight;
-  hpanes = null;
-  for (const w of document.querySelectorAll('details.file[open] .d2h-files-diff')) {
-    const r = w.getBoundingClientRect();
-    if (r.top >= vh || r.bottom <= vh) continue;
-    const panes = [...w.querySelectorAll('.d2h-file-side-diff')];
-    if (panes.some(p => p.scrollWidth > p.clientWidth)) {
-      hpanes = panes;
-      Object.assign(hbar.style, {display: 'block', left: `${r.left}px`, width: `${r.width}px`});
-    }
-    break;
-  }
-  if (!hpanes) { hbar.style.display = 'none'; return; }
-  const p = widest(hpanes);
-  hk = hbar.clientWidth / p.clientWidth;
-  hbar.firstChild.style.width = `${p.scrollWidth * hk}px`;
-  hbar.scrollLeft = p.scrollLeft * hk;
+// Колонки — две таблицы, и перенесённая строка одной выше своей пары в другой: пара встаёт на высоту большей
+function alignRows(el) {
+  const sides = el.querySelectorAll('.d2h-file-side-diff tbody');
+  if (sides.length < 2) return;
+  const [L, R] = [...sides].map(tb => [...tb.rows]);
+  if (L.length !== R.length) return;
+  [...L, ...R].forEach(tr => { tr.style.height = ''; });
+  // Высота строки дробная, а offsetHeight округляет её: разница копилась бы по пикселю на строку
+  const height = tr => tr.getBoundingClientRect().height;
+  const hl = L.map(height), hr = R.map(height);
+  L.forEach((tr, k) => {
+    if (hl[k] < hr[k]) tr.style.height = `${hr[k]}px`;
+    else if (hr[k] < hl[k]) R[k].style.height = `${hl[k]}px`;
+  });
 }
-function hbarLater() {
-  if (!hqueued) { hqueued = true; requestAnimationFrame(hbarUpdate); }
-}
-hbar.addEventListener('scroll', () => {
-  if (!hpanes) return;
-  const x = hbar.scrollLeft / hk;
-  for (const p of hpanes) if (Math.abs(p.scrollLeft - x) > 1) p.scrollLeft = x;
+// Ширина колонки меняется вместе с окном, а у свёрнутого файла строки не измерить: выравнивание — заново
+let alignQueued = false;
+addEventListener('resize', () => {
+  if (alignQueued) return;
+  alignQueued = true;
+  requestAnimationFrame(() => {
+    alignQueued = false;
+    document.querySelectorAll('details.file[open] .diff').forEach(alignRows);
+  });
 });
-// Колонку прокрутили сами, тачпадом или её ползунком: ползунок у края идёт следом
-document.addEventListener('scroll', e => {
-  if (e.target === document) { hbarLater(); return; }
-  if (!hpanes || !hpanes.includes(e.target)) return;
-  const x = widest(hpanes).scrollLeft * hk;
-  if (Math.abs(hbar.scrollLeft - x) > 1) hbar.scrollLeft = x;
+document.addEventListener('toggle', e => {
+  const d = e.target.closest && e.target.closest('details.file');
+  if (d && d.open) alignRows(d.querySelector('.diff'));
 }, true);
-addEventListener('resize', hbarLater);
-document.addEventListener('toggle', hbarLater, true);
 
 function lineNum(tr) {
   if (tr.classList.contains('cmt-row') || tr.querySelector('.d2h-info')) return null;

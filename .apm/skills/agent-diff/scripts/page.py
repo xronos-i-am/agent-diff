@@ -182,8 +182,11 @@ def open_window(cmd):
     return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
-def render_page(path, open_browser):
+def render_page(path, open_browser, need_annotations=False):
+    """Предупреждения печатает и возвращает: без аннотации страница собирается, но разметки агента в ней нет."""
     page_html, warnings = build_page(path)
+    if need_annotations and not os.path.exists(os.path.join(path, "annotations.json")):
+        warnings.append("нет annotations.json — запиши аннотацию")
     page = os.path.join(path, "index.html")
     with open(page, "w") as f:
         f.write(page_html)
@@ -193,3 +196,4 @@ def render_page(path, open_browser):
     cmd = window_cmd(f"file://{os.path.abspath(page)}") if open_browser else None
     if cmd:
         open_window(cmd)
+    return warnings

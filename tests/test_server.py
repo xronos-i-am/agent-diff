@@ -179,7 +179,7 @@ class ExchangeTest(unittest.TestCase):
         os.chmod(chrome, 0o755)
         env = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"]}
         tool = os.path.join(SCRIPTS, "agent-diff")
-        self.server = subprocess.Popen([sys.executable, "-B", tool, "--serve", self.dir, "--no-open"],
+        self.server = subprocess.Popen([sys.executable, "-B", tool, "--serve", self.dir, "--foreground", "--no-open"],
                                        stdout=subprocess.PIPE, text=True, env=env)
         line = self.server.stdout.readline()
         self.assertTrue(line.startswith("страница: "), line)
@@ -298,6 +298,52 @@ class ExchangeTest(unittest.TestCase):
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(e.exception.code, 404)
         e.exception.close()
+
+
+class StartTest(unittest.TestCase):
+    """Фоновый --serve: выходит, когда сервер слушает порт, или с кодом 1, когда сервер упал; --stop его гасит."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.tool = os.path.join(SCRIPTS, "agent-diff")
+
+    def tearDown(self):
+        subprocess.run([sys.executable, "-B", self.tool, "--stop", self.dir], capture_output=True)
+        shutil.rmtree(self.dir)
+
+    def run_tool(self, *args):
+        return subprocess.run([sys.executable, "-B", self.tool, *args], capture_output=True, text=True, timeout=30)
+
+    def test_serve_returns_when_listening_and_stop_shuts_it(self):
+        with open(os.path.join(self.dir, "map.json"), "w") as f:
+            json.dump({"title": "t", "files": []}, f)
+        r = self.run_tool("--serve", self.dir, "--no-open")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        url = r.stdout.strip().split("\n")[-1].removeprefix("страница: ")
+        with urllib.request.urlopen(url, timeout=5) as page:
+            self.assertEqual(page.status, 200)
+        r = self.run_tool("--stop", self.dir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "server.url")))
+
+    def test_serve_fails_when_server_crashes(self):
+        r = self.run_tool("--serve", self.dir, "--no-open")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("map.json", r.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "server.url")))
+
+    def test_stop_clears_url_of_killed_server(self):
+        with open(os.path.join(self.dir, "server.url"), "w") as f:
+            f.write("http://127.0.0.1:9/token/\n")
+        r = self.run_tool("--stop", self.dir)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr.strip(), "agent-diff: сервер страницы уже погас — server.url от него убран")
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "server.url")))
+
+    def test_stop_without_server_fails(self):
+        r = self.run_tool("--stop", self.dir)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr.strip(), "agent-diff: сервер страницы уже погас")
 
 
 if __name__ == "__main__":

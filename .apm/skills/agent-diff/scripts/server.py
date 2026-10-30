@@ -6,7 +6,9 @@ import http.server
 import json
 import os
 import secrets
+import select
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -42,6 +44,14 @@ GET_RETRIES = 10
 # Как часто сервер снимает рабочее дерево, пока страница ждёт событий: снимок стоит сотые доли секунды,
 # а правка агента появляется на странице с такой задержкой
 REFRESH_EVERY = 1.5
+# Признак готовности в канале от сервера к start: нулевой байт не встретится в выводе старта
+READY = "\0"
+# Сервер гасит потоки и удаляет server.url за доли секунды: пять секунд — с запасом на занятую машину
+STOP_WAIT = 5
+# Старт сервера — сборка страницы из map.json, секунды даже на большом MR: минута — с запасом на занятую машину
+START_WAIT = 60
+# start запускает сервер отдельным процессом той же командой, что и человек, только с --foreground
+TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-diff")
 
 
 def pending_events(path, cursor, version, keys=()):
@@ -102,8 +112,10 @@ def should_stop(now, started, tabs, bye_at, agent, idle_limit, window_closed=Fal
     return now - present > (min(limit, WINDOW_IDLE) if window_closed else limit)
 
 
-def serve(path, open_browser, port, idle_minutes=30):
-    """Отдаёт страницу и принимает фрагменты с комментарием в feedback.jsonl; гаснет, когда вкладок нет."""
+def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
+    """Отдаёт страницу и принимает фрагменты с комментарием в feedback.jsonl; гаснет, когда вкладок нет.
+
+    ready_fd — канал готовности от start: в него идёт вывод старта, а когда порт слушается — READY и закрытие."""
     # Любой сайт в браузере может слать запросы на 127.0.0.1: без токена в адресе сервер не отвечает
     token = secrets.token_urlsafe(16)
     feedback = os.path.join(path, "feedback.jsonl")
@@ -173,7 +185,7 @@ def serve(path, open_browser, port, idle_minutes=30):
         def do_POST(self):
             # application/json с чужого сайта браузер шлёт только после preflight, а на него сервер не отвечает
             action = self.path.removeprefix(f"/{token}/")
-            if action not in ("note", "alive", "bye", "events", "open") or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            if action not in ("note", "alive", "bye", "events", "open", "stop") or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self.reply(404, "нет такого адреса", "text/plain; charset=utf-8")
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             getattr(self, f"post_{action}")(body)
@@ -201,6 +213,12 @@ def serve(path, open_browser, port, idle_minutes=30):
                 state["bye_at"] = time.time()
             self.reply(200, "{}", "application/json")
 
+        def post_stop(self, body):
+            print("сервер остановлен: --stop", flush=True)
+            self.reply(200, "{}", "application/json")
+            # shutdown ждёт выхода serve_forever: из потока обработчика — только отдельным потоком
+            threading.Thread(target=srv.shutdown).start()
+
         def post_open(self, body):
             cmd = window_cmd(url)
             if cmd:
@@ -227,17 +245,11 @@ def serve(path, open_browser, port, idle_minutes=30):
 
     # Фоновый процесс пишет вывод в файл блоками: без построчного сброса агент не увидит строк, пока сервер жив
     sys.stdout.reconfigure(line_buffering=True)
+    # SIGTERM до первого файла каталога: без обработчика finally не убрал бы server.url, и watch ждал бы погасший сервер
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
     url = f"http://127.0.0.1:{srv.server_port}/{token}/"
     url_file = os.path.join(path, "server.url")
-    with open(url_file, "w") as f:
-        f.write(url + "\n")
-    _, warnings = build_page(path)
-    for w in warnings:
-        print(f"!!! {w}")
-    print(f"страница: {url}", flush=True)
-    # Без браузера строка «откройте адрес вручную» нужна сразу, рядом со строкой страницы
-    cmd = window_cmd(url) if open_browser else None
 
     def open_page_window(cmd):
         proc = open_window(cmd)
@@ -250,9 +262,6 @@ def serve(path, open_browser, port, idle_minutes=30):
     def open_after_watch():
         wait_watch(alive, state["started"], OPEN_WAIT)
         open_page_window(cmd)
-
-    if cmd:
-        threading.Thread(target=open_after_watch, daemon=True).start()
 
     def idle():
         while True:
@@ -268,15 +277,90 @@ def serve(path, open_browser, port, idle_minutes=30):
                 srv.shutdown()
                 return
 
-    # TaskStop шлёт SIGTERM: без обработчика server.url остался бы, и watch ждал бы погасший сервер
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    threading.Thread(target=idle, daemon=True).start()
     try:
+        with open(url_file, "w") as f:
+            f.write(url + "\n")
+        ready = os.fdopen(ready_fd, "w") if ready_fd is not None else sys.stdout
+        with contextlib.redirect_stdout(ready):
+            _, warnings = build_page(path)
+            for w in warnings:
+                print(f"!!! {w}")
+            # Без браузера строка «откройте адрес вручную» нужна при старте: start повторяет только его вывод
+            cmd = window_cmd(url) if open_browser else None
+            print(f"страница: {url}", flush=True)
+        if ready_fd is not None:
+            ready.write(READY)
+            ready.close()
+        if cmd:
+            threading.Thread(target=open_after_watch, daemon=True).start()
+        threading.Thread(target=idle, daemon=True).start()
         srv.serve_forever()
     finally:
         # Без server.url watch понимает, что разбор окончен, и выходит
         with contextlib.suppress(OSError):
             os.remove(url_file)
+
+
+def start(path, open_browser, port, idle_minutes):
+    """Запускает сервер отдельным процессом и ждёт, пока он не начнёт слушать порт; код выхода — 0, если слушает.
+
+    Готов сервер, когда прислал READY в канал готовности, а не по строке вывода: упавший сервер закрывает
+    канал без READY. Вывод сервера после старта идёт в server.log."""
+    r, w = os.pipe()
+    cmd = [sys.executable, "-B", TOOL, "--serve", path, "--foreground", "--ready-fd", str(w),
+           "--port", str(port), "--idle-minutes", str(idle_minutes)] + ([] if open_browser else ["--no-open"])
+    log_path = os.path.join(path, "server.log")
+    with open(log_path, "w") as log:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                pass_fds=(w,), start_new_session=True)
+    os.close(w)
+    chunks, deadline = [], time.time() + START_WAIT
+    with os.fdopen(r, "rb") as f:
+        while (left := deadline - time.time()) > 0 and select.select([f], [], [], left)[0]:
+            chunk = os.read(f.fileno(), 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    shown = b"".join(chunks).decode(errors="replace")
+    if shown.endswith(READY):
+        print(shown[:-len(READY)], end="")
+        return 0
+    if proc.poll() is None:
+        # Канал открыт, а READY нет: сервер завис на старте, и ждать его дальше незачем
+        proc.terminate()
+        print(f"agent-diff: сервер не начал слушать порт за {START_WAIT} с")
+    proc.wait()
+    print(shown, end="")
+    with open(log_path) as f:
+        print(f.read(), end="")
+    return 1
+
+
+def stop(path):
+    """Просит сервер страницы из path погаснуть и ждёт, пока он не удалит server.url; сервера нет — ValueError.
+
+    Просьба идёт по адресу с токеном, а не сигналом по pid: погасший сервер не отвечает, и чужой процесс
+    с тем же pid её не получит."""
+    url_file = os.path.join(path, "server.url")
+    try:
+        with open(url_file) as f:
+            url = f.read().strip()
+    except FileNotFoundError:
+        raise ValueError("сервер страницы уже погас") from None
+    req = urllib.request.Request(url + "stop", b"{}", {"Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=5).close()
+    except OSError:
+        # server.url от сервера, которого убили без finally: watch ждал бы его вечно
+        with contextlib.suppress(OSError):
+            os.remove(url_file)
+        raise ValueError("сервер страницы уже погас — server.url от него убран") from None
+    deadline = time.time() + STOP_WAIT
+    while os.path.exists(url_file):
+        if time.time() >= deadline:
+            raise ValueError(f"сервер страницы не погас за {STOP_WAIT} с")
+        time.sleep(0.1)
+    print("сервер остановлен")
 
 
 # Длинный фрагмент целиком лежит в feedback.jsonl: в уведомлении агенту хватает начала

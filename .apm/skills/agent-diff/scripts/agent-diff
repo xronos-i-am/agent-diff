@@ -14,8 +14,9 @@
                                 ещё и его коммиты от общего предка с веткой основного чекаута
   agent-diff <цель> --html      и страница: side-by-side дифф, перенос подсвечен
 
-  agent-diff <цель> --prepare DIR
-                                данные страницы и дифф с номерами строк для агента
+  agent-diff <цель> --prepare [DIR]
+                                данные страницы и дифф с номерами строк для агента; без DIR —
+                                в каталоге, который скрипт выбирает по цели, как для --html
   agent-diff --render DIR       страница из DIR с комментариями агента (DIR/annotations.json)
   agent-diff --serve DIR        та же страница с сервера: выделенный фрагмент уходит агенту;
                                 сервер гаснет сам, когда страница закрыта
@@ -53,7 +54,8 @@ def main():
     p.add_argument("--min-lines", type=int, default=3,
                    help="перенесённые блоки короче этого не выводятся (по умолчанию 3)")
     p.add_argument("--html", action="store_true", help="собрать страницу без комментариев и открыть")
-    p.add_argument("--prepare", metavar="DIR", help="сложить в DIR данные для страницы и дифф для агента")
+    p.add_argument("--prepare", metavar="DIR", nargs="?", const="",
+                   help="сложить в DIR данные для страницы и дифф для агента; без DIR — во временный каталог по цели")
     p.add_argument("--render", metavar="DIR", help="собрать страницу из DIR (с annotations.json, если есть)")
     p.add_argument("--serve", metavar="DIR", help="отдавать страницу из DIR и принимать фрагменты для агента")
     p.add_argument("--port", type=int, default=0, help="порт для --serve (по умолчанию свободный)")
@@ -101,7 +103,7 @@ def main():
     print(card, end="")
 
     path = args.prepare
-    if args.html and not path:
+    if not path and (args.html or args.prepare is not None):
         name = re.sub(r"[^\w.-]+", "_", f"{os.path.basename(os.getcwd())}-{short_target(args.target)}")
         path = os.path.join(tempfile.gettempdir(), "agent-diff", name)
     if path:
@@ -110,7 +112,7 @@ def main():
         live = None if args.target else {"root": os.getcwd(), "remote": args.remote, "base": args.base,
                                          "renames": args.renames, "min_lines": args.min_lines}
         prepare(path, desc, title, old, head, items, groups, olds, news, pairs, card, args.renames, live)
-        print(f"\nданные: {path}/map.json\nдифф для агента: {path}/read.diff\n"
+        print(f"\nкаталог: {path}\nданные: {path}/map.json\nдифф для агента: {path}/read.diff\n"
               f"дифф механики и удалённых: {path}/other.diff\nописание и коммиты: {path}/mr.md")
     if args.html:
         render_page(path, not args.no_open)

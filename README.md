@@ -68,7 +68,7 @@ agent-diff --html               # страница с side-by-side диффом
 
 Скилл лежит в `.apm/skills/agent-diff/` — правки делаются там. Claude Code берёт не его, а установленные копии: `.claude/skills/agent-diff/` для сессий в этом репозитории и копию от `make install` для остальных проектов. Поэтому после правки переставьте нужную копию: `make setup` или `make install`.
 
-`make install` ставит скилл через `apm install -g` из клона, а команду `agent-diff` — ссылкой `~/.local/bin/agent-diff` на скрипт в клоне: она видит правки сразу, поэтому клон не удаляйте. Ссылка занимает место команды из пакета: перед `make install` снимите пакет — `uv tool uninstall agent-diff` или `pipx uninstall agent-diff`, — а после `make install` пакет ставится только с `--force`.
+`make install` ставит из клона только скилл, через `apm install -g`. Команда `agent-diff` для терминала ставится пакетом, как написано в разделе «Установка», а из клона её запускают как есть: `.apm/skills/agent-diff/scripts/agent-diff`.
 
 Пакет команды собирается из этих же файлов: `pyproject.toml` кладёт `scripts/` и `assets/` скилла в пакет с той же раскладкой, а `cli/agent_diff.py` запускает из него `scripts/agent-diff`. Новый каталог скилла, нужный команде, добавьте в `force-include` в `pyproject.toml`.
 

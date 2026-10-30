@@ -1,13 +1,11 @@
-# Скилл ставится через APM в скиллы пользователя, а agent-diff в терминале — ссылка на исходник в этом
-# репозитории, а не на установленную копию: где APM её положит, зависит от харнесса и настроек хоста
-SCRIPT := $(CURDIR)/.apm/skills/agent-diff/scripts/agent-diff
+# Скилл ставится через APM в скиллы пользователя; команда agent-diff для терминала — отдельный пакет,
+# её make install не ставит
 # Обвязка разработки приходит из skill-kit той версии, что записана в apm.yml
 KIT := apm_modules/xronos-i-am/skill-kit/kit
 
 .PHONY: install setup test release
 install:
 	apm install -g $(CURDIR)
-	ln -sfn $(SCRIPT) $(HOME)/.local/bin/agent-diff
 
 # После клона и правки своего скилла: ставит apm и lefthook из mise.toml, skill-kit и dev-скиллы,
 # поднимает версию kit в apm.yml и версии проверок в lefthook.yml до последних тегов и ставит хуки.

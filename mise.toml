@@ -1,3 +1,3 @@
 # lefthook ставит хуки kit и проверки remotes: make setup поднимает его через mise install
 [tools]
-lefthook = "2.2.2"
+lefthook = "2"

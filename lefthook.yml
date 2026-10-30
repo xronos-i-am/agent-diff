@@ -1,0 +1,8 @@
+extends:
+  - apm_modules/xronos-i-am/skill-kit/kit/lefthook.yml
+
+remotes:
+  - git_url: git@github.com:xronos-i-am/writing-instructions
+    ref: v0.1.2
+    configs:
+      - lefthook-remote.yml

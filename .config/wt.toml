@@ -1,0 +1,14 @@
+# Алиасы worktrunk репозитория скилла. Источник — .apm/skills/skill-kit/wt.toml в skill-kit: new-skill.sh копирует его в заготовку.
+# wt land вливает ветку worktree в ветку основного чекаута одним коммитом, а не в ветку по умолчанию:
+#   wt -y land --message='<сообщение>' -- --branch <ветка worktree>
+# У wt merge нет -m: сообщение пишет внешняя команда commit.generation.command, и алиас задаёт её
+# переменной окружения на свой вызов. Само сообщение идёт отдельной переменной, чтобы $… и обратные
+# кавычки из него не раскрыл shell.
+[aliases]
+land = '''
+target=$(git -C {{ primary_worktree_path }} branch --show-current)
+[ -n "$target" ] || { echo "основной чекаут не на ветке (detached HEAD)" >&2; exit 1; }
+WT_LAND_MESSAGE={{ message }} \
+WORKTRUNK_COMMIT__GENERATION__COMMAND='cat >/dev/null; printf %s "$WT_LAND_MESSAGE"' \
+wt merge "$target" {{ args }}
+'''

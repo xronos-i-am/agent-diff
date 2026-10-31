@@ -1,6 +1,8 @@
 # make setup ставит отсюда через mise install: apm — skill-kit и dev-скиллы, lefthook — хуки kit и проверки remotes,
-# uv — тест пакета команды agent-diff в make test
+# uv — тест пакета команды agent-diff в make test,
+# worktrunk — wt land скилла task
 [tools]
 apm = "0.35"
 lefthook = "2"
 uv = "0.12"
+"github:max-sixty/worktrunk" = "0.81"

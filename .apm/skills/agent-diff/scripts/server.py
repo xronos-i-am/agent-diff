@@ -8,6 +8,7 @@ import json
 import os
 import secrets
 import select
+import shlex
 import signal
 import subprocess
 import sys
@@ -396,6 +397,22 @@ def wants_reply(r):
     return r.get("kind") != "reanalyze" and r.get("text") is not None
 
 
+def prepare_cmd(path):
+    """Команда --prepare повторного анализа: те же цель, база и пороги, что у разбора path, и тот же каталог.
+    По памяти агент мог бы их спутать, а --prepare без каталога положил бы данные мимо страницы.
+    None — разбор не живой: повторного анализа у него нет."""
+    with open(os.path.join(path, "map.json")) as f:
+        cfg = json.load(f).get("live")
+    if not cfg:
+        return None
+    args = [TOOL]
+    for key, value in (("--base", cfg.get("base")), ("--remote", cfg.get("remote"))):
+        if value:
+            args += [key, value]
+    args += ["-M", str(cfg["renames"]), "--min-lines", str(cfg["min_lines"]), "--prepare", path]
+    return f"cd {shlex.quote(cfg['root'])} && {shlex.join(args)}"
+
+
 def note_block(path, r, records, wait=None):
     """Блок `◆ agent-diff #N` фрагмента r для агента; records — все фрагменты каталога, для веток;
     wait — --wait, с которым ждёт команда ответа."""
@@ -407,9 +424,12 @@ def note_block(path, r, records, wait=None):
     where += f" · снимок {r['snapshot'][:10]}" if r.get("snapshot") and r.get("side") == "new" else ""
     thread = r.get("thread")
     if r.get("kind") == "reanalyze":
-        # Просьба без строк и комментария: агенту хватает её названия
+        # Просьба без строк и комментария: агенту хватает её названия и команды разбора
         out_ = [f"◆ agent-diff #{r['id']} · повторный анализ",
                 "  человек просит разобрать рабочее дерево заново"]
+        cmd = prepare_cmd(path)
+        if cmd:
+            out_.append(f"  разобрать заново: {cmd}")
     elif thread:
         # Код ветки агент уже видел в её первом фрагменте: вместо кода — его последний ответ в ветке
         ids = {x["id"] for x in records if x["id"] == thread or x.get("thread") == thread}

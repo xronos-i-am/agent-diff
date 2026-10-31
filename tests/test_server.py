@@ -349,6 +349,30 @@ class ExchangeTest(unittest.TestCase):
         # Просьба без комментария: строки ответа у неё нет, следом идёт строка ожидания
         self.assertIn("◆ agent-diff #2 · повторный анализ\n  человек просит разобрать рабочее дерево заново\nждать", out)
 
+    def test_reanalysis_prints_prepare_command(self):
+        # Аргументы первого --prepare агент восстанавливал бы по памяти: блок называет команду сам,
+        # из параметров, которыми сервер снимает рабочее дерево
+        root = os.path.join(self.dir, "мой репо")
+        with open(os.path.join(self.dir, "map.json"), "w") as f:
+            json.dump({"title": "t", "files": [], "live": {
+                "root": root, "remote": "upstream", "base": "dev", "renames": 50, "min_lines": 5}}, f)
+        self.queue({"id": 1, "kind": "reanalyze"})
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        self.assertEqual(out.split("\nждать")[0], "\n".join([
+            "◆ agent-diff #1 · повторный анализ",
+            "  человек просит разобрать рабочее дерево заново",
+            f"  разобрать заново: cd '{root}' && {TOOL} --base dev --remote upstream -M 50 --min-lines 5"
+            f" --prepare {self.dir}",
+        ]))
+
+    def test_reanalysis_command_skips_default_base_and_remote(self):
+        with open(os.path.join(self.dir, "map.json"), "w") as f:
+            json.dump({"title": "t", "files": [], "live": {
+                "root": "/r", "remote": None, "base": None, "renames": 30, "min_lines": 3}}, f)
+        self.queue({"id": 1, "kind": "reanalyze"})
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        self.assertIn(f"  разобрать заново: cd /r && {TOOL} -M 30 --min-lines 3 --prepare {self.dir}\n", out)
+
     def test_reply_to_unknown_fragment_fails(self):
         r = subprocess.run([sys.executable, "-B", TOOL, "--reply", self.dir, "7"], input="ответ",
                            capture_output=True, text=True)

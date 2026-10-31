@@ -22,8 +22,8 @@ from page import build_page, data_version, open_window, page_data, read_delivere
 
 # Вкладка шлёт alive раз в минуту: молчит три — закрыта, даже если bye не дошёл
 TAB_TTL = 180
-# next трогает agent.alive, пока ждёт фрагментов, а между вызовами агент отвечает на прошлую пачку:
-# файл старше пяти минут — агент не слушает, а не занят ответом
+# next трогает agent.alive всё время, пока ждёт фрагментов, сколько бы ни шёл его --wait, а между вызовами
+# агент отвечает на прошлую пачку: файл старше пяти минут — агент не слушает, а не занят ответом
 LISTEN_TTL = 5 * 60
 # Сколько POST note ждёт, пока next напечатает фрагмент агенту: агент, который ждёт, получает его сразу,
 # а занятый ответом — следующим вызовом, и страница ставит фрагмент в очередь
@@ -373,9 +373,16 @@ def stop(path):
 NOTE_CODE_LINES = 40
 # Ответ в ветке напоминает агенту его последний ответ в ней: начала хватает, чтобы узнать разговор
 NOTE_REPLY_LINES = 5
-# Сколько next ждёт фрагментов, прежде чем выйти пустым: у Codex вызов шелла ограничен 5 минутами,
-# а висящую дольше команду харнесс убил бы, не дав ей сказать, что делать дальше
+# Сколько next ждёт фрагментов без --wait, прежде чем выйти пустым: обычный вызов шелла у Codex ограничен
+# 5 минутами, а висящую дольше команду харнесс убил бы, не дав ей сказать, что делать дальше.
+# Фоновой команде SKILL.md велит --wait 540: каждый её выход будит агента, а фон у Kimi Code по умолчанию
+# живёт 10 минут, у Claude Code — 30
 NEXT_WAIT = 240
+
+
+def wait_arg(wait):
+    """Ключ --wait для команд, которые next и reply печатают агенту: цикл ждёт так же долго, как начатый."""
+    return "" if wait is None else f" --wait {wait:g}"
 
 
 def last_reply(replies, ids):
@@ -389,8 +396,9 @@ def wants_reply(r):
     return r.get("kind") != "reanalyze" and r.get("text") is not None
 
 
-def note_block(path, r, records):
-    """Блок `◆ agent-diff #N` фрагмента r для агента; records — все фрагменты каталога, для веток."""
+def note_block(path, r, records, wait=None):
+    """Блок `◆ agent-diff #N` фрагмента r для агента; records — все фрагменты каталога, для веток;
+    wait — --wait, с которым ждёт команда ответа."""
     feedback = os.path.join(path, "feedback.jsonl")
     lines = (r.get("code") or "").split("\n")
     where = f"{r.get('side')}:{r.get('start')}" + (f"–{r.get('end')}" if r.get("end") != r.get("start") else "")
@@ -422,21 +430,21 @@ def note_block(path, r, records):
     if wants_reply(r):
         out_.append(f"  комментарий: {r.get('text')}")
         # Номер ответа — этого блока, а не ветки: ответ встаёт под тем фрагментом, на который отвечает
-        out_.append(f"  ответ — текст в stdin: {TOOL} --reply {path} {r['id']}")
+        out_.append(f"  ответ — текст в stdin: {TOOL} --reply {path} {r['id']}{wait_arg(wait)}")
     return "\n".join(out_)
 
 
-def next_notes(path, wait=NEXT_WAIT):
+def next_notes(path, wait=None):
     """Ждёт фрагменты, которые агент ещё не получил, печатает их одной пачкой и выходит; доставленное помнит в delivered.
 
     Пока ждёт, трогает agent.alive: по нему сервер решает, слушает ли агент. Без фрагментов выходит через wait
-    секунд, а когда сервер погас и удалил server.url, — сразу. Ждёт только последний вызов: прежний выходит,
+    секунд, без wait — через NEXT_WAIT, а когда сервер погас и удалил server.url, — сразу. Ждёт только последний вызов: прежний выходит,
     и ждущих процессов не становится больше от ответа на старый фрагмент или лишнего --next."""
     alive = os.path.join(path, "agent.alive")
     url_file = os.path.join(path, "server.url")
     owner_file = os.path.join(path, "next.owner")
     me = secrets.token_hex(8)
-    deadline = time.time() + wait
+    deadline = time.time() + (NEXT_WAIT if wait is None else wait)
     with open(owner_file, "w") as f:
         f.write(me)
     while True:
@@ -454,9 +462,9 @@ def next_notes(path, wait=NEXT_WAIT):
             records = read_jsonl(path, "feedback.jsonl")
             fresh = [r for r in records if r["id"] > seen]
             if fresh:
-                print("\n".join(note_block(path, r, records) for r in fresh))
+                print("\n".join(note_block(path, r, records, wait) for r in fresh))
                 print(f"ждать следующих: ответ на последний фрагмент ждёт сам, а без строки «ответ — текст в stdin» — "
-                      f"{TOOL} --next {path}", flush=True)
+                      f"{TOOL} --next {path}{wait_arg(wait)}", flush=True)
                 with open(os.path.join(path, "delivered"), "w") as f:
                     f.write(str(fresh[-1]["id"]))
                 return
@@ -468,7 +476,7 @@ def next_notes(path, wait=NEXT_WAIT):
             if server_gone(url_file):
                 print("разбор окончен: сервер страницы погас без --stop", flush=True)
             else:
-                print(f"фрагментов нет — ждать дальше: {TOOL} --next {path}", flush=True)
+                print(f"фрагментов нет — ждать дальше: {TOOL} --next {path}{wait_arg(wait)}", flush=True)
             return
         time.sleep(LISTEN_POLL)
 
@@ -490,7 +498,7 @@ def server_gone(url_file):
     return False
 
 
-def send_reply(path, note_id, text, wait=NEXT_WAIT):
+def send_reply(path, note_id, text, wait=None):
     """Ответ агента на фрагмент #note_id: страница показывает его под фрагментом.
 
     Ответ на последний полученный фрагмент без ответа ждёт следующих, как next: ответ и ожидание — одна

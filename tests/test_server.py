@@ -248,7 +248,24 @@ class ExchangeTest(unittest.TestCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             next_notes(self.dir, wait=0.3)
-        self.assertEqual(buf.getvalue(), f"фрагментов нет — ждать дальше: {TOOL} --next {self.dir}\n")
+        self.assertEqual(buf.getvalue(), f"фрагментов нет — ждать дальше: {TOOL} --next {self.dir} --wait 0.3\n")
+
+    def test_wait_carries_into_printed_commands(self):
+        # Фоновый --next с длинным ожиданием не скатывается к короткому через команды из своего вывода
+        alive = os.path.join(self.dir, "agent.alive")
+        started = time.time()
+        nxt = self.tool("--next", self.dir, "--wait", "540")
+        self.assertTrue(wait_agent(alive, started, 10))
+        self.assertEqual(self.post("note", self.NOTE)["id"], 1)
+        out, _ = nxt.communicate(timeout=5)
+        self.assertIn(f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1 --wait 540\n", out)
+        self.assertTrue(out.endswith(f"{TOOL} --next {self.dir} --wait 540\n"), out)
+
+    def test_wait_needs_next_or_reply_and_positive_seconds(self):
+        for args in (("--wait", "60"), ("--next", self.dir, "--wait", "0")):
+            p = self.tool(*args)
+            p.communicate(timeout=5)
+            self.assertEqual(p.returncode, 2, args)
 
     def test_new_next_takes_over_waiting(self):
         first = self.next_()

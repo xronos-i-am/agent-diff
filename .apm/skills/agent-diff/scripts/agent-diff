@@ -27,6 +27,9 @@
   agent-diff --open DIR         снова открыть окно страницы --serve, а погасший сервер запустить заново
   agent-diff --next DIR         ждать фрагменты со страницы, которые агент ещё не получил, и напечатать
                                 их одной пачкой; без них выходит по своему таймауту или вслед за сервером
+  agent-diff --next DIR --wait S
+                                то же, но без фрагментов выходит через S секунд; --reply с --wait
+                                ждёт следующих столько же
   agent-diff --reply DIR N      ответ агента из stdin на фрагмент #N: страница показывает его сама;
                                 ответ, после которого полученных без ответа нет, дальше ждёт, как --next
 
@@ -46,7 +49,7 @@ from mechanics import entries  # noqa: E402
 from page import render_page  # noqa: E402
 from prepare import analyze, prepare  # noqa: E402
 from resolve import resolve, short_target  # noqa: E402
-from server import next_notes, open_page, send_reply, serve, start, stop  # noqa: E402
+from server import NEXT_WAIT, next_notes, open_page, send_reply, serve, start, stop  # noqa: E402
 
 
 def main():
@@ -75,8 +78,14 @@ def main():
     p.add_argument("--next", metavar="DIR", help="ждать фрагменты из DIR, которые агент ещё не получил, и напечатать их")
     p.add_argument("--reply", nargs=2, metavar=("DIR", "N"),
                    help="показать на странице ответ из stdin на фрагмент #N; последний ответ дальше ждёт, как --next")
+    p.add_argument("--wait", type=int, metavar="S",
+                   help=f"сколько секунд --next и --reply ждут фрагментов, прежде чем выйти пустыми (по умолчанию {NEXT_WAIT})")
     p.add_argument("--no-open", action="store_true", help="не открывать страницу в браузере")
     args = p.parse_args()
+    if args.wait is not None and not (args.next or args.reply):
+        p.error("--wait — только с --next или --reply")
+    if args.wait is not None and args.wait <= 0:
+        p.error("--wait — положительное число секунд")
 
     if args.render:
         # Код выхода — итог проверки аннотации: агент правит её, пока --render не завершится с 0
@@ -97,14 +106,14 @@ def main():
     if args.open:
         sys.exit(open_page(os.path.abspath(args.open)))
     if args.next:
-        next_notes(os.path.abspath(args.next))
+        next_notes(os.path.abspath(args.next), args.wait)
         return
     if args.reply:
         text = sys.stdin.read().strip()
         if not args.reply[1].isdigit() or not text:
             sys.exit("agent-diff: нужны номер фрагмента и текст ответа в stdin")
         try:
-            send_reply(os.path.abspath(args.reply[0]), int(args.reply[1]), text)
+            send_reply(os.path.abspath(args.reply[0]), int(args.reply[1]), text, args.wait)
         except ValueError as e:
             sys.exit(f"agent-diff: {e}")
         return

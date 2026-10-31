@@ -147,6 +147,8 @@ def page_data(path):
         f["fresh"] = live.fresh(changes.get(f["new"], [])) if f["new"] else []
         f["key"] = hashlib.sha1(json.dumps(f, sort_keys=True).encode()).hexdigest()[:16]
     data["analyzed"] = m.get("head")
+    # Правила, по которым агент писал аннотацию, — разобранного снимка, а не живого
+    data["rules"] = m.get("rules")
     data["ann"] = ann
     data["version"] = version
     # Переписка живёт в файлах каталога, а не на странице: после перезагрузки она снова на своих строках

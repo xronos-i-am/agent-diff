@@ -16,6 +16,7 @@ sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
 import live  # noqa: E402
+import prepare  # noqa: E402
 from page import page_data  # noqa: E402
 from server import EVENTS_WAIT  # noqa: E402
 
@@ -80,6 +81,7 @@ class LiveTest(unittest.TestCase):
         shutil.rmtree(self.tmp)
 
     def write(self, name, text):
+        os.makedirs(os.path.dirname(os.path.join(self.repo, name)), exist_ok=True)
         with open(os.path.join(self.repo, name), "w") as f:
             f.write(text)
 
@@ -114,6 +116,20 @@ class LiveTest(unittest.TestCase):
         self.assertIn("+FIX2", f["patch"])
         self.assertEqual(f["fresh"], [2, 3, 7])
         self.assertEqual([(c["file"], c["side"], c["line"]) for c in data["ann"]["comments"]], [(0, "new", 7)])
+
+    def test_page_names_rules_of_analysis_not_of_live_snapshot(self):
+        self.write("a.py", self.lines("line1 FIX"))
+        self.prepare()
+        self.annotate([])
+        self.assertIsNone(page_data(self.dir)[0]["rules"])
+
+        # Правила, заведённые после разбора, действуют только со следующего
+        self.write(prepare.RULES, "- Миграции — первой группой.\n")
+        self.assertTrue(live.refresh(self.dir))
+        self.assertIsNone(page_data(self.dir)[0]["rules"])
+        self.prepare()
+        self.annotate([])
+        self.assertEqual(page_data(self.dir)[0]["rules"], prepare.RULES)
 
     def test_reverted_edit_brings_back_analyzed_snapshot(self):
         self.write("a.py", self.lines("line1 FIX"))

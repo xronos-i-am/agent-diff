@@ -129,13 +129,15 @@ def main():
         # Рабочее дерево меняется и после разбора: сервер страницы снимает его заново теми же параметрами
         live = None if args.target else {"root": os.getcwd(), "remote": args.remote, "base": args.base,
                                          "renames": args.renames, "min_lines": args.min_lines}
-        prepare(path, desc, title, old, head, items, groups, olds, news, pairs, card, args.renames, live)
+        rules = prepare(path, desc, title, old, head, items, groups, olds, news, pairs, card, args.renames, live)
         # Номер последней строки у инструмента чтения агента: он считает и строку после последнего \n
         with open(os.path.join(path, "read.diff")) as f:
             read_lines = f.read().count("\n") + 1
         print(f"\nкаталог: {path}\nревизия MR: {head}\nданные: {path}/map.json\n"
               f"дифф для агента: {path}/read.diff, строк: {read_lines}\n"
               f"дифф механики и удалённых: {path}/other.diff\nописание и коммиты: {path}/mr.md")
+        if rules:
+            print(f"правила проекта: {os.path.join(os.getcwd(), rules)}")
     if args.html:
         render_page(path, not args.no_open)
 

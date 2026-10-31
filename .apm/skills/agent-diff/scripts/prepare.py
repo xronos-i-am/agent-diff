@@ -15,6 +15,17 @@ from patch import numbered
 # Данные страницы на снимке рабочего дерева новее разобранного: их пишет сервер страницы, а не агент
 LIVE = "live.json"
 
+# Правила аннотации проекта поверх раздела «Аннотация» SKILL.md, путь от корня репозитория MR:
+# docs/agents/ — место правил агента в проекте, и один путь во всех проектах агент находит без настройки
+RULES = "docs/agents/agent-diff-annotations.md"
+
+
+def project_rules():
+    """RULES, если файл есть в рабочем дереве; текущий каталог — корень репозитория MR. Правка правил
+    действует со следующего разбора без коммита, а MR по ссылке или диапазону, который их правит, разбирается
+    по правилам рабочего дерева, а не своим."""
+    return RULES if os.path.isfile(RULES) else None
+
 
 # Файлы, где отступ — синтаксис: смена отступа в них — правка, и дифф её показывает
 INDENT_SYNTAX = {".py", ".pyi", ".yml", ".yaml", ".slim", ".haml", ".pug", ".jade", ".sass", ".styl",
@@ -96,10 +107,11 @@ def map_data(title, old, head, items, groups, olds, news, pairs, card, renames):
 
 def prepare(path, desc, title, old, head, items, groups, olds, news, pairs, card, renames, live=None):
     """live — как снова снять рабочее дерево: с ним сервер показывает правки после разбора, а без него
-    разбор ссылки или диапазона не меняется."""
+    разбор ссылки или диапазона не меняется. Возвращает путь к правилам проекта или None."""
     os.makedirs(path, exist_ok=True)
     data, reading, other = map_data(title, old, head, items, groups, olds, news, pairs, card, renames)
     data["live"] = live
+    data["rules"] = project_rules()
     with open(os.path.join(path, "map.json"), "w") as f:
         json.dump(data, f, ensure_ascii=False)
     # Новый разбор — на новом снимке: прежние живые данные описывают правки после старого
@@ -111,3 +123,4 @@ def prepare(path, desc, title, old, head, items, groups, olds, news, pairs, card
     with open(os.path.join(path, "mr.md"), "w") as f:
         f.write(f"# Описание MR\n\n{desc or '(нет)'}\n\n# Коммиты\n\n")
         f.write(out("log", "--format=- %h %s", f"{old}..{head}") + "\n")
+    return data["rules"]

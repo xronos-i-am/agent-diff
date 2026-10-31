@@ -1,6 +1,8 @@
-"""Сервер страницы и watch: когда агент слушает, когда сервер гаснет, что нового у страницы,
+"""Сервер страницы и --next: когда агент слушает, когда сервер гаснет, что нового у страницы,
 и живой обмен фрагментом и ответом."""
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -18,31 +20,26 @@ sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
 from page import data_version  # noqa: E402
-from server import (DELIVER_WAIT, EVENTS_WAIT, NO_AGENT_IDLE, TAB_TTL, WATCH_TTL, WINDOW_IDLE, listening,  # noqa: E402
-                    pending_events, should_stop, wait_watch, write_reply)
+from server import (DELIVER_WAIT, EVENTS_WAIT, LISTEN_TTL, NO_AGENT_IDLE, TAB_TTL, WINDOW_IDLE,  # noqa: E402
+                    listening, next_notes, pending_events, should_stop, wait_agent, write_reply)
 
 NOW = 1_000_000.0
+TOOL = os.path.abspath(os.path.join(SCRIPTS, "agent-diff"))
 
 
 class ListeningTest(unittest.TestCase):
-    def test_fresh_watch_alive(self):
-        self.assertTrue(listening(NOW, NOW - 1, 0, {}))
+    def test_fresh_agent_alive(self):
+        self.assertTrue(listening(NOW, NOW - 1))
 
-    def test_no_watch_alive(self):
-        self.assertFalse(listening(NOW, None, 0, {}))
+    def test_no_agent_alive(self):
+        self.assertFalse(listening(NOW, None))
 
-    def test_stale_watch_alive(self):
-        self.assertFalse(listening(NOW, NOW - WATCH_TTL - 1, 0, {}))
+    def test_agent_answering_within_ttl_still_listens(self):
+        # Между вызовами --next агент отвечает на прошлую пачку: фрагменты ждут его в очереди
+        self.assertTrue(listening(NOW, NOW - LISTEN_TTL + 1))
 
-    def test_fragment_waits_longer_than_deliver_wait(self):
-        # watch.alive ещё свежий, но фрагмент не напечатан: агент уже не слушает
-        self.assertFalse(listening(NOW, NOW - 1, 1, {2: NOW - DELIVER_WAIT - 1}))
-
-    def test_fragment_still_within_deliver_wait(self):
-        self.assertTrue(listening(NOW, NOW - 1, 1, {2: NOW - 1}))
-
-    def test_delivered_fragment_does_not_count(self):
-        self.assertTrue(listening(NOW, NOW - 1, 2, {2: NOW - DELIVER_WAIT - 1}))
+    def test_stale_agent_alive(self):
+        self.assertFalse(listening(NOW, NOW - LISTEN_TTL - 1))
 
 
 class ShouldStopTest(unittest.TestCase):
@@ -82,10 +79,10 @@ class ShouldStopTest(unittest.TestCase):
         self.assertFalse(should_stop(NOW, NOW - 10 * self.IDLE, {"a": NOW - 60}, 0, True, self.IDLE, True))
 
 
-class WaitWatchTest(unittest.TestCase):
+class WaitAgentTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
-        self.alive = os.path.join(self.dir, "watch.alive")
+        self.alive = os.path.join(self.dir, "agent.alive")
 
     def tearDown(self):
         shutil.rmtree(self.dir)
@@ -94,18 +91,18 @@ class WaitWatchTest(unittest.TestCase):
         with open(self.alive, "a"):
             os.utime(self.alive, None if mtime is None else (mtime, mtime))
 
-    def test_watch_appears(self):
+    def test_agent_appears(self):
         threading.Timer(0.2, self.touch).start()
         started = time.time()
-        self.assertTrue(wait_watch(self.alive, started - 1, 5))
+        self.assertTrue(wait_agent(self.alive, started - 1, 5))
         self.assertLess(time.time() - started, 2)
 
-    def test_old_watch_alive_does_not_count(self):
+    def test_old_agent_alive_does_not_count(self):
         self.touch(time.time() - 60)
-        self.assertFalse(wait_watch(self.alive, time.time() - 1, 0.5))
+        self.assertFalse(wait_agent(self.alive, time.time() - 1, 0.5))
 
-    def test_no_watch_times_out(self):
-        self.assertFalse(wait_watch(self.alive, time.time(), 0.5))
+    def test_no_agent_times_out(self):
+        self.assertFalse(wait_agent(self.alive, time.time(), 0.5))
 
 
 class PendingEventsTest(unittest.TestCase):
@@ -164,7 +161,9 @@ class PendingEventsTest(unittest.TestCase):
 
 
 class ExchangeTest(unittest.TestCase):
-    """Настоящие --serve и --watch: фрагмент доходит, а watch выходит вслед за остановленным сервером."""
+    """Настоящие --serve, --next и --reply: фрагмент доходит, ответ ждёт следующих, --next выходит вслед за сервером."""
+
+    NOTE = {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x = 1", "text": "зачем?"}
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -178,23 +177,37 @@ class ExchangeTest(unittest.TestCase):
             f.write(f'#!/bin/sh\nprintf "%s\\n" "$@" > {self.chrome_args}\n')
         os.chmod(chrome, 0o755)
         env = self.env = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"]}
-        tool = os.path.join(SCRIPTS, "agent-diff")
-        self.server = subprocess.Popen([sys.executable, "-B", tool, "--serve", self.dir, "--foreground", "--no-open"],
+        self.server = subprocess.Popen([sys.executable, "-B", TOOL, "--serve", self.dir, "--foreground", "--no-open"],
                                        stdout=subprocess.PIPE, text=True, env=env)
         line = self.server.stdout.readline()
         self.assertTrue(line.startswith("страница: "), line)
         self.url = line.split(" ", 1)[1].strip()
-        self.watch = subprocess.Popen([sys.executable, "-B", tool, "--watch", self.dir],
-                                      stdout=subprocess.PIPE, text=True)
+        self.procs = [self.server]
 
     def tearDown(self):
-        for p in (self.watch, self.server):
+        for p in self.procs:
             if p.poll() is None:
                 p.kill()
             p.wait()
-            p.stdout.close()
+            for f in (p.stdin, p.stdout):
+                if f:
+                    f.close()
         shutil.rmtree(self.dir)
         shutil.rmtree(self.bin)
+
+    def tool(self, *args):
+        p = subprocess.Popen([sys.executable, "-B", TOOL, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True)
+        self.procs.append(p)
+        return p
+
+    def next_(self):
+        """Запускает --next и ждёт, пока он начнёт слушать: фрагмент, пришедший раньше, он получил бы и так."""
+        alive = os.path.join(self.dir, "agent.alive")
+        started = time.time()
+        p = self.tool("--next", self.dir)
+        self.assertTrue(wait_agent(alive, started, 10))
+        return p
 
     def post(self, action, body):
         req = urllib.request.Request(self.url + action, json.dumps(body).encode(),
@@ -202,36 +215,109 @@ class ExchangeTest(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=max(DELIVER_WAIT, EVENTS_WAIT) + 5) as r:
             return json.load(r)
 
+    def queue(self, *notes):
+        """Фрагменты, пришедшие, пока агент не ждал: сервер дописал их в feedback.jsonl."""
+        with open(os.path.join(self.dir, "feedback.jsonl"), "a") as f:
+            for n in notes:
+                f.write(json.dumps(n, ensure_ascii=False) + "\n")
+
+    def test_output_contract(self):
+        # Вывод --next читает агент: смена формата блока ломает разбор молча
+        nxt = self.next_()
+        self.assertEqual(self.post("note", self.NOTE), {"id": 1, "delivered": True})
+        out, _ = nxt.communicate(timeout=5)
+        self.assertEqual(nxt.returncode, 0)
+        self.assertEqual(out, "\n".join([
+            "◆ agent-diff #1 · a.py new:3",
+            "  │ x = 1",
+            "  комментарий: зачем?",
+            f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1",
+            f"ждать следующих: ответ на последний фрагмент ждёт сам, а без строки «ответ — текст в stdin» — "
+            f"{TOOL} --next {self.dir}",
+        ]) + "\n")
+        self.assertEqual(self.post("alive", {"tab": "t1"}), {"listening": True, "delivered": 1})
+
+    def test_queued_fragments_come_in_one_batch(self):
+        self.queue({"id": 1, **self.NOTE}, {"id": 2, **self.NOTE, "start": 7, "end": 9, "text": "а тут?"})
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        self.assertIn("◆ agent-diff #1 · a.py new:3\n", out)
+        self.assertIn("◆ agent-diff #2 · a.py new:7–9\n", out)
+        self.assertEqual(self.post("alive", {"tab": "t1"})["delivered"], 2)
+
+    def test_next_without_fragments_times_out(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            next_notes(self.dir, wait=0.3)
+        self.assertEqual(buf.getvalue(), f"фрагментов нет — ждать дальше: {TOOL} --next {self.dir}\n")
+
+    def test_new_next_takes_over_waiting(self):
+        first = self.next_()
+        second = self.next_()
+        out, _ = first.communicate(timeout=5)
+        self.assertEqual(out, "ожидание перешло к новому вызову --next или --reply: этот вышел, звать заново не нужно\n")
+        self.assertEqual(self.post("note", self.NOTE), {"id": 1, "delivered": True})
+        out, _ = second.communicate(timeout=5)
+        self.assertTrue(out.startswith("◆ agent-diff #1 · a.py new:3\n"), out)
+
+    def test_next_notices_killed_server(self):
+        self.server.kill()
+        self.server.wait(timeout=5)
+        url_file = os.path.join(self.dir, "server.url")
+        self.assertTrue(os.path.exists(url_file))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            next_notes(self.dir, wait=0.3)
+        self.assertEqual(buf.getvalue(), "разбор окончен: сервер страницы погас без --stop\n")
+        self.assertFalse(os.path.exists(url_file))
+
+    def test_agent_alive_from_previous_server_does_not_count(self):
+        alive = os.path.join(self.dir, "agent.alive")
+        with open(alive, "a"):
+            os.utime(alive, (time.time() - 60, time.time() - 60))
+        self.assertFalse(self.post("alive", {"tab": "t1"})["listening"])
+
+    def test_reply_to_last_fragment_waits_for_next(self):
+        self.queue({"id": 1, **self.NOTE}, {"id": 2, **self.NOTE, "text": "а тут?"})
+        self.tool("--next", self.dir).communicate(timeout=5)
+
+        first = self.tool("--reply", self.dir, "1")
+        out, _ = first.communicate("потому что", timeout=5)
+        self.assertEqual(out, "ответ на #1 на странице\nждут ответа: #2 — ответ на последний ждёт следующих фрагментов\n")
+
+        started = time.time()
+        last = self.tool("--reply", self.dir, "2")
+        last.stdin.write("и тут так же")
+        last.stdin.close()
+        self.assertTrue(wait_agent(os.path.join(self.dir, "agent.alive"), started, 10))
+        self.assertEqual(self.post("note", {**self.NOTE, "text": "а здесь?"}), {"id": 3, "delivered": True})
+        out = last.stdout.read()
+        self.assertEqual(last.wait(timeout=5), 0)
+        self.assertTrue(out.startswith("ответ на #2 на странице\n◆ agent-diff #3 · a.py new:3\n"), out)
+
     def test_reply_reaches_waiting_page_and_survives_reload(self):
-        note = {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x = 1", "text": "зачем?"}
-        self.assertEqual(self.post("note", note)["id"], 1)
-        tool = os.path.join(SCRIPTS, "agent-diff")
-        replier = subprocess.Popen([sys.executable, "-B", tool, "--reply", self.dir, "1"],
-                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        nxt = self.next_()
+        self.assertEqual(self.post("note", self.NOTE)["id"], 1)
+        nxt.communicate(timeout=5)
+        replier = self.tool("--reply", self.dir, "1")
+        replier.stdin.write("чтобы `x` был задан")
         # Страница уже ждёт событий, когда агент отвечает
-        threading.Timer(0.5, replier.communicate, ["чтобы `x` был задан"]).start()
+        threading.Timer(0.5, replier.stdin.close).start()
         started = time.time()
         ev = self.post("events", {"cursor": 0, "version": data_version(self.dir)})
         self.assertLess(time.time() - started, EVENTS_WAIT)
         self.assertEqual(ev, {"replies": [{"id": 1, "text": "чтобы `x` был задан"}], "cursor": 1})
-        replier.wait(timeout=5)
-        self.assertEqual(replier.returncode, 0)
         with urllib.request.urlopen(self.url, timeout=5) as r:
             page = r.read().decode()
         self.assertIn('"replies": [{"id": 1, "text": "чтобы `x` был задан"}]', page)
         self.assertIn('"text": "зачем?"', page)
 
     def test_thread_reply_shows_last_agent_answer_instead_of_code(self):
-        note = {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x = 1", "text": "зачем?"}
-        self.assertEqual(self.post("note", note)["id"], 1)
+        self.queue({"id": 1, **self.NOTE})
         write_reply(self.dir, 1, "старый ответ")
         write_reply(self.dir, 1, "чтобы `x` был задан")
-        self.assertEqual(self.post("note", {**note, "text": "а если нет?", "thread": 1}),
-                         {"id": 2, "delivered": True})
+        self.queue({"id": 2, **self.NOTE, "text": "а если нет?", "thread": 1})
 
-        self.server.send_signal(signal.SIGTERM)
-        self.server.wait(timeout=5)
-        out, _ = self.watch.communicate(timeout=5)
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
         thread_block = out.split("◆ agent-diff #2")[1]
         self.assertTrue(thread_block.startswith(" · ответ в ветке #1 · a.py new:3"), thread_block)
         self.assertIn("  🤖 чтобы `x` был задан", thread_block)
@@ -240,42 +326,29 @@ class ExchangeTest(unittest.TestCase):
         self.assertIn("комментарий: а если нет?", thread_block)
 
     def test_reanalysis_and_snapshot_reach_agent(self):
-        note = {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x = 1", "text": "зачем?",
-                "snapshot": "0123456789abcdef"}
-        self.assertEqual(self.post("note", note)["id"], 1)
-        self.assertEqual(self.post("note", {"kind": "reanalyze"}), {"id": 2, "delivered": True})
-
-        self.server.send_signal(signal.SIGTERM)
-        self.server.wait(timeout=5)
-        out, _ = self.watch.communicate(timeout=5)
+        self.queue({"id": 1, **self.NOTE, "snapshot": "0123456789abcdef"}, {"id": 2, "kind": "reanalyze"})
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
         self.assertIn("◆ agent-diff #1 · a.py new:3 · снимок 0123456789\n", out)
-        self.assertIn("◆ agent-diff #2 · повторный анализ\n", out)
+        # Просьба без комментария: строки ответа у неё нет, следом идёт строка ожидания
+        self.assertIn("◆ agent-diff #2 · повторный анализ\n  человек просит разобрать рабочее дерево заново\nждать", out)
 
     def test_reply_to_unknown_fragment_fails(self):
-        tool = os.path.join(SCRIPTS, "agent-diff")
-        r = subprocess.run([sys.executable, "-B", tool, "--reply", self.dir, "7"], input="ответ",
+        r = subprocess.run([sys.executable, "-B", TOOL, "--reply", self.dir, "7"], input="ответ",
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stderr.strip(), "agent-diff: нет фрагмента #7")
 
-    def test_fragment_delivered_and_watch_exits_after_server(self):
-        note = {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x = 1", "text": "зачем?"}
-        self.assertEqual(self.post("note", note), {"id": 1, "delivered": True})
-        self.assertEqual(self.post("alive", {"tab": "t1"}), {"listening": True, "delivered": 1})
-
+    def test_next_exits_after_server(self):
+        nxt = self.next_()
         self.server.send_signal(signal.SIGTERM)
         self.assertEqual(self.server.wait(timeout=5), 0)
         self.assertFalse(os.path.exists(os.path.join(self.dir, "server.url")))
-        out, _ = self.watch.communicate(timeout=5)
-        self.assertEqual(self.watch.returncode, 0)
-        self.assertIn("◆ agent-diff #1 · a.py new:3", out)
-        self.assertIn("комментарий: зачем?", out)
-        self.assertIn(f"ответ — текст в stdin: {os.path.abspath(os.path.join(SCRIPTS, 'agent-diff'))} --reply {self.dir} 1", out)
-        self.assertTrue(out.rstrip().endswith("разбор окончен: страница закрыта"), out)
+        out, _ = nxt.communicate(timeout=5)
+        self.assertEqual(nxt.returncode, 0)
+        self.assertEqual(out, "разбор окончен: страница закрыта\n")
 
     def test_open_asks_server_for_window(self):
-        tool = os.path.join(SCRIPTS, "agent-diff")
-        r = subprocess.run([sys.executable, "-B", tool, "--open", self.dir], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-B", TOOL, "--open", self.dir], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), f"страница: {self.url}")
         deadline = time.time() + 5
@@ -287,13 +360,13 @@ class ExchangeTest(unittest.TestCase):
     def test_open_after_server_stopped_restarts_it(self):
         self.server.send_signal(signal.SIGTERM)
         self.server.wait(timeout=5)
-        tool = os.path.join(SCRIPTS, "agent-diff")
-        r = subprocess.run([sys.executable, "-B", tool, "--open", self.dir], capture_output=True, text=True,
+        r = subprocess.run([sys.executable, "-B", TOOL, "--open", self.dir], capture_output=True, text=True,
                            env=self.env, timeout=30)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("страница: http://127.0.0.1:", r.stdout)
-        self.assertIn("сервер страницы погас и запущен заново", r.stdout)
-        r = subprocess.run([sys.executable, "-B", tool, "--stop", self.dir], capture_output=True, text=True)
+        self.assertIn(f"сервер страницы погас и запущен заново: --next вышел вместе с ним — ждать фрагментов: "
+                      f"{TOOL} --next {self.dir}", r.stdout)
+        r = subprocess.run([sys.executable, "-B", TOOL, "--stop", self.dir], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_post_without_token_is_rejected(self):

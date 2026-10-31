@@ -1,7 +1,8 @@
-"""Обмен со страницей: сервер принимает выделенные фрагменты, watch доставляет их агенту,
+"""Обмен со страницей: сервер принимает выделенные фрагменты, next доставляет их агенту,
 а ответы агента и правки аннотации сервер отдаёт странице."""
 
 import contextlib
+import fcntl
 import http.server
 import json
 import os
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 
 import live
@@ -20,9 +22,11 @@ from page import build_page, data_version, open_window, page_data, read_delivere
 
 # Вкладка шлёт alive раз в минуту: молчит три — закрыта, даже если bye не дошёл
 TAB_TTL = 180
-# watch трогает watch.alive раз в 0,5 с: файл старше двух минут — агент не слушает
-WATCH_TTL = 120
-# Сколько POST note ждёт, пока watch напечатает фрагмент агенту
+# next трогает agent.alive, пока ждёт фрагментов, а между вызовами агент отвечает на прошлую пачку:
+# файл старше пяти минут — агент не слушает, а не занят ответом
+LISTEN_TTL = 5 * 60
+# Сколько POST note ждёт, пока next напечатает фрагмент агенту: агент, который ждёт, получает его сразу,
+# а занятый ответом — следующим вызовом, и страница ставит фрагмент в очередь
 DELIVER_WAIT = 10
 # Без вкладок и без агента сервер ждёт меньше: комментарии со страницы всё равно некому получить
 NO_AGENT_IDLE = 5 * 60
@@ -34,11 +38,11 @@ WINDOW_IDLE = 60
 EVENTS_WAIT = 25
 # Как часто POST events проверяет файлы: ответ агента появляется на странице с такой задержкой
 EVENTS_POLL = 0.3
-# Агент ставит watch следующим шагом после старта сервера, обычно за десяток секунд; окно ждёт его,
-# чтобы страница не начинала с «агент не слушает», а без watch всё равно открывается и честно это показывает
+# Агент зовёт next следующим шагом после старта сервера, обычно за десяток секунд; окно ждёт его,
+# чтобы страница не начинала с «агент не слушает», а без next всё равно открывается и честно это показывает
 OPEN_WAIT = 30
-# watch трогает watch.alive раз в 0,5 с: чаще проверять незачем
-WATCH_POLL = 0.5
+# next трогает agent.alive раз в 0,5 с: чаще проверять незачем
+LISTEN_POLL = 0.5
 # Сколько раз GET пробует собрать страницу, пока агент дописывает annotations.json: около трёх секунд
 GET_RETRIES = 10
 # Как часто сервер снимает рабочее дерево, пока страница ждёт событий: снимок стоит сотые доли секунды,
@@ -72,8 +76,8 @@ def pending_events(path, cursor, version, keys=()):
     return events
 
 
-def wait_watch(alive, since, timeout):
-    """Ждёт, пока watch тронет watch.alive позже since; True — дождался, False — вышел timeout.
+def wait_agent(alive, since, timeout):
+    """Ждёт, пока next тронет agent.alive позже since; True — дождался, False — вышел timeout.
 
     Файл от прошлого разбора в том же каталоге старше since и не считается."""
     deadline = time.time() + timeout
@@ -83,7 +87,7 @@ def wait_watch(alive, since, timeout):
                 return True
         if time.time() >= deadline:
             return False
-        time.sleep(WATCH_POLL)
+        time.sleep(LISTEN_POLL)
 
 
 def write_reply(path, note_id, text):
@@ -94,11 +98,12 @@ def write_reply(path, note_id, text):
         f.write(json.dumps({"id": note_id, "text": text}, ensure_ascii=False) + "\n")
 
 
-def listening(now, watch_mtime, delivered, posted):
-    """Агент слушает, пока watch.alive свежий и ни один фрагмент не ждёт доставки дольше DELIVER_WAIT."""
-    if watch_mtime is None or now - watch_mtime > WATCH_TTL:
-        return False
-    return not any(i > delivered and now - t > DELIVER_WAIT for i, t in posted.items())
+def listening(now, alive_mtime):
+    """Агент слушает, пока next трогал agent.alive не раньше LISTEN_TTL назад.
+
+    Фрагмент, который ждёт доставки, ещё не значит, что агент не слушает: он отвечает на прошлую пачку,
+    а фрагмент уйдёт со следующим вызовом."""
+    return alive_mtime is not None and now - alive_mtime <= LISTEN_TTL
 
 
 def should_stop(now, started, tabs, bye_at, agent, idle_limit, window_closed=False):
@@ -119,9 +124,9 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
     # Любой сайт в браузере может слать запросы на 127.0.0.1: без токена в адресе сервер не отвечает
     token = secrets.token_urlsafe(16)
     feedback = os.path.join(path, "feedback.jsonl")
-    alive = os.path.join(path, "watch.alive")
+    alive = os.path.join(path, "agent.alive")
     lock = threading.Lock()
-    tabs, posted = {}, {}
+    tabs = {}
     # Процессы окон, которые открыл сервер: закрыты все — страницу закрыли, а не ушли в другую вкладку
     windows = []
     state = {"started": time.time(), "opened_at": 0.0, "bye_at": 0.0, "refreshed": 0.0, "refresh_error": None}
@@ -150,8 +155,10 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
             mtime = os.path.getmtime(alive)
         except OSError:
             mtime = None
-        with lock:
-            return listening(time.time(), mtime, read_delivered(path), dict(posted))
+        # agent.alive от прошлого разбора в том же каталоге не значит, что этого сервера кто-то ждёт
+        if mtime is not None and mtime < state["started"]:
+            mtime = None
+        return listening(time.time(), mtime)
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -235,8 +242,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 record = {"id": count + 1, **{k: note.get(k) for k in fields if note.get(k) is not None}}
                 with open(feedback, "a") as f:
                     f.write(json.dumps(record, ensure_ascii=False) + "\n")
-                posted[record["id"]] = time.time()
-            # Ответ ждёт watch: страница сразу видит, получил ли агент фрагмент
+            # Ответ ждёт next: страница сразу видит, получил ли агент фрагмент
             deadline = time.time() + DELIVER_WAIT
             while read_delivered(path) < record["id"] and time.time() < deadline:
                 time.sleep(0.2)
@@ -245,7 +251,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
 
     # Фоновый процесс пишет вывод в файл блоками: без построчного сброса агент не увидит строк, пока сервер жив
     sys.stdout.reconfigure(line_buffering=True)
-    # SIGTERM до первого файла каталога: без обработчика finally не убрал бы server.url, и watch ждал бы погасший сервер
+    # SIGTERM до первого файла каталога: без обработчика finally не убрал бы server.url, и next ждал бы погасший сервер
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
     url = f"http://127.0.0.1:{srv.server_port}/{token}/"
@@ -259,8 +265,8 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
             if cmd[0] != "xdg-open":
                 windows.append(proc)
 
-    def open_after_watch():
-        wait_watch(alive, state["started"], OPEN_WAIT)
+    def open_after_agent():
+        wait_agent(alive, state["started"], OPEN_WAIT)
         open_page_window(cmd)
 
     def idle():
@@ -292,11 +298,11 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
             ready.write(READY)
             ready.close()
         if cmd:
-            threading.Thread(target=open_after_watch, daemon=True).start()
+            threading.Thread(target=open_after_agent, daemon=True).start()
         threading.Thread(target=idle, daemon=True).start()
         srv.serve_forever()
     finally:
-        # Без server.url watch понимает, что разбор окончен, и выходит
+        # Без server.url next понимает, что разбор окончен, и выходит
         with contextlib.suppress(OSError):
             os.remove(url_file)
 
@@ -351,7 +357,7 @@ def stop(path):
     try:
         urllib.request.urlopen(req, timeout=5).close()
     except OSError:
-        # server.url от сервера, которого убили без finally: watch ждал бы его вечно
+        # server.url от сервера, которого убили без finally: next ждал бы его до таймаута
         with contextlib.suppress(OSError):
             os.remove(url_file)
         raise ValueError("сервер страницы уже погас — server.url от него убран") from None
@@ -363,10 +369,13 @@ def stop(path):
     print("сервер остановлен")
 
 
-# Длинный фрагмент целиком лежит в feedback.jsonl: в уведомлении агенту хватает начала
-WATCH_CODE_LINES = 40
+# Длинный фрагмент целиком лежит в feedback.jsonl: в выводе агенту хватает начала
+NOTE_CODE_LINES = 40
 # Ответ в ветке напоминает агенту его последний ответ в ней: начала хватает, чтобы узнать разговор
-WATCH_REPLY_LINES = 5
+NOTE_REPLY_LINES = 5
+# Сколько next ждёт фрагментов, прежде чем выйти пустым: у Codex вызов шелла ограничен 5 минутами,
+# а висящую дольше команду харнесс убил бы, не дав ей сказать, что делать дальше
+NEXT_WAIT = 240
 
 
 def last_reply(replies, ids):
@@ -375,13 +384,137 @@ def last_reply(replies, ids):
     return texts[-1] if texts else None
 
 
-def send_reply(path, note_id, text):
-    """Ответ агента на фрагмент #note_id: страница показывает его под фрагментом."""
-    write_reply(path, note_id, text)
-    if os.path.exists(os.path.join(path, "server.url")):
-        print(f"ответ на #{note_id} на странице")
+def wants_reply(r):
+    """Фрагмент с комментарием ждёт ответа агента, а просьба о повторном анализе — нет."""
+    return r.get("kind") != "reanalyze" and r.get("text") is not None
+
+
+def note_block(path, r, records):
+    """Блок `◆ agent-diff #N` фрагмента r для агента; records — все фрагменты каталога, для веток."""
+    feedback = os.path.join(path, "feedback.jsonl")
+    lines = (r.get("code") or "").split("\n")
+    where = f"{r.get('side')}:{r.get('start')}" + (f"–{r.get('end')}" if r.get("end") != r.get("start") else "")
+    # Правые строки фрагмента — на снимке, который показывала страница: после правок он новее
+    # разобранного, а левые всегда на базе разбора
+    where += f" · снимок {r['snapshot'][:10]}" if r.get("snapshot") and r.get("side") == "new" else ""
+    thread = r.get("thread")
+    if r.get("kind") == "reanalyze":
+        # Просьба без строк и комментария: агенту хватает её названия
+        out_ = [f"◆ agent-diff #{r['id']} · повторный анализ",
+                "  человек просит разобрать рабочее дерево заново"]
+    elif thread:
+        # Код ветки агент уже видел в её первом фрагменте: вместо кода — его последний ответ в ветке
+        ids = {x["id"] for x in records if x["id"] == thread or x.get("thread") == thread}
+        out_ = [f"◆ agent-diff #{r['id']} · ответ в ветке #{thread} · {r.get('path')} {where}"]
+        answer = last_reply(read_jsonl(path, "replies.jsonl"), ids - {r["id"]})
+        if answer:
+            answer_lines = answer.split("\n")
+            out_.append("  твой последний ответ в ветке:")
+            out_ += [f"  🤖 {line}" for line in answer_lines[:NOTE_REPLY_LINES]]
+            if len(answer_lines) > NOTE_REPLY_LINES:
+                out_.append(f"  🤖 … ещё {len(answer_lines) - NOTE_REPLY_LINES} строк — "
+                            f"в {os.path.join(path, 'replies.jsonl')}")
     else:
-        print(f"ответ на #{note_id} записан, но сервер страницы погас: его покажет страница от нового --serve")
+        out_ = [f"◆ agent-diff #{r['id']} · {r.get('path')} {where}"]
+        out_ += [f"  │ {line}" for line in lines[:NOTE_CODE_LINES]]
+        if len(lines) > NOTE_CODE_LINES:
+            out_.append(f"  │ … ещё {len(lines) - NOTE_CODE_LINES} строк — #{r['id']} в {feedback}")
+    if wants_reply(r):
+        out_.append(f"  комментарий: {r.get('text')}")
+        # Номер ответа — этого блока, а не ветки: ответ встаёт под тем фрагментом, на который отвечает
+        out_.append(f"  ответ — текст в stdin: {TOOL} --reply {path} {r['id']}")
+    return "\n".join(out_)
+
+
+def next_notes(path, wait=NEXT_WAIT):
+    """Ждёт фрагменты, которые агент ещё не получил, печатает их одной пачкой и выходит; доставленное помнит в delivered.
+
+    Пока ждёт, трогает agent.alive: по нему сервер решает, слушает ли агент. Без фрагментов выходит через wait
+    секунд, а когда сервер погас и удалил server.url, — сразу. Ждёт только последний вызов: прежний выходит,
+    и ждущих процессов не становится больше от ответа на старый фрагмент или лишнего --next."""
+    alive = os.path.join(path, "agent.alive")
+    url_file = os.path.join(path, "server.url")
+    owner_file = os.path.join(path, "next.owner")
+    me = secrets.token_hex(8)
+    deadline = time.time() + wait
+    with open(owner_file, "w") as f:
+        f.write(me)
+    while True:
+        with open(alive, "a"):
+            os.utime(alive)
+        # Под замком: прежний вызов, ещё не заметивший нового, не напечатает тот же фрагмент второй раз
+        with open(os.path.join(path, "next.lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with open(owner_file) as f:
+                if f.read() != me:
+                    print("ожидание перешло к новому вызову --next или --reply: этот вышел, звать заново не нужно",
+                          flush=True)
+                    return
+            seen = read_delivered(path)
+            records = read_jsonl(path, "feedback.jsonl")
+            fresh = [r for r in records if r["id"] > seen]
+            if fresh:
+                print("\n".join(note_block(path, r, records) for r in fresh))
+                print(f"ждать следующих: ответ на последний фрагмент ждёт сам, а без строки «ответ — текст в stdin» — "
+                      f"{TOOL} --next {path}", flush=True)
+                with open(os.path.join(path, "delivered"), "w") as f:
+                    f.write(str(fresh[-1]["id"]))
+                return
+        # Фрагменты уже напечатаны: последний комментарий перед закрытием страницы не теряется
+        if not os.path.exists(url_file):
+            print("разбор окончен: страница закрыта", flush=True)
+            return
+        if time.time() >= deadline:
+            if server_gone(url_file):
+                print("разбор окончен: сервер страницы погас без --stop", flush=True)
+            else:
+                print(f"фрагментов нет — ждать дальше: {TOOL} --next {path}", flush=True)
+            return
+        time.sleep(LISTEN_POLL)
+
+
+def server_gone(url_file):
+    """Сервер из server.url не отвечает: его убили без finally, и файл убирается, чтобы next не ждал его вечно."""
+    try:
+        with open(url_file) as f:
+            url = f.read().strip()
+        # Адрес без действия: живой сервер отвечает 404, а погасший не принимает соединение
+        urllib.request.urlopen(url + "ping", timeout=5).close()
+    except urllib.error.HTTPError as e:
+        e.close()
+        return False
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.remove(url_file)
+        return True
+    return False
+
+
+def send_reply(path, note_id, text, wait=NEXT_WAIT):
+    """Ответ агента на фрагмент #note_id: страница показывает его под фрагментом.
+
+    Ответ на последний полученный фрагмент без ответа ждёт следующих, как next: ответ и ожидание — одна
+    команда, и цикл не рвётся оттого, что агент забыл позвать --next."""
+    write_reply(path, note_id, text)
+    if not os.path.exists(os.path.join(path, "server.url")):
+        # Тем же началом, что у next: агент узнаёт конец разбора по одной строке
+        print(f"разбор окончен: сервер страницы погас, ответ на #{note_id} записан — его покажет страница "
+              f"от нового --serve")
+        return
+    print(f"ответ на #{note_id} на странице", flush=True)
+    waiting = unanswered(path)
+    if waiting:
+        print(f"ждут ответа: {', '.join(f'#{i}' for i in waiting)} — ответ на последний ждёт следующих фрагментов")
+        return
+    next_notes(path, wait)
+
+
+def unanswered(path):
+    """Номера фрагментов, которые агент получил и которые ждут его ответа, а он ещё не ответил."""
+    delivered = read_delivered(path)
+    answered = {r["id"] for r in read_jsonl(path, "replies.jsonl")}
+    return [r["id"] for r in read_jsonl(path, "feedback.jsonl")
+            if r["id"] <= delivered and wants_reply(r) and r["id"] not in answered]
 
 
 def open_page(path):
@@ -399,70 +532,10 @@ def open_page(path):
         # server.url от сервера, которого убили без finally, новый сервер перепишет
         code = start(path, True, 0)
         if code == 0:
-            print(f"сервер страницы погас и запущен заново: --watch вышел вместе с ним — поставь Monitor на "
-                  f"{TOOL} --watch {path} заново")
+            print(f"сервер страницы погас и запущен заново: --next вышел вместе с ним — ждать фрагментов: "
+                  f"{TOOL} --next {path}")
         return code
     print(f"страница: {url}" if opened else f"нет ни Chrome, ни xdg-open — откройте адрес вручную: {url}")
     return 0
 
 
-def watch(path):
-    """Печатает фрагменты, которые агент ещё не получил, и ждёт новых; доставленное помнит в delivered.
-
-    Выходит с кодом 0, когда сервер погас и удалил server.url."""
-    feedback = os.path.join(path, "feedback.jsonl")
-    delivered = os.path.join(path, "delivered")
-    alive = os.path.join(path, "watch.alive")
-    url_file = os.path.join(path, "server.url")
-    seen = read_delivered(path)
-    while True:
-        # Сервер по свежести watch.alive решает, слушает ли агент
-        with open(alive, "a"):
-            os.utime(alive)
-        if os.path.exists(feedback):
-            with open(feedback) as f:
-                records = [json.loads(line) for line in f if line.strip()]
-            for r in records:
-                if r["id"] <= seen:
-                    continue
-                lines = (r.get("code") or "").split("\n")
-                where = f"{r.get('side')}:{r.get('start')}" + (f"–{r.get('end')}" if r.get("end") != r.get("start") else "")
-                # Правые строки фрагмента — на снимке, который показывала страница: после правок он новее
-                # разобранного, а левые всегда на базе разбора
-                where += f" · снимок {r['snapshot'][:10]}" if r.get("snapshot") and r.get("side") == "new" else ""
-                thread = r.get("thread")
-                if r.get("kind") == "reanalyze":
-                    # Просьба без строк и комментария: агенту хватает её названия
-                    out_ = [f"◆ agent-diff #{r['id']} · повторный анализ",
-                            "  человек просит разобрать рабочее дерево заново"]
-                    r = {**r, "text": None}
-                elif thread:
-                    # Код ветки агент уже видел в её первом фрагменте: вместо кода — его последний ответ в ветке
-                    ids = {x["id"] for x in records if x["id"] == thread or x.get("thread") == thread}
-                    out_ = [f"◆ agent-diff #{r['id']} · ответ в ветке #{thread} · {r.get('path')} {where}"]
-                    answer = last_reply(read_jsonl(path, "replies.jsonl"), ids - {r["id"]})
-                    if answer:
-                        answer_lines = answer.split("\n")
-                        out_.append("  твой последний ответ в ветке:")
-                        out_ += [f"  🤖 {line}" for line in answer_lines[:WATCH_REPLY_LINES]]
-                        if len(answer_lines) > WATCH_REPLY_LINES:
-                            out_.append(f"  🤖 … ещё {len(answer_lines) - WATCH_REPLY_LINES} строк — "
-                                        f"в {os.path.join(path, 'replies.jsonl')}")
-                else:
-                    out_ = [f"◆ agent-diff #{r['id']} · {r.get('path')} {where}"]
-                    out_ += [f"  │ {line}" for line in lines[:WATCH_CODE_LINES]]
-                    if len(lines) > WATCH_CODE_LINES:
-                        out_.append(f"  │ … ещё {len(lines) - WATCH_CODE_LINES} строк — #{r['id']} в {feedback}")
-                if r.get("text") is not None:
-                    out_.append(f"  комментарий: {r.get('text')}")
-                    # Номер ответа — этого блока, а не ветки: ответ встаёт под тем фрагментом, на который отвечает
-                    out_.append(f"  ответ — текст в stdin: {TOOL} --reply {path} {r['id']}")
-                print("\n".join(out_), flush=True)
-                seen = r["id"]
-                with open(delivered, "w") as f:
-                    f.write(str(seen))
-        # Фрагменты уже напечатаны: последний комментарий перед закрытием страницы не теряется
-        if not os.path.exists(url_file):
-            print("разбор окончен: страница закрыта", flush=True)
-            return
-        time.sleep(0.5)

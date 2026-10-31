@@ -94,6 +94,7 @@ tr.jump td { background: var(--sent) !important; box-shadow: inset 0 0 0 2px var
 .st { display: inline-block; width: 1em; text-align: center; font-weight: 700; }
 .st.ok { color: var(--ok); }
 .st.bad { color: var(--bad); cursor: help; }
+.st.queued { color: var(--muted); cursor: help; }
 .st.spin { width: .85em; height: .85em; vertical-align: -1px; border: 2px solid var(--line);
            border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -457,13 +458,13 @@ const post = (action, body, extra) => fetch(action, {
   method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), ...extra,
 });
 
-// Реплика человека начинается иконкой, она меняется на месте: отправляется → ✓ получил или ✗ не получил
+// Реплика человека начинается иконкой, она меняется на месте: отправляется → ✓ получил или ⏳ в очереди
 function markEntry(s) {
   if (s.state === 'copied') return `${ic('📋')} скопировано для агента — вставьте в терминал: ${esc(s.text)}`;
   const icon = {
     sending: '<span class="st spin" title="отправляется"></span>',
     ok: '<span class="st ok" title="агент получил">✓</span>',
-    late: '<span class="st bad" title="агент пока не получил — дойдёт, когда он снова начнёт слушать">✗</span>',
+    late: '<span class="st queued" title="агент пока не получил — дойдёт, когда он снова начнёт ждать фрагментов">⏳</span>',
     fail: `<span class="st bad" title="сервер не принял комментарий (${esc(s.err)})">✗</span>`,
   }[s.state];
   return `${ic(icon)} ${s.id ? `#${s.id} ` : ''}${esc(s.text)}`;
@@ -540,8 +541,8 @@ function setAgent(msg) {
 }
 
 // Сервер гаснет, когда вкладок нет: alive раз в минуту держит его, а ответ говорит, слушает ли агент.
-// Пока агент не слушает, alive идёт каждые 5 с: страница открывается раньше, чем агент ставит watch,
-// и кнопка оживает сразу, как он начал слушать, а не через минуту
+// Пока агент не слушает или фрагмент ждёт в очереди, alive идёт каждые 5 с: страница открывается раньше,
+// чем агент зовёт --next, и кнопка оживает, а ⏳ сменяется на ✓ сразу, а не через минуту
 async function heartbeat() {
   clearTimeout(heartbeat.t);
   try {
@@ -554,7 +555,14 @@ async function heartbeat() {
   } catch (err) {
     setAgent('Сервер страницы не отвечает: комментарии не дойдут');
   }
-  heartbeat.t = setTimeout(heartbeat, agentOff ? 5000 : 60000);
+  const queued = sent.some(s => s.state === 'late') || (reask && reask.state === 'late');
+  heartbeat.t = setTimeout(heartbeat, agentOff || queued ? 5000 : 60000);
+}
+
+// Фрагмент встал в очередь: alive через 5 с, а не через минуту, сменит ⏳ на ✓, как только агент его получит
+function pollSoon() {
+  clearTimeout(heartbeat.t);
+  heartbeat.t = setTimeout(heartbeat, 5000);
 }
 
 function showToast(text) {
@@ -652,6 +660,7 @@ async function reanalyze() {
     const res = await r.json();
     reask.id = res.id;
     reask.state = res.delivered ? 'ok' : 'late';
+    if (!res.delivered) pollSoon();
   } catch (err) {
     reask.state = 'fail';
     reask.err = err.message;
@@ -781,18 +790,15 @@ async function send() {
   closeAsk();
   window.getSelection().removeAllRanges();
   if (!SERVED) return;
-  // Сервер отвечает, когда watch напечатал фрагмент агенту, но не позже чем через 10 с
+  // Сервер отвечает, когда --next напечатал фрагмент агенту, но не позже чем через 10 с: агент, занятый
+  // ответом на прошлую пачку, получит фрагмент следующим вызовом, а слушает ли он, скажет alive
   try {
     const r = await post('note', note);
     if (!r.ok) throw new Error(r.status);
     const res = await r.json();
     s.id = res.id;
     s.state = res.delivered ? 'ok' : 'late';
-    if (!res.delivered) {
-      setAgent(AGENT_OFF);
-      clearTimeout(heartbeat.t);
-      heartbeat.t = setTimeout(heartbeat, 5000);
-    }
+    if (!res.delivered) pollSoon();
   } catch (err) {
     s.state = 'fail';
     s.err = err.message;

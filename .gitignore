@@ -4,3 +4,5 @@ __pycache__/
 apm_modules/
 apm_modules
 apm.lock.yaml
+# worktree задач /task
+.worktrees/

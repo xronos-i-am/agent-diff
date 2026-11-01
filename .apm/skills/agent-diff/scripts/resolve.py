@@ -160,10 +160,11 @@ def main_checkout_branch():
     return None
 
 
-def resolve_worktree(remote, base):
+def resolve_worktree(base):
     """Рабочее дерево без цели. В основном чекауте — только незакоммиченные правки поверх HEAD.
     В worktree — ещё и его коммиты: от общего предка с веткой основного чекаута, куда worktree
-    вольётся, а если основной чекаут не на ветке — с веткой по умолчанию remote."""
+    вольётся. Основной чекаут не на ветке — отказ: ветка по умолчанию remote вместо цели слияния
+    показала бы чужие коммиты рабочей ветки."""
     git_dir, common_dir = out("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").split("\n")
     head = snapshot()
     if base:
@@ -171,7 +172,10 @@ def resolve_worktree(remote, base):
     elif git_dir == common_dir:
         return out("rev-parse", "HEAD"), head, f"рабочее дерево: HEAD..{head[:10]}", ""
     else:
-        b = main_checkout_branch() or default_branch(remote)
+        b = main_checkout_branch()
+        if not b:
+            sys.exit("agent-diff: основной чекаут не на ветке — не знаю, куда вольётся worktree; "
+                     "укажите --base")
     branch = out("branch", "--show-current") or "HEAD"
     return out("merge-base", b, "HEAD"), head, f"worktree {branch}: {b}...{head[:10]}", ""
 
@@ -190,7 +194,7 @@ def short_target(target):
 def resolve(target, remote, base):
     """База, голова, заголовок карты и описание (пустое, если цель — не MR и не коммит)."""
     if not target:
-        return resolve_worktree(remote or "origin", base)
+        return resolve_worktree(base)
     link = parse_link(target)
     if link and link[0] == "commit":
         return resolve_commit(*link[1:], remote, base)

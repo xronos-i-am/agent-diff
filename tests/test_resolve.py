@@ -350,14 +350,18 @@ class WorkTree(Base):
         old, head, *_ = resolve.resolve(None, None, None)
         self.assertEqual((old, head), (self.main, mine))
 
-    def test_detached_main_checkout_falls_back_to_default_branch(self):
+    def test_detached_main_checkout_refuses_and_asks_for_base(self):
+        # Worktree вливается в ветку основного чекаута: ветка по умолчанию remote дала бы чужие коммиты
         wt = self.add_worktree()
         sh("git", "checkout", "-q", "--detach", self.root)
         mine = commit(wt, "w.txt", "1")
         os.chdir(wt)
-        old, head, title, _ = resolve.resolve(None, None, None)
-        self.assertEqual((old, head), (self.main, mine))
-        self.assertTrue(title.startswith("worktree wt: origin/main..."))
+        msg = self.fails(None, None, None)
+        self.assertIn("не на ветке", msg)
+        self.assertIn("--base", msg)
+        old, head, title, _ = resolve.resolve(None, None, self.root)
+        self.assertEqual((old, head), (self.root, mine))
+        self.assertEqual(title, f"worktree wt: {self.root}...{mine[:10]}")
 
     def test_explicit_base_wins(self):
         commit(self.work, "a.txt", "3")

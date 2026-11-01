@@ -8,9 +8,7 @@ install:
 	apm install -g $(CURDIR)
 
 # После клона и правки своего скилла: ставит apm и lefthook из mise.toml, skill-kit и dev-скиллы,
-# поднимает версию kit в apm.yml и версии проверок в lefthook.yml до последних тегов и ставит хуки.
-# Прежние версии kit ставили хуки через core.hooksPath, а lefthook install пишет туда, куда он
-# указывает, — поэтому он снимается
+# поднимает версию kit в apm.yml и версии проверок в lefthook.yml до последних тегов и ставит хуки
 setup:
 	@command -v mise >/dev/null || { echo "make setup: нет mise — поставьте его: https://mise.jdx.dev/getting-started.html" >&2; exit 1; }
 	mise trust --quiet
@@ -18,7 +16,6 @@ setup:
 	apm install
 	$(KIT)/bump-kit.sh
 	$(KIT)/bump-remotes.sh
-	git config --unset core.hooksPath || true
 	lefthook install
 
 # Тесты лежат вне .apm/skills, поэтому в установленный скилл не попадают

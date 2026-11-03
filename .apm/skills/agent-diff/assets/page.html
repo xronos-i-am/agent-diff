@@ -880,7 +880,7 @@ function build(prev) {
     // Разбор ссылки не меняется, а рабочее дерево — да: заново разбирать есть что только его
     + (SERVED && D.live ? `<button data-a="reanalyze" title="Агент разберёт текущее рабочее дерево заново">Повторный анализ</button>`
                           + `<span id="re-state"></span>` : '')
-    + `<button data-a="clear-feedback" title="Очистить все комментарии и ответы">Очистить комментарии</button>`
+    + `<button data-a="clear-feedback" title="Очистить все комментарии и ответы">🗑️ Очистить комментарии</button>`
     + `<span class="legend muted"><span style="background:var(--moved)">перенесено</span>`
     + `<span style="background:var(--cmt)">🤖 агент</span>`
     + `<span style="background:var(--mine)">выделите строки — 💬 агенту</span>`

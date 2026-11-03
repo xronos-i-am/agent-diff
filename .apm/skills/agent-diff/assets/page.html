@@ -882,7 +882,7 @@ function build(prev) {
                           + `<span id="re-state"></span>` : '')
     + `<button data-a="clear-feedback" title="Очистить все комментарии и ответы">🗑️ Очистить комментарии</button>`
     + `<span class="legend muted"><span style="background:var(--mine)">выделите строки — 💬 агенту</span>`
-    + (D.files.some(f => f.fresh && f.fresh.length) ? `<span style="background:var(--fresh)">не разобрано</span>` : '')
+    + (D.files.some(f => f.fresh && f.fresh.length) ? `<span style="background:var(--fresh)">изменено</span>` : '')
     + `</span><span id="agent-state" hidden></span>`
     + (SERVED ? `<span id="thinking" hidden></span>` : '');
   bar.addEventListener('click', e => {

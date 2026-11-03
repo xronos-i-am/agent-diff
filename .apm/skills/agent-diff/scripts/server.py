@@ -99,6 +99,17 @@ def write_reply(path, note_id, text):
         f.write(json.dumps({"id": note_id, "text": text}, ensure_ascii=False) + "\n")
 
 
+def clear_feedback(path):
+    """Удаляет файлы переписки: feedback.jsonl, replies.jsonl и delivered."""
+    lock_file = os.path.join(path, "next.lock")
+    with contextlib.suppress(OSError):
+        with open(lock_file, "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for name in ("feedback.jsonl", "replies.jsonl", "delivered"):
+                with contextlib.suppress(OSError):
+                    os.remove(os.path.join(path, name))
+
+
 def listening(now, alive_mtime):
     """Агент слушает, пока next трогал agent.alive не раньше LISTEN_TTL назад.
 
@@ -193,10 +204,15 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
         def do_POST(self):
             # application/json с чужого сайта браузер шлёт только после preflight, а на него сервер не отвечает
             action = self.path.removeprefix(f"/{token}/")
-            if action not in ("note", "alive", "bye", "events", "open", "stop") or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            if action not in ("note", "alive", "bye", "events", "open", "stop", "clear_feedback") or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self.reply(404, "нет такого адреса", "text/plain; charset=utf-8")
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             getattr(self, f"post_{action}")(body)
+
+        def post_clear_feedback(self, body):
+            with lock:
+                clear_feedback(path)
+            self.reply(200, "{}", "application/json")
 
         def post_alive(self, body):
             with lock:

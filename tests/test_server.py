@@ -21,7 +21,7 @@ SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent
 sys.path.insert(0, SCRIPTS)
 from page import data_version  # noqa: E402
 from server import (DELIVER_WAIT, EVENTS_WAIT, LISTEN_TTL, NO_AGENT_IDLE, TAB_TTL, WINDOW_IDLE,  # noqa: E402
-                    listening, next_notes, pending_events, should_stop, wait_agent, write_reply)
+                    clear_feedback, listening, next_notes, pending_events, should_stop, wait_agent, write_reply)
 
 NOW = 1_000_000.0
 TOOL = os.path.abspath(os.path.join(SCRIPTS, "agent-diff"))
@@ -103,6 +103,25 @@ class WaitAgentTest(unittest.TestCase):
 
     def test_no_agent_times_out(self):
         self.assertFalse(wait_agent(self.alive, time.time(), 0.5))
+
+
+class ClearFeedbackTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def test_clears_files(self):
+        for name in ("feedback.jsonl", "replies.jsonl", "delivered"):
+            with open(os.path.join(self.dir, name), "w") as f:
+                f.write("data\n")
+        clear_feedback(self.dir)
+        for name in ("feedback.jsonl", "replies.jsonl", "delivered"):
+            self.assertFalse(os.path.exists(os.path.join(self.dir, name)))
+
+    def test_idempotent_when_files_missing(self):
+        clear_feedback(self.dir)
 
 
 class PendingEventsTest(unittest.TestCase):
@@ -243,6 +262,20 @@ class ExchangeTest(unittest.TestCase):
         self.assertIn("◆ agent-diff #1 · a.py new:3\n", out)
         self.assertIn("◆ agent-diff #2 · a.py new:7–9\n", out)
         self.assertEqual(self.post("alive", {"tab": "t1"})["delivered"], 2)
+
+    def test_clear_feedback(self):
+        self.queue({"id": 1, **self.NOTE})
+        with open(os.path.join(self.dir, "delivered"), "w") as f:
+            f.write("1")
+        with open(os.path.join(self.dir, "replies.jsonl"), "w") as f:
+            f.write(json.dumps({"id": 1, "text": "ответ"}) + "\n")
+        self.assertEqual(self.post("alive", {"tab": "t1"})["delivered"], 1)
+        res = self.post("clear_feedback", {})
+        self.assertEqual(res, {})
+        self.assertEqual(self.post("alive", {"tab": "t1"})["delivered"], 0)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "feedback.jsonl")))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "replies.jsonl")))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "delivered")))
 
     def test_next_without_fragments_times_out(self):
         buf = io.StringIO()

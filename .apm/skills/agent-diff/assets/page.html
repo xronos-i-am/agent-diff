@@ -881,9 +881,7 @@ function build(prev) {
     + (SERVED && D.live ? `<button data-a="reanalyze" title="Агент разберёт текущее рабочее дерево заново">🔄 Повторный анализ</button>`
                           + `<span id="re-state"></span>` : '')
     + `<button data-a="clear-feedback" title="Очистить все комментарии и ответы">🗑️ Очистить комментарии</button>`
-    + `<span class="legend muted"><span style="background:var(--moved)">перенесено</span>`
-    + `<span style="background:var(--cmt)">🤖 агент</span>`
-    + `<span style="background:var(--mine)">выделите строки — 💬 агенту</span>`
+    + `<span class="legend muted"><span style="background:var(--mine)">выделите строки — 💬 агенту</span>`
     + (D.files.some(f => f.fresh && f.fresh.length) ? `<span style="background:var(--fresh)">не разобрано</span>` : '')
     + `</span><span id="agent-state" hidden></span>`
     + (SERVED ? `<span id="thinking" hidden></span>` : '');

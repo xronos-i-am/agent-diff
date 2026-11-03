@@ -5,7 +5,9 @@ KIT := apm_modules/xronos-i-am/skill-kit/kit
 
 .PHONY: install setup test release
 install:
-	apm install -g $(CURDIR)
+	@tag=$$(git ls-remote --tags --sort=-v:refname origin 'v*' | sed -n '1s#.*refs/tags/\(v[^^]*\).*#\1#p'); \
+	[ -n "$$tag" ] || { echo "make install: у origin нет тега vX.Y.Z — выпустите версию: make release" >&2; exit 1; }; \
+	cd ~/.apm && apm install -g xronos-i-am/agent-diff#$$tag
 
 # После клона и правки своего скилла: ставит apm и lefthook из mise.toml, skill-kit и dev-скиллы,
 # поднимает версию kit в apm.yml и версии проверок в lefthook.yml до последних тегов и ставит хуки

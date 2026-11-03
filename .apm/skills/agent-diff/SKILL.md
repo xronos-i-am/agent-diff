@@ -1,7 +1,6 @@
 ---
 name: agent-diff
 description: Открывает MR в браузере side-by-side с механикой и комментариями агента к строкам.
-disable-model-invocation: true
 argument-hint: "[ссылка на MR, PR или коммит | A...B | A..B | ключи | что разобрать, словами; пусто — рабочее дерево]"
 ---
 

@@ -318,12 +318,37 @@ class WorkTree(Base):
         _, third, *_ = resolve.resolve(None, None, None)
         self.assertNotEqual(first, third)
 
-    def test_branch_of_main_checkout_is_not_whole_history(self):
-        # В основном чекауте на ветке feature — только незакоммиченное, без коммитов ветки
-        sh("git", "checkout", "-q", "-b", "feature", "upstream/main")
-        commit(self.work, "f.txt", "1")
-        old, head, *_ = resolve.resolve(None, None, None)
-        self.assertEqual(old, head)
+    def test_branch_of_main_checkout_shows_its_commits(self):
+        # В основном чекауте на ветке feature — коммиты ветки от ветки по умолчанию и незакоммиченное
+        sh("git", "checkout", "-q", "-b", "feature", "origin/main")
+        mine = commit(self.work, "f.txt", "1")
+        write(self.work, "f.txt", "2")
+        old, head, title, _ = resolve.resolve(None, None, None)
+        self.assertEqual(old, self.main)
+        self.assertEqual(sh("git", "rev-parse", f"{head}^"), mine)
+        self.assertEqual(title, f"ветка feature: origin/main...{head[:10]}")
+
+    def test_main_checkout_on_default_branch_shows_only_uncommitted(self):
+        # На ветке по умолчанию — только незакоммиченное поверх HEAD
+        commit(self.work, "a.txt", "3")
+        write(self.work, "a.txt", "правка")
+        old, head, title, _ = resolve.resolve(None, None, None)
+        self.assertNotEqual(old, head)
+        self.assertEqual(sh("git", "rev-parse", "HEAD"), old)
+        self.assertEqual(title, f"рабочее дерево: HEAD..{head[:10]}")
+
+    def test_detached_head_shows_only_uncommitted(self):
+        sh("git", "checkout", "-q", "--detach", self.main)
+        write(self.work, "a.txt", "правка")
+        old, head, title, _ = resolve.resolve(None, None, None)
+        self.assertEqual(old, self.main)
+        self.assertEqual(title, f"рабочее дерево: HEAD..{head[:10]}")
+
+    def test_config_base(self):
+        sh("git", "config", "agent-diff.base", self.root)
+        commit(self.work, "a.txt", "3")
+        old, *_ = resolve.resolve(None, None, None)
+        self.assertEqual(old, self.root)
 
     def add_worktree(self):
         wt = self.work + "-wt"

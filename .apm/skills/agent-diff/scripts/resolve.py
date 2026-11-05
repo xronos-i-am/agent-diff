@@ -25,14 +25,24 @@ LINKS = [
 REMOTE_URL = re.compile(r"^(?:[a-z][a-z+]*://)?(?:[^@/]+@)?(?P<host>[^/:]+)(?::\d+)?[:/](?P<path>.+?)(?:\.git)?/?$")
 
 
-def default_branch(remote):
-    r = git("symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD", check=False)
-    if r.returncode == 0:
-        return r.stdout.strip()
+def default_branch(remote=None):
+    target_remote = remote
+    if not target_remote:
+        remotes = out("remote").split()
+        target_remote = "origin" if "origin" in remotes else (remotes[0] if remotes else None)
+    if target_remote:
+        r = git("symbolic-ref", "--short", f"refs/remotes/{target_remote}/HEAD", check=False)
+        if r.returncode == 0:
+            return r.stdout.strip()
+        for name in ("main", "master"):
+            if git("rev-parse", "--verify", "-q", f"{target_remote}/{name}", check=False).returncode == 0:
+                return f"{target_remote}/{name}"
+    if remote:
+        sys.exit(f"agent-diff: не нашёл ветку по умолчанию {remote}; укажите --base")
     for name in ("main", "master"):
-        if git("rev-parse", "--verify", "-q", f"{remote}/{name}", check=False).returncode == 0:
-            return f"{remote}/{name}"
-    sys.exit(f"agent-diff: не нашёл ветку по умолчанию {remote}; укажите --base")
+        if git("rev-parse", "--verify", "-q", name, check=False).returncode == 0:
+            return name
+    return None
 
 
 def parse_link(target):
@@ -161,23 +171,31 @@ def main_checkout_branch():
 
 
 def resolve_worktree(base):
-    """Рабочее дерево без цели. В основном чекауте — только незакоммиченные правки поверх HEAD.
-    В worktree — ещё и его коммиты: от общего предка с веткой основного чекаута, куда worktree
-    вольётся. Основной чекаут не на ветке — отказ: ветка по умолчанию remote вместо цели слияния
-    показала бы чужие коммиты рабочей ветки."""
+    """Рабочее дерево без цели. На ветке по умолчанию (или в отсоединённом HEAD) — только незакоммиченные
+    правки поверх HEAD. На отдельной ветке — все её коммиты от общего предка с веткой по умолчанию
+    и незакоммиченное. В worktree — коммиты от общего предка с веткой основного чекаута."""
     git_dir, common_dir = out("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").split("\n")
     head = snapshot()
+    branch = out("branch", "--show-current")
+    base = base or git("config", "agent-diff.base", check=False).stdout.strip() or None
     if base:
         b = base
-    elif git_dir == common_dir:
-        return out("rev-parse", "HEAD"), head, f"рабочее дерево: HEAD..{head[:10]}", ""
-    else:
+        label = f"worktree {branch or 'HEAD'}" if git_dir != common_dir else (f"ветка {branch}" if branch else "рабочее дерево")
+        return out("merge-base", b, "HEAD"), head, f"{label}: {b}...{head[:10]}", ""
+    if git_dir != common_dir:
         b = main_checkout_branch()
         if not b:
             sys.exit("agent-diff: основной чекаут не на ветке — не знаю, куда вольётся worktree; "
                      "укажите --base")
-    branch = out("branch", "--show-current") or "HEAD"
-    return out("merge-base", b, "HEAD"), head, f"worktree {branch}: {b}...{head[:10]}", ""
+        branch = branch or "HEAD"
+        return out("merge-base", b, "HEAD"), head, f"worktree {branch}: {b}...{head[:10]}", ""
+    def_b = default_branch()
+    rem = def_b.split("/", 1)[0] if def_b and "/" in def_b else ""
+    def_name = def_b[len(rem) + 1:] if rem and def_b.startswith(f"{rem}/") else def_b
+    if not branch or not def_b or branch == def_name:
+        return out("rev-parse", "HEAD"), head, f"рабочее дерево: HEAD..{head[:10]}", ""
+    b = def_b
+    return out("merge-base", b, "HEAD"), head, f"ветка {branch}: {b}...{head[:10]}", ""
 
 
 def short_target(target):

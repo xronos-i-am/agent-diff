@@ -53,8 +53,7 @@ pipx install git+https://github.com/xronos-i-am/agent-diff
 В сессии Claude Code внутри репозитория:
 
 ```
-/agent-diff                       # незакоммиченное; в worktree — ещё и все его коммиты
-/agent-diff все изменения ветки   # все коммиты ветки и незакоммиченное
+/agent-diff                       # все изменения ветки задачи; на основной — только незакоммиченное
 /agent-diff https://gitlab.example.com/group/project/-/merge_requests/123
 ```
 
@@ -79,12 +78,12 @@ pipx install git+https://github.com/xronos-i-am/agent-diff
 Команда `agent-diff` из раздела [«Установка»](#установка) работает без агента. Сначала укажите, что сравнивать:
 
 ```bash
-agent-diff                      # незакоммиченные правки; в worktree — ещё и его коммиты
+agent-diff                      # все изменения ветки задачи; на основной — только незакоммиченное
 agent-diff https://github.com/owner/repo/pull/6                           # PR GitHub
 agent-diff https://gitlab.example.com/group/project/-/merge_requests/123  # MR GitLab
 agent-diff https://github.com/owner/repo/commit/<sha>                    # коммит
 agent-diff main...feature       # любой диапазон
-agent-diff --base master        # коммиты ветки от общего предка с master и незакоммиченное
+agent-diff --base master        # коммиты ветки от master (или git config agent-diff.base)
 ```
 
 Команда печатает в терминал карту изменений: какие файлы переименованы или скопированы, где код только перенесён, где поменялось лишь форматирование, какие файлы удалены и какие остаются читать. С `--html` она вдобавок откроет страницу с side-by-side диффом:

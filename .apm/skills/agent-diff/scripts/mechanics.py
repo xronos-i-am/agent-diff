@@ -37,8 +37,8 @@ class Entry:
         return self.path
 
 
-def entries(old, head, renames):
-    raw = git(*DIFF, "-z", "--name-status", f"-M{renames}%", old, head).stdout.split("\0")
+def entries(root, old, head, renames):
+    raw = git(root, *DIFF, "-z", "--name-status", f"-M{renames}%", old, head).stdout.split("\0")
     result, i = [], 0
     while i < len(raw) and raw[i]:
         st = raw[i]
@@ -52,7 +52,7 @@ def entries(old, head, renames):
             i += 2
 
     by_new = {e.path: e for e in result}
-    raw = git(*DIFF, "-z", "--numstat", f"-M{renames}%", old, head).stdout.split("\0")
+    raw = git(root, *DIFF, "-z", "--numstat", f"-M{renames}%", old, head).stdout.split("\0")
     i = 0
     while i < len(raw) and raw[i]:
         add, dele, path = raw[i].split("\t", 2)
@@ -71,10 +71,10 @@ def entries(old, head, renames):
     return result
 
 
-def moved_lines(old, head, renames, by_old, by_new):
+def moved_lines(root, old, head, renames, by_old, by_new):
     """Строки, которые git пометил как перенесённые, с файлом и номером строки."""
     args = [a for c in MOVED_COLORS for a in ("-c", c)]
-    text = git(*args, *DIFF, "--color=always", "--color-moved=blocks",
+    text = git(root, *args, *DIFF, "--color=always", "--color-moved=blocks",
                "--color-moved-ws=allow-indentation-change", "--ws-error-highlight=none",
                f"-M{renames}%", old, head).stdout
     olds, news = [], []
@@ -136,23 +136,23 @@ def blocks(olds, news, min_lines):
     return pairs
 
 
-def whitespace_only(e, old, head):
-    return git(*DIFF, "--quiet", "-w", "--ignore-blank-lines",
+def whitespace_only(root, e, old, head):
+    return git(root, *DIFF, "--quiet", "-w", "--ignore-blank-lines",
                f"{old}:{e.old}", f"{head}:{e.new}", check=False).returncode == 0
 
 
-def formatting_only(e, old, head, tmp):
+def formatting_only(root, e, old, head, tmp):
     a = os.path.join(tmp, "a", os.path.basename(e.old))
     b = os.path.join(tmp, "b", os.path.basename(e.new))
     for path, rev, name in ((a, old, e.old), (b, head, e.new)):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:
-            f.write(git("cat-file", "blob", f"{rev}:{name}", text=False).stdout)
+            f.write(git(root, "cat-file", "blob", f"{rev}:{name}", text=False).stdout)
     r = subprocess.run(["difft", "--check-only", "--exit-code", a, b], capture_output=True)
     return r.returncode == 0
 
 
-def classify(items, old, head, has_difft):
+def classify(root, items, old, head, has_difft):
     groups = defaultdict(list)
     with tempfile.TemporaryDirectory() as tmp:
         for e in items:
@@ -168,9 +168,9 @@ def classify(items, old, head, has_difft):
                 groups["deleted"].append(e)
             elif e.status == "A" or changed == 0:
                 groups["read"].append(e)
-            elif whitespace_only(e, old, head):
+            elif whitespace_only(root, e, old, head):
                 groups["whitespace"].append(e)
-            elif has_difft and formatting_only(e, old, head, tmp):
+            elif has_difft and formatting_only(root, e, old, head, tmp):
                 groups["formatting"].append(e)
             else:
                 groups["read"].append(e)

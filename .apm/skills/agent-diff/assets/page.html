@@ -200,7 +200,8 @@ function movedTitle(side, path, n) {
 // Раскрытие скрытых строк: страница держит патч файла ханками и дописывает в них контекст из f.lines.
 // Строки вне ханков в обеих версиях одинаковы, поэтому текста новой версии хватает обеим сторонам.
 const EXPAND_STEP = 20;
-const HUNK_HEAD = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/;
+// Флаг s: хвост заголовка — строка файла, и точка должна пройти одиночный \r в ней
+const HUNK_HEAD = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/s;
 
 function parsePatch(patch) {
   const head = [], hunks = [];
@@ -305,7 +306,8 @@ function drawDiff(i, el) {
     return;
   }
   f.view = f.view || f.patch;
-  const ui = new Diff2HtmlUI(el, f.view, {
+  // Diff2Html режет патч и по \r: обломки строки сбили бы номера, и комментарий агента встал бы не на свою строку
+  const ui = new Diff2HtmlUI(el, f.view.replaceAll('\r', '␍'), {
     outputFormat: 'side-by-side', drawFileList: false, matching: 'lines', diffStyle: 'word',
     highlight: true, colorScheme: 'auto', fileContentToggle: false, stickyFileHeaders: false,
   });

@@ -16,6 +16,7 @@ import resolve  # noqa: E402
 
 FAKE_CLI = """#!/bin/sh
 echo "$(basename "$0") $*" >> "$FAKE_LOG"
+pwd -P > "$FAKE_LOG.cwd"
 cat "$FAKE_DIR/$(basename "$0").json" 2>/dev/null || exit 1
 """
 
@@ -94,15 +95,10 @@ class Base(unittest.TestCase):
         sh("git", "remote", "add", "upstream", "https://github.com/corp/app.git", cwd=self.work)
         sh("git", "remote", "add", "gl", "git@gitlab.example.com:grp/sub/app.git", cwd=self.work)
         sh("git", "fetch", "-q", "--all", cwd=self.work)
-        self.cwd = os.getcwd()
-        os.chdir(self.work)
         os.makedirs(os.environ["FAKE_DIR"], exist_ok=True)
         for name in os.listdir(os.environ["FAKE_DIR"]):
             os.remove(os.path.join(os.environ["FAKE_DIR"], name))
         open(os.environ["FAKE_LOG"], "w").close()
-
-    def tearDown(self):
-        os.chdir(self.cwd)
 
     def cli_answers(self, name, data):
         with open(os.path.join(os.environ["FAKE_DIR"], f"{name}.json"), "w") as f:
@@ -112,10 +108,10 @@ class Base(unittest.TestCase):
         with open(os.environ["FAKE_LOG"]) as f:
             return f.read().splitlines()
 
-    def fails(self, *args):
-        with self.assertRaises(SystemExit) as e:
-            resolve.resolve(*args)
-        return str(e.exception.code)
+    def fails(self, *args, root=None):
+        with self.assertRaises(resolve.GitError) as e:
+            resolve.resolve(root or self.work, *args)
+        return str(e.exception)
 
 
 class ParseLink(unittest.TestCase):
@@ -164,63 +160,71 @@ class ParseLink(unittest.TestCase):
 class PullRequest(Base):
     def test_link_picks_remote_of_repository_not_origin(self):
         self.cli_answers("gh", {"baseRefName": "main", "title": "Фича", "body": "Описание"})
-        old, head, title, desc = resolve.resolve("https://github.com/corp/app/pull/6/files", None, None)
+        old, head, title, desc = resolve.resolve(self.work, "https://github.com/corp/app/pull/6/files", None, None)
         self.assertEqual((old, head), (self.main, self.feature))
         self.assertEqual(title, "PR #6 corp/app: upstream/main...refs/pr/6")
         self.assertEqual(desc, "Фича\n\nОписание")
         self.assertEqual(self.cli_calls(), ["gh pr view 6 -R github.com/corp/app --json baseRefName,title,body"])
 
     def test_path_case_does_not_matter(self):
-        old, head, *_ = resolve.resolve("https://github.com/Corp/App/pull/6", None, None)
+        old, head, *_ = resolve.resolve(self.work, "https://github.com/Corp/App/pull/6", None, None)
         self.assertEqual(head, self.feature)
 
     def test_base_comes_from_pr_target_branch(self):
         self.cli_answers("gh", {"baseRefName": "release", "title": "В релиз", "body": None})
-        old, head, title, desc = resolve.resolve("https://github.com/corp/app/pull/8", None, None)
+        old, head, title, desc = resolve.resolve(self.work, "https://github.com/corp/app/pull/8", None, None)
         self.assertEqual((old, head), (self.release, self.pr8))
         self.assertEqual(title, "PR #8 corp/app: upstream/release...refs/pr/8")
         self.assertEqual(desc, "В релиз")
 
     def test_without_cli_base_is_default_branch_and_no_description(self):
         with mock.patch.object(resolve.shutil, "which", return_value=None):
-            old, head, title, desc = resolve.resolve("https://github.com/corp/app/pull/6", None, None)
+            old, head, title, desc = resolve.resolve(self.work, "https://github.com/corp/app/pull/6", None, None)
         self.assertEqual((old, head, desc), (self.main, self.feature, ""))
         self.assertEqual(self.cli_calls(), [])
 
     def test_failing_cli_is_like_no_cli(self):
-        old, head, title, desc = resolve.resolve("https://github.com/corp/app/pull/6", None, None)
+        old, head, title, desc = resolve.resolve(self.work, "https://github.com/corp/app/pull/6", None, None)
         self.assertEqual((old, desc), (self.main, ""))
 
     def test_explicit_base_wins(self):
         self.cli_answers("gh", {"baseRefName": "release", "title": "", "body": ""})
-        old, *_ = resolve.resolve("https://github.com/corp/app/pull/6", None, self.root)
+        old, *_ = resolve.resolve(self.work, "https://github.com/corp/app/pull/6", None, self.root)
         self.assertEqual(old, self.root)
 
     def test_explicit_remote_wins(self):
-        _, head, title, _ = resolve.resolve("https://github.com/other/app/pull/6", "upstream", None)
+        _, head, title, _ = resolve.resolve(self.work, "https://github.com/other/app/pull/6", "upstream", None)
         self.assertEqual(head, self.feature)
         self.assertTrue(title.startswith("PR #6 other/app: upstream/"))
 
     def test_stale_base_is_fetched(self):
-        sh("git", "update-ref", "refs/remotes/upstream/main", self.root)
-        old, *_ = resolve.resolve("https://github.com/corp/app/pull/6", None, None)
+        sh("git", "update-ref", "refs/remotes/upstream/main", self.root, cwd=self.work)
+        old, *_ = resolve.resolve(self.work, "https://github.com/corp/app/pull/6", None, None)
         self.assertEqual(old, self.main)
-        self.assertEqual(sh("git", "rev-parse", "upstream/main"), self.main)
+        self.assertEqual(sh("git", "rev-parse", "upstream/main", cwd=self.work), self.main)
 
     def test_link_to_other_repository_names_it(self):
         msg = self.fails("https://github.com/other/repo/pull/1", None, None)
-        self.assertEqual(msg, "agent-diff: в репозитории нет remote для github.com/other/repo; "
+        self.assertEqual(msg, "в репозитории нет remote для github.com/other/repo; "
                               "запустите в клоне github.com/other/repo или укажите --remote")
 
     def test_number_asks_for_link(self):
         msg = self.fails("6", "upstream", None)
-        self.assertEqual(msg, "agent-diff: номер 6 не называет репозиторий; дайте ссылку на MR или PR")
+        self.assertEqual(msg, "номер 6 не называет репозиторий; дайте ссылку на MR или PR")
+
+
+    def test_cli_runs_in_repository_not_in_current_directory(self):
+        self.cli_answers("gh", {"baseRefName": "main", "title": "PR", "body": ""})
+        resolve.resolve(self.work, "https://github.com/corp/app/pull/6", None, None)
+        with open(os.environ["FAKE_LOG"] + ".cwd") as f:
+            self.assertEqual(f.read().strip(), os.path.realpath(self.work))
 
 
 class MergeRequest(Base):
     def test_link_with_nested_groups(self):
         self.cli_answers("glab", {"target_branch": "main", "title": "MR", "description": "Текст"})
         old, head, title, desc = resolve.resolve(
+            self.work,
             "https://gitlab.example.com/grp/sub/app/-/merge_requests/7/diffs", None, None)
         self.assertEqual((old, head), (self.main, self.feature))
         self.assertEqual(title, "MR !7 grp/sub/app: gl/main...refs/mr/7")
@@ -230,7 +234,7 @@ class MergeRequest(Base):
 
 class Commit(Base):
     def test_local_commit_against_parent(self):
-        old, head, title, desc = resolve.resolve(f"https://github.com/corp/app/commit/{self.main[:7]}", None, None)
+        old, head, title, desc = resolve.resolve(self.work, f"https://github.com/corp/app/commit/{self.main[:7]}", None, None)
         self.assertEqual((old, head), (self.root, self.main))
         self.assertEqual(title, f"Коммит {self.main[:10]} corp/app: {self.main[:10]}^..{self.main[:10]}")
         self.assertEqual(desc, "a.txt: 2\n\nтело a.txt")
@@ -238,15 +242,15 @@ class Commit(Base):
     def test_missing_commit_is_fetched_from_remote_of_repository(self):
         # feature есть только в refs/pull/6/head хостинга: ни в ветках, ни в клоне его нет
         sh("git", "config", "uploadpack.allowAnySHA1InWant", "true", cwd=self.hub)
-        old, head, *_ = resolve.resolve(f"https://github.com/corp/app/pull/6/commits/{self.feature}", None, None)
+        old, head, *_ = resolve.resolve(self.work, f"https://github.com/corp/app/pull/6/commits/{self.feature}", None, None)
         self.assertEqual((old, head), (self.feature1, self.feature))
 
     def test_missing_short_hash_asks_for_full(self):
         msg = self.fails(f"https://github.com/corp/app/commit/{self.feature[:7]}", None, None)
-        self.assertEqual(msg, f"agent-diff: нет коммита {self.feature[:7]} ни локально, ни в upstream; дайте полный хеш")
+        self.assertEqual(msg, f"нет коммита {self.feature[:7]} ни локально, ни в upstream; дайте полный хеш")
 
     def test_explicit_base(self):
-        old, head, title, _ = resolve.resolve(f"https://github.com/corp/app/commit/{self.main}", None, self.root)
+        old, head, title, _ = resolve.resolve(self.work, f"https://github.com/corp/app/commit/{self.main}", None, self.root)
         self.assertEqual((old, head), (self.root, self.main))
 
     def test_root_commit_needs_base(self):
@@ -254,21 +258,21 @@ class Commit(Base):
         self.assertIn("нет родителя; укажите --base", msg)
 
     def test_gitlab_commit(self):
-        old, head, title, _ = resolve.resolve(f"https://gitlab.example.com/grp/sub/app/-/commit/{self.main}", None, None)
+        old, head, title, _ = resolve.resolve(self.work, f"https://gitlab.example.com/grp/sub/app/-/commit/{self.main}", None, None)
         self.assertEqual((old, head), (self.root, self.main))
         self.assertIn(" grp/sub/app: ", title)
 
 
 class Range(Base):
     def test_ranges(self):
-        self.assertEqual(resolve.resolve(f"{self.release}...{self.main}", None, None),
+        self.assertEqual(resolve.resolve(self.work, f"{self.release}...{self.main}", None, None),
                          (self.root, self.main, f"{self.release}...{self.main}", ""))
-        self.assertEqual(resolve.resolve(f"{self.root}..{self.main}", None, None),
+        self.assertEqual(resolve.resolve(self.work, f"{self.root}..{self.main}", None, None),
                          (self.root, self.main, f"{self.root}..{self.main}", ""))
 
     def test_branch_asks_for_link_or_range(self):
         msg = self.fails("origin/release", None, None)
-        self.assertEqual(msg, "agent-diff: origin/release — не ссылка и не диапазон; дайте ссылку на MR, PR или коммит, "
+        self.assertEqual(msg, "origin/release — не ссылка и не диапазон; дайте ссылку на MR, PR или коммит, "
                               "диапазон A...B или запустите без цели")
 
 
@@ -277,120 +281,117 @@ def write(repo, name, text):
         f.write(text)
 
 
-def tree(rev):
-    return sh("git", "ls-tree", "-r", "--name-only", rev).split("\n")
+def tree(repo, rev):
+    return sh("git", "ls-tree", "-r", "--name-only", rev, cwd=repo).split("\n")
 
 
 class WorkTree(Base):
     """Без цели: в основном чекауте клона work — незакоммиченные правки, в worktree — ещё и его коммиты."""
 
     def test_clean_checkout_has_no_changes(self):
-        old, head, title, _ = resolve.resolve(None, None, None)
+        old, head, title, _ = resolve.resolve(self.work, None, None, None)
         self.assertEqual((old, head), (self.main, self.main))
 
     def test_snapshot_takes_index_unstaged_and_untracked_but_not_ignored(self):
         write(self.work, ".gitignore", "*.log\n")
         write(self.work, "staged.txt", "1")
-        sh("git", "add", "staged.txt")
+        sh("git", "add", "staged.txt", cwd=self.work)
         write(self.work, "a.txt", "правка")
         write(self.work, "new.txt", "1")
         write(self.work, "debug.log", "1")
-        status = sh("git", "status", "--porcelain")
-        old, head, title, _ = resolve.resolve(None, None, None)
+        status = sh("git", "status", "--porcelain", cwd=self.work)
+        old, head, title, _ = resolve.resolve(self.work, None, None, None)
         self.assertEqual(old, self.main)
-        self.assertEqual(sh("git", "rev-parse", f"{head}^"), self.main)
-        self.assertEqual(sorted(tree(head)), [".gitignore", "a.txt", "new.txt", "staged.txt"])
-        self.assertEqual(sh("git", "show", f"{head}:a.txt"), "правка")
+        self.assertEqual(sh("git", "rev-parse", f"{head}^", cwd=self.work), self.main)
+        self.assertEqual(sorted(tree(self.work, head)), [".gitignore", "a.txt", "new.txt", "staged.txt"])
+        self.assertEqual(sh("git", "show", f"{head}:a.txt", cwd=self.work), "правка")
         self.assertEqual(title, f"рабочее дерево: HEAD..{head[:10]}")
         # Настоящий индекс и рабочее дерево остались как были
-        self.assertEqual(sh("git", "status", "--porcelain"), status)
+        self.assertEqual(sh("git", "status", "--porcelain", cwd=self.work), status)
 
     def test_same_tree_gives_same_snapshot(self):
         # Сервер по хешу снимка узнаёт, что рабочее дерево изменилось: время снимка в хеш не входит
         write(self.work, "a.txt", "правка")
-        _, first, *_ = resolve.resolve(None, None, None)
+        _, first, *_ = resolve.resolve(self.work, None, None, None)
         # Второй снимок — будто позже: git берёт текущее время из этих переменных
         later = "@2000000000 +0000"
         with mock.patch.dict(os.environ, {"GIT_AUTHOR_DATE": later, "GIT_COMMITTER_DATE": later}):
-            _, second, *_ = resolve.resolve(None, None, None)
+            _, second, *_ = resolve.resolve(self.work, None, None, None)
         self.assertEqual(first, second)
         write(self.work, "a.txt", "ещё правка")
-        _, third, *_ = resolve.resolve(None, None, None)
+        _, third, *_ = resolve.resolve(self.work, None, None, None)
         self.assertNotEqual(first, third)
 
     def test_branch_of_main_checkout_shows_its_commits(self):
         # В основном чекауте на ветке feature — коммиты ветки от ветки по умолчанию и незакоммиченное
-        sh("git", "checkout", "-q", "-b", "feature", "origin/main")
+        sh("git", "checkout", "-q", "-b", "feature", "origin/main", cwd=self.work)
         mine = commit(self.work, "f.txt", "1")
         write(self.work, "f.txt", "2")
-        old, head, title, _ = resolve.resolve(None, None, None)
+        old, head, title, _ = resolve.resolve(self.work, None, None, None)
         self.assertEqual(old, self.main)
-        self.assertEqual(sh("git", "rev-parse", f"{head}^"), mine)
+        self.assertEqual(sh("git", "rev-parse", f"{head}^", cwd=self.work), mine)
         self.assertEqual(title, f"ветка feature: origin/main...{head[:10]}")
 
     def test_main_checkout_on_default_branch_shows_only_uncommitted(self):
         # На ветке по умолчанию — только незакоммиченное поверх HEAD
         commit(self.work, "a.txt", "3")
         write(self.work, "a.txt", "правка")
-        old, head, title, _ = resolve.resolve(None, None, None)
+        old, head, title, _ = resolve.resolve(self.work, None, None, None)
         self.assertNotEqual(old, head)
-        self.assertEqual(sh("git", "rev-parse", "HEAD"), old)
+        self.assertEqual(sh("git", "rev-parse", "HEAD", cwd=self.work), old)
         self.assertEqual(title, f"рабочее дерево: HEAD..{head[:10]}")
 
     def test_detached_head_shows_only_uncommitted(self):
-        sh("git", "checkout", "-q", "--detach", self.main)
+        sh("git", "checkout", "-q", "--detach", self.main, cwd=self.work)
         write(self.work, "a.txt", "правка")
-        old, head, title, _ = resolve.resolve(None, None, None)
+        old, head, title, _ = resolve.resolve(self.work, None, None, None)
         self.assertEqual(old, self.main)
         self.assertEqual(title, f"рабочее дерево: HEAD..{head[:10]}")
 
     def test_config_base(self):
-        sh("git", "config", "agent-diff.base", self.root)
+        sh("git", "config", "agent-diff.base", self.root, cwd=self.work)
         commit(self.work, "a.txt", "3")
-        old, *_ = resolve.resolve(None, None, None)
+        old, *_ = resolve.resolve(self.work, None, None, None)
         self.assertEqual(old, self.root)
 
     def add_worktree(self):
-        wt = self.work + "-wt"
-        sh("git", "worktree", "add", "-q", "-b", "wt", wt)
-        return wt
+        worktree = self.work + "-wt"
+        sh("git", "worktree", "add", "-q", "-b", "wt", worktree, cwd=self.work)
+        return worktree
 
     def test_worktree_from_merge_base_with_branch_of_main_checkout(self):
         # Невыпушенный коммит main — база worktree, а не чужой коммит в его диффе
         local = commit(self.work, "a.txt", "локально")
-        wt = self.add_worktree()
-        mine = commit(wt, "w.txt", "1")
+        worktree = self.add_worktree()
+        mine = commit(worktree, "w.txt", "1")
         commit(self.work, "a.txt", "после worktree")
-        write(wt, "w.txt", "2")
-        os.chdir(wt)
-        old, head, title, _ = resolve.resolve(None, None, None)
+        write(worktree, "w.txt", "2")
+        old, head, title, _ = resolve.resolve(worktree, None, None, None)
         self.assertEqual(old, local)
-        self.assertEqual(sh("git", "rev-parse", f"{head}^"), mine)
+        self.assertEqual(sh("git", "rev-parse", f"{head}^", cwd=worktree), mine)
         self.assertEqual(title, f"worktree wt: main...{head[:10]}")
 
     def test_clean_worktree_shows_its_commits(self):
-        wt = self.add_worktree()
-        mine = commit(wt, "w.txt", "1")
-        os.chdir(wt)
-        old, head, *_ = resolve.resolve(None, None, None)
+        worktree = self.add_worktree()
+        mine = commit(worktree, "w.txt", "1")
+        old, head, *_ = resolve.resolve(worktree, None, None, None)
         self.assertEqual((old, head), (self.main, mine))
 
     def test_detached_main_checkout_refuses_and_asks_for_base(self):
         # Worktree вливается в ветку основного чекаута: ветка по умолчанию remote дала бы чужие коммиты
-        wt = self.add_worktree()
-        sh("git", "checkout", "-q", "--detach", self.root)
-        mine = commit(wt, "w.txt", "1")
-        os.chdir(wt)
-        msg = self.fails(None, None, None)
+        worktree = self.add_worktree()
+        sh("git", "checkout", "-q", "--detach", self.root, cwd=self.work)
+        mine = commit(worktree, "w.txt", "1")
+        msg = self.fails(None, None, None, root=worktree)
         self.assertIn("не на ветке", msg)
         self.assertIn("--base", msg)
-        old, head, title, _ = resolve.resolve(None, None, self.root)
+        old, head, title, _ = resolve.resolve(worktree, None, None, self.root)
         self.assertEqual((old, head), (self.root, mine))
         self.assertEqual(title, f"worktree wt: {self.root}...{mine[:10]}")
 
     def test_explicit_base_wins(self):
         commit(self.work, "a.txt", "3")
-        old, *_ = resolve.resolve(None, None, self.root)
+        old, *_ = resolve.resolve(self.work, None, None, self.root)
         self.assertEqual(old, self.root)
 
 

@@ -11,7 +11,7 @@ from unittest import mock
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts"))
-from gitcmd import DIFF, git  # noqa: E402
+from gitcmd import DIFF, GitError, git  # noqa: E402
 from patch import hunk_lines, numbered, parse_diff  # noqa: E402
 
 PATCH = """diff --git a/a.py b/a.py
@@ -102,13 +102,22 @@ class ParseDiff(unittest.TestCase):
         for name, content in files.items():
             with open(os.path.join(self.repo, name), "w") as f:
                 f.write(content)
-        git("-C", self.repo, "add", "-A")
-        git("-C", self.repo, "commit", "-q", "--allow-empty", "-m", "c")
-        return git("-C", self.repo, "rev-parse", "HEAD").stdout.strip()
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "c")
+        return git(self.repo, "rev-parse", "HEAD").stdout.strip()
 
     def diff(self, before, after, *args):
         old, new = self.commit(before), self.commit(after)
-        return parse_diff(git("-C", self.repo, *DIFF, *args, old, new).stdout)
+        return parse_diff(git(self.repo, *DIFF, *args, old, new).stdout)
+
+    def test_git_failure_is_exception_with_command_and_stderr(self):
+        with self.assertRaises(GitError) as e:
+            git(self.repo, "rev-parse", "--verify", "нет-такой")
+        self.assertIn("git rev-parse --verify нет-такой\n", str(e.exception))
+        self.assertIn("fatal:", str(e.exception))
+
+    def test_failure_without_check_is_exit_code(self):
+        self.assertNotEqual(git(self.repo, "rev-parse", "--verify", "нет-такой", check=False).returncode, 0)
 
     def test_deleted_line_like_file_header_stays_in_hunk(self):
         body = [f"line{n}\n" for n in range(1, 8)]
@@ -123,7 +132,7 @@ class ParseDiff(unittest.TestCase):
         body = ["a\n", "\n", "b\n", *[f"line{n}\n" for n in range(9)], "c\n", "d\n", "\n", "e\n"]
         after = ["A\n", *body[1:-1], "E\n"]
         old, new = self.commit({"a.txt": "".join(body)}), self.commit({"a.txt": "".join(after)})
-        text = git("-C", self.repo, "-c", "diff.suppressBlankEmpty=true", *DIFF, old, new).stdout
+        text = git(self.repo, "-c", "diff.suppressBlankEmpty=true", *DIFF, old, new).stdout
         (f,) = parse_diff(text)
         self.assertEqual([h.old_start for h in f.hunks], [1, 13])
         self.assertEqual([(s.sign, s.old_no, s.new_no) for s in f.hunks[0].lines if not s.text],
@@ -150,7 +159,7 @@ class ParseDiff(unittest.TestCase):
         before = self.commit({"gone.txt": "a\n"})
         os.remove(os.path.join(self.repo, "gone.txt"))
         after = self.commit({"born.txt": "b\n"})
-        files = parse_diff(git("-C", self.repo, *DIFF, before, after).stdout)
+        files = parse_diff(git(self.repo, *DIFF, before, after).stdout)
         self.assertEqual([(f.old, f.new) for f in files], [(None, "born.txt"), ("gone.txt", None)])
 
     def test_rename_keeps_both_paths(self):
@@ -158,7 +167,7 @@ class ParseDiff(unittest.TestCase):
         before = self.commit({"old.txt": lines})
         os.remove(os.path.join(self.repo, "old.txt"))
         after = self.commit({"new.txt": lines + "tail\n"})
-        (f,) = parse_diff(git("-C", self.repo, *DIFF, "-M50%", before, after).stdout)
+        (f,) = parse_diff(git(self.repo, *DIFF, "-M50%", before, after).stdout)
         self.assertEqual((f.old, f.new), ("old.txt", "new.txt"))
 
     def test_no_newline_marker_does_not_end_hunk(self):
@@ -170,7 +179,7 @@ class ParseDiff(unittest.TestCase):
 
     def test_color_is_kept_only_in_raw(self):
         old, new = self.commit({"a.txt": "a\n"}), self.commit({"a.txt": "b\n"})
-        text = git("-C", self.repo, *DIFF, "--color=always", old, new).stdout
+        text = git(self.repo, *DIFF, "--color=always", old, new).stdout
         (f,) = parse_diff(text, color=True)
         self.assertEqual(f.new, "a.txt")
         (removed, added) = f.hunks[0].lines[:2]

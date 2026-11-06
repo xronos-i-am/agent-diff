@@ -134,12 +134,9 @@ class LiveTest(unittest.TestCase):
         self.write("a.py", "".join(f"line{n}\n" for n in range(1, 11)))
         sh("git", "add", "a.py", cwd=self.repo)
         sh("git", "commit", "-q", "-m", "a", cwd=self.repo)
-        self.cwd = os.getcwd()
-        os.chdir(self.repo)
         self.dir = os.path.join(self.tmp, "review")
 
     def tearDown(self):
-        os.chdir(self.cwd)
         self.env.stop()
         shutil.rmtree(self.tmp)
 
@@ -274,6 +271,14 @@ class LiveTest(unittest.TestCase):
            cwd=self.repo)
         self.write("a.py", self.lines("line1 FIX2"))
         self.assertFalse(live.refresh(self.dir))
+
+    def test_refresh_does_not_touch_process_directory(self):
+        # Каталог общий у всех потоков сервера
+        self.write("a.py", self.lines("line1 FIX"))
+        self.prepare()
+        self.write("a.py", self.lines("line1 FIX2"))
+        with mock.patch.object(os, "chdir", side_effect=AssertionError("chdir")):
+            self.assertTrue(live.refresh(self.dir))
 
     def test_file_keys_change_only_with_file(self):
         self.write("a.py", self.lines("line1 FIX"))

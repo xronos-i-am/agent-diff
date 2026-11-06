@@ -153,7 +153,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
         try:
             live.refresh(path)
             state["refresh_error"] = None
-        except (Exception, SystemExit) as e:
+        except Exception as e:
             # Ошибка повторяется на каждом снимке: агенту хватает её первого раза
             if str(e) != state["refresh_error"]:
                 state["refresh_error"] = str(e)

@@ -46,7 +46,7 @@ def interdiff(cfg, frm, to):
         return {}
     key = (cfg["root"], frm, to)
     if key not in _interdiffs:
-        r = git("-C", cfg["root"], *DIFF, "-U0", f"-M{cfg['renames']}%", frm, to, check=False)
+        r = git(cfg["root"], *DIFF, "-U0", f"-M{cfg['renames']}%", frm, to, check=False)
         # Снимка уже нет в репозитории — строки остаются, где были
         parsed = parse_diff(r.stdout) if r.returncode == 0 else []
         files = {f.path: [(h.old_start, h.old_count, h.new_start, h.new_count) for h in f.hunks]
@@ -86,23 +86,17 @@ def refresh(path):
         return False
     cur = load(path, m["head"])
     shown = cur["head"] if cur else m["head"]
-    # Разбор цели и механика зовут git в текущем каталоге. Каталог общий у всех потоков сервера:
-    # остальные его запросы ходят только по абсолютным путям и git -C
-    cwd = os.getcwd()
-    os.chdir(cfg["root"])
-    try:
-        old, head, title, _ = resolve(None, cfg["remote"], cfg["base"])
-        if head == shown:
-            return False
-        target = os.path.join(path, LIVE)
-        if head == m["head"]:
-            os.remove(target)
-            return True
-        items = entries(old, head, cfg["renames"])
-        olds, news, pairs, groups, card = analyze(title, old, head, items, cfg["renames"], cfg["min_lines"])
-        data, _, _ = map_data(title, old, head, items, groups, olds, news, pairs, card, cfg["renames"])
-    finally:
-        os.chdir(cwd)
+    root = cfg["root"]
+    old, head, title, _ = resolve(root, None, cfg["remote"], cfg["base"])
+    if head == shown:
+        return False
+    target = os.path.join(path, LIVE)
+    if head == m["head"]:
+        os.remove(target)
+        return True
+    items = entries(root, old, head, cfg["renames"])
+    olds, news, pairs, groups, card = analyze(root, title, old, head, items, cfg["renames"], cfg["min_lines"])
+    data, _, _ = map_data(root, title, old, head, items, groups, olds, news, pairs, card, cfg["renames"])
     data["analyzed"] = m["head"]
     data["live"] = cfg
     # Страница читает файл, пока сервер его пишет: она видит или прежний, или новый целиком

@@ -1,6 +1,8 @@
 """Дифф файла для страницы и агента: смена одного отступа — контекст, кроме файлов, где отступ — синтаксис;
 и правила аннотации проекта, которые находит --prepare."""
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -16,13 +18,15 @@ SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent
 sys.path.insert(0, SCRIPTS)
 import mechanics  # noqa: E402
 import prepare  # noqa: E402
+from patch import side_lines  # noqa: E402
+from resolve import resolve  # noqa: E402
 
 BEFORE = ["def run", "  if ready", "    first_step", "    second_step", "  end", "end"]
 AFTER = ["def run", "  first_step", "  second_step_changed", "end"]
 
 
-def sh(*args):
-    return subprocess.run(args, check=True, capture_output=True, text=True).stdout.strip()
+def sh(*args, cwd=None):
+    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
 class PatchFor(unittest.TestCase):
@@ -35,25 +39,23 @@ class PatchFor(unittest.TestCase):
             "GIT_COMMITTER_EMAIL": "t@t",
         })
         cls.env.start()
-        cls.cwd = os.getcwd()
-        sh("git", "init", "-q", "-b", "main", cls.tmp + "/repo")
-        os.chdir(cls.tmp + "/repo")
+        cls.repo = cls.tmp + "/repo"
+        sh("git", "init", "-q", "-b", "main", cls.repo)
         for rows, msg in ((BEFORE, "base"), (AFTER, "head")):
             for name in ("run.rb", "run.py"):
-                with open(name, "w") as f:
+                with open(os.path.join(cls.repo, name), "w") as f:
                     f.write("\n".join(rows) + "\n")
-            sh("git", "add", "-A")
-            sh("git", "commit", "-q", "-m", msg)
-        cls.items = {e.path: e for e in mechanics.entries("HEAD~", "HEAD", 30)}
+            sh("git", "add", "-A", cwd=cls.repo)
+            sh("git", "commit", "-q", "-m", msg, cwd=cls.repo)
+        cls.items = {e.path: e for e in mechanics.entries(cls.repo, "HEAD~", "HEAD", 30)}
 
     @classmethod
     def tearDownClass(cls):
-        os.chdir(cls.cwd)
         cls.env.stop()
         shutil.rmtree(cls.tmp)
 
     def changed(self, path):
-        patch = prepare.patch_for(self.items[path], "HEAD~", "HEAD", 30)
+        patch = prepare.patch_for(self.repo, self.items[path], "HEAD~", "HEAD", 30)
         return [line for line in patch.split("\n")[4:] if line.startswith(("+", "-"))]
 
     def test_reindented_lines_are_context(self):
@@ -107,6 +109,123 @@ class ProjectRules(unittest.TestCase):
         out, data = self.prepare()
         self.assertNotIn("правила проекта:", out)
         self.assertIsNone(data["rules"])
+
+
+class RepoCase(unittest.TestCase):
+    """Настоящий git во временном репозитории; текущий каталог теста — чужой для него."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="agent-diff-test-")
+        self.addCleanup(shutil.rmtree, self.tmp)
+        patcher = mock.patch.dict(os.environ, {
+            "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@t",
+        })
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.repo = os.path.realpath(os.path.join(self.tmp, "repo"))
+        sh("git", "init", "-q", "-b", "main", self.repo)
+
+    def commit(self, name, content):
+        with open(os.path.join(self.repo, name), "wb") as f:
+            f.write(content)
+        sh("git", "add", "-A", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "c", cwd=self.repo)
+
+    def change(self, before=b"one\n", after=b"two\n"):
+        """Файл a.txt двумя коммитами: разбирается диапазоном HEAD~..HEAD."""
+        self.commit("a.txt", before)
+        self.commit("a.txt", after)
+
+    def file_of(self, before, after):
+        """Файл разбора из данных страницы: коммит before → after."""
+        self.change(before, after)
+        return self.analysis("HEAD~..HEAD")["files"][0]
+
+    def analysis(self, target):
+        old, head, title, _ = resolve(self.repo, target, None, None)
+        items = mechanics.entries(self.repo, old, head, 30)
+        olds, news, pairs, groups, card = prepare.analyze(self.repo, title, old, head, items, 30, 3)
+        return prepare.map_data(self.repo, title, old, head, items, groups, olds, news, pairs, card, 30)[0]
+
+
+class Decoding(RepoCase):
+    """Файлы не в UTF-8 и не со строками Unix: разбор не падает, а номера строк остаются на месте."""
+
+    def test_latin1_file(self):
+        f = self.file_of("café\n".encode("latin-1"), "cafés\n".encode("latin-1"))
+        self.assertEqual(f["lines"], ["caf\ufffds"])
+        self.assertIn("-caf\ufffd\n", f["patch"])
+
+    def test_lone_cr_stays_inside_line(self):
+        row = "X\r  a\r- b\r+ c\r  d"
+        f = self.file_of(b"one\ntwo\nthree\n", f"one\n{row}\nTWO\nthree\n".encode())
+        self.assertEqual(f["lines"], ["one", row, "TWO", "three"])
+        self.assertIn(f"+{row}\n", f["patch"])
+        self.assertEqual(side_lines(f["patch"]), {"old": {1, 2, 3}, "new": {1, 2, 3, 4}})
+
+    def test_crlf_is_unix_line_end(self):
+        f = self.file_of(b"one\r\ntwo\r\n", b"one\r\nTWO\r\n")
+        self.assertEqual(f["lines"], ["one", "TWO"])
+        self.assertNotIn("\r", f["patch"])
+        self.assertEqual(side_lines(f["patch"]), {"old": {1, 2}, "new": {1, 2}})
+
+
+class Analysis(RepoCase):
+    def test_card_is_returned_not_printed(self):
+        self.change()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            data = self.analysis("HEAD~..HEAD")
+        self.assertEqual(buf.getvalue(), "")
+        self.assertTrue(data["card"].startswith("HEAD~..HEAD\n"))
+        self.assertIn("ОСТАЛЬНОЕ — читать (1)\n  a.txt  +1 −1\n", data["card"])
+
+    def test_repo_name_is_of_root_not_of_current_directory(self):
+        self.change()
+        self.assertEqual(self.analysis("HEAD~..HEAD")["repo"], "repo")
+
+
+class Command(RepoCase):
+    """Запуск команды: где разрешается каталог разбора и как выглядит отказ."""
+
+    def tool(self, *args, cwd):
+        return subprocess.run([sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), *args], cwd=cwd,
+                              capture_output=True, text=True)
+
+    def test_relative_prepare_dir_is_from_current_directory(self):
+        self.change()
+        sub = os.path.join(self.repo, "sub")
+        os.makedirs(sub)
+        r = self.tool("HEAD~..HEAD", "--prepare", "out", cwd=sub)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(os.path.exists(os.path.join(sub, "out", "map.json")))
+
+    def test_read_diff_lines_are_counted_by_lf_only(self):
+        self.change(after=b"one\rtwo\rthree\n")
+        r = self.tool("HEAD~..HEAD", "--prepare", os.path.join(self.tmp, "out"), cwd=self.repo)
+        with open(os.path.join(self.tmp, "out", "read.diff"), "rb") as f:
+            want = f.read().count(b"\n") + 1
+        self.assertIn(f"read.diff, строк: {want}\n", r.stdout)
+
+    def test_git_failure_is_message_without_traceback(self):
+        self.commit("a.txt", b"one\n")
+        r = self.tool("нет-такой..HEAD", cwd=self.repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertTrue(r.stderr.startswith("agent-diff: git rev-parse нет-такой\n"), r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_outside_repository(self):
+        r = self.tool(cwd=self.tmp)
+        self.assertEqual(r.returncode, 1)
+        self.assertTrue(r.stderr.startswith("agent-diff: git rev-parse --show-toplevel\n"), r.stderr)
+
+    def test_target_error_is_message(self):
+        self.commit("a.txt", b"one\n")
+        r = self.tool("6", cwd=self.repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr.strip(), "agent-diff: номер 6 не называет репозиторий; дайте ссылку на MR или PR")
 
 
 if __name__ == "__main__":

@@ -62,10 +62,8 @@ class Base(unittest.TestCase):
         cls.env.start()
         cls.repo = os.path.join(cls.tmp, "repo")
         sh("git", "init", "-q", "-b", "main", cls.repo)
-        cls.cwd = os.getcwd()
-        os.chdir(cls.repo)
 
-        cls.write({
+        Base.write(cls.repo, {
             "same.txt": lines("неизменное содержимое", "вторая строка файла", "третья строка файла"),
             "old_name.py": lines(*[f"line_number_{i} = {i}" for i in range(10)]),
             "removed.txt": lines("этот файл удаляют целиком", "без замены"),
@@ -79,14 +77,14 @@ class Base(unittest.TestCase):
             "nest.py": lines("def wrapper():", "    pass"),
             "заметки.txt": lines("было"),
         })
-        sh("git", "add", "-A")
-        sh("git", "commit", "-q", "-m", "base")
-        cls.base = sh("git", "rev-parse", "HEAD")
+        sh("git", "add", "-A", cwd=cls.repo)
+        sh("git", "commit", "-q", "-m", "base", cwd=cls.repo)
+        cls.base = sh("git", "rev-parse", "HEAD", cwd=cls.repo)
 
-        os.rename("same.txt", "renamed.txt")
-        os.rename("old_name.py", "new_name.py")
-        os.remove("removed.txt")
-        cls.write({
+        os.rename(os.path.join(cls.repo, "same.txt"), os.path.join(cls.repo, "renamed.txt"))
+        os.rename(os.path.join(cls.repo, "old_name.py"), os.path.join(cls.repo, "new_name.py"))
+        os.remove(os.path.join(cls.repo, "removed.txt"))
+        Base.write(cls.repo, {
             "new_name.py": lines(*[f"line_number_{i} = {i}" for i in range(9)], "line_number_9 = 99"),
             "added.txt": lines("совсем новый файл"),
             "logic.py": lines("LIMIT = 20", "def check(x):", "    return x <= LIMIT"),
@@ -99,26 +97,25 @@ class Base(unittest.TestCase):
             "nest.py": lines("def wrapper():", *[f"    {x}" for x in INDENTED]),
             "заметки.txt": lines("стало"),
         })
-        sh("git", "add", "-A")
-        sh("git", "commit", "-q", "-m", "head")
-        cls.head = sh("git", "rev-parse", "HEAD")
+        sh("git", "add", "-A", cwd=cls.repo)
+        sh("git", "commit", "-q", "-m", "head", cwd=cls.repo)
+        cls.head = sh("git", "rev-parse", "HEAD", cwd=cls.repo)
 
-        cls.items = mechanics.entries(cls.base, cls.head, 30)
+        cls.items = mechanics.entries(cls.repo, cls.base, cls.head, 30)
         cls.by_path = {e.path: e for e in cls.items}
         by_old = {e.old: e for e in cls.items if e.old}
         by_new = {e.new: e for e in cls.items if e.new}
-        cls.olds, cls.news = mechanics.moved_lines(cls.base, cls.head, 30, by_old, by_new)
+        cls.olds, cls.news = mechanics.moved_lines(cls.repo, cls.base, cls.head, 30, by_old, by_new)
 
     @classmethod
     def tearDownClass(cls):
-        os.chdir(cls.cwd)
         cls.env.stop()
         shutil.rmtree(cls.tmp)
 
-    @classmethod
-    def write(cls, files):
+    @staticmethod
+    def write(repo, files):
         for name, content in files.items():
-            with open(name, "wb" if isinstance(content, bytes) else "w") as f:
+            with open(os.path.join(repo, name), "wb" if isinstance(content, bytes) else "w") as f:
                 f.write(content)
 
 
@@ -188,19 +185,16 @@ class MovedAwkwardLines(unittest.TestCase):
         self.env.start()
         self.repo = os.path.join(self.tmp, "repo")
         sh("git", "init", "-q", "-b", "main", self.repo)
-        self.cwd = os.getcwd()
-        os.chdir(self.repo)
 
     def tearDown(self):
-        os.chdir(self.cwd)
         self.env.stop()
         shutil.rmtree(self.tmp)
 
     def commit(self, files):
-        Base.write(files)
-        sh("git", "add", "-A")
-        sh("git", "commit", "-q", "-m", "c")
-        return sh("git", "rev-parse", "HEAD")
+        Base.write(self.repo, files)
+        sh("git", "add", "-A", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "c", cwd=self.repo)
+        return sh("git", "rev-parse", "HEAD", cwd=self.repo)
 
     def moved(self, source, target):
         """Блок BLOCK едет из файла source в файл target: файлы по путям и группы механики."""
@@ -208,9 +202,9 @@ class MovedAwkwardLines(unittest.TestCase):
                             target: lines("only_line_of_target")})
         head = self.commit({source: lines("start_of_source_file", "end_of_source_file"),
                             target: lines("only_line_of_target", *BLOCK)})
-        items = mechanics.entries(base, head, 30)
-        mechanics.moved_lines(base, head, 30, {e.old: e for e in items}, {e.new: e for e in items})
-        return {e.path: e for e in items}, mechanics.classify(items, base, head, False)
+        items = mechanics.entries(self.repo, base, head, 30)
+        mechanics.moved_lines(self.repo, base, head, 30, {e.old: e for e in items}, {e.new: e for e in items})
+        return {e.path: e for e in items}, mechanics.classify(self.repo, items, base, head, False)
 
     def test_file_with_space_in_path_is_moved(self):
         items, groups = self.moved("my file.txt", "their file.txt")
@@ -228,8 +222,8 @@ class MovedAwkwardLines(unittest.TestCase):
         block = ["-- first_moved_line_here", *BLOCK[:3]]
         base = self.commit({"a.txt": lines("start_of_a", *block, "end_of_a"), "b.txt": lines("only_b")})
         head = self.commit({"a.txt": lines("start_of_a", "end_of_a"), "b.txt": lines("only_b", *block)})
-        items = mechanics.entries(base, head, 30)
-        olds, _ = mechanics.moved_lines(base, head, 30, {e.old: e for e in items}, {e.new: e for e in items})
+        items = mechanics.entries(self.repo, base, head, 30)
+        olds, _ = mechanics.moved_lines(self.repo, base, head, 30, {e.old: e for e in items}, {e.new: e for e in items})
         self.assertEqual([(p, n) for p, n, _ in olds], [("a.txt", n) for n in range(2, 6)])
 
 
@@ -263,7 +257,7 @@ class Blocks(unittest.TestCase):
 class Classify(Base):
     def groups(self, has_difft):
         return {k: sorted(e.path for e in es) for k, es in
-                mechanics.classify(self.items, self.base, self.head, has_difft).items() if es}
+                mechanics.classify(self.repo, self.items, self.base, self.head, has_difft).items() if es}
 
     def test_without_difft(self):
         self.assertEqual(self.groups(False), {
@@ -285,12 +279,12 @@ class Classify(Base):
     def test_deleted_file_moved_elsewhere_is_moved(self):
         e = mechanics.Entry("D", "gone.py", None, None)
         e.dele = e.moved_del = 4
-        groups = mechanics.classify([e], self.base, self.head, False)
+        groups = mechanics.classify(self.repo, [e], self.base, self.head, False)
         self.assertEqual(groups["moved"], [e])
 
     def test_added_empty_file_is_read(self):
         e = mechanics.Entry("A", None, "empty.txt", None)
-        self.assertEqual(mechanics.classify([e], self.base, self.head, False)["read"], [e])
+        self.assertEqual(mechanics.classify(self.repo, [e], self.base, self.head, False)["read"], [e])
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ import os
 
 from gitcmd import DIFF, git
 from mechanics import entries
-from patch import HUNK, side_lines
+from patch import parse_diff, side_lines
 from prepare import LIVE, analyze, map_data
 from resolve import resolve
 
@@ -46,17 +46,11 @@ def interdiff(cfg, frm, to):
         return {}
     key = (cfg["root"], frm, to)
     if key not in _interdiffs:
-        files, path = {}, None
         r = git("-C", cfg["root"], *DIFF, "-U0", f"-M{cfg['renames']}%", frm, to, check=False)
         # Снимка уже нет в репозитории — строки остаются, где были
-        for line in (r.stdout if r.returncode == 0 else "").split("\n"):
-            if line.startswith("--- "):
-                path = line[6:] if line.startswith("--- a/") else None
-            elif line.startswith("+++ "):
-                path = line[6:] if line.startswith("+++ b/") else path
-            elif (m := HUNK.match(line)) and path:
-                files.setdefault(path, []).append(
-                    (int(m[1]), int(m[2] or 1), int(m[3]), int(m[4] or 1)))
+        parsed = parse_diff(r.stdout) if r.returncode == 0 else []
+        files = {f.path: [(h.old_start, h.old_count, h.new_start, h.new_count) for h in f.hunks]
+                 for f in parsed if f.hunks}
         _interdiffs[key] = files
     return _interdiffs[key]
 

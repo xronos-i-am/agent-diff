@@ -1,10 +1,11 @@
-"""Запуск git: пути без кавычек в выводе, дифф без внешних программ, ошибка — выход с сообщением."""
+"""Запуск git: пути без кавычек в выводе, дифф без внешних программ и с префиксами a/ и b/ при любых
+настройках человека, ошибка — выход с сообщением."""
 
 import subprocess
 import sys
 
 GIT = ["git", "-c", "core.quotepath=false"]
-DIFF = ["diff", "--no-ext-diff", "--no-textconv"]
+DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]
 
 
 def git(*args, check=True, text=True, env=None):

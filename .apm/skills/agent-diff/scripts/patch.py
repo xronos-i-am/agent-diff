@@ -1,35 +1,109 @@
-"""Строки патча с номерами в старой и новой версии файла."""
+"""Чтение вывода git diff: файлы с путями, их ханки и строки с номерами в старой и новой версии."""
 
 import re
+from collections import namedtuple
 
 # Начало и число строк ханка в старой и новой версии; без числа строк в ханке одна строка
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
+ESCAPE = re.compile(rb'\\([0-3][0-7]{2}|[abtnvfr"\\])')
+ESCAPES = {b"a": b"\a", b"b": b"\b", b"t": b"\t", b"n": b"\n", b"v": b"\v", b"f": b"\f", b"r": b"\r",
+           b'"': b'"', b"\\": b"\\"}
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+# Строка ханка: знак (- + пробел или h у служебной), номера в старой и новой версии, текст со знаком
+# без цвета и исходная строка
+Line = namedtuple("Line", "sign old_no new_no text raw")
+Hunk = namedtuple("Hunk", "old_start old_count new_start new_count header lines")
+
+
+def unquote(path):
+    """Путь в кавычках git — с экранированием как в C: восьмеричные коды — байты имени в UTF-8."""
+    if len(path) < 2 or not (path.startswith('"') and path.endswith('"')):
+        return path
+    decoded = ESCAPE.sub(lambda m: ESCAPES.get(m[1]) or bytes([int(m[1], 8)]), path[1:-1].encode())
+    return decoded.decode(errors="replace")
+
+
+def header_path(line):
+    """Путь из строки --- или +++ без префикса a/ или b/; у /dev/null пути нет. Git дописывает tab
+    к имени с пробелом, и в кавычки он не входит."""
+    name = unquote(line[4:].removesuffix("\t"))
+    return None if name == "/dev/null" else name[2:]
+
+
+class FilePatch:
+    """Патч одного файла в выводе git diff. Пути берутся из строк --- и +++: у файла без ханков их нет."""
+
+    def __init__(self):
+        self.old = self.new = None
+        self.headers = []
+        self.hunks = []
+
+    @property
+    def path(self):
+        return self.new or self.old
+
+
+def parse_diff(text, color=False):
+    """Файлы вывода git diff. Конец ханка — по счётчикам заголовка @@: внутри него строка `--- x`
+    остаётся удалённой строкой, а не заголовком файла. color — вывод с --color: структура читается
+    без цвета, а цвет остаётся в Line.raw. Без него escape-коды — часть текста файла."""
+    files = []
+    file = hunk = None
+    ol = nl = left_old = left_new = 0
+    for raw in text.split("\n"):
+        line = ANSI.sub("", raw) if color else raw
+        if left_old > 0 or left_new > 0:
+            # Пустая строка без пробела — контекст при diff.suppressBlankEmpty
+            sign = line[:1] or " "
+            if sign == "-":
+                hunk.lines.append(Line("-", ol, None, line, raw))
+                ol += 1
+                left_old -= 1
+            elif sign == "+":
+                hunk.lines.append(Line("+", None, nl, line, raw))
+                nl += 1
+                left_new -= 1
+            elif sign == " ":
+                hunk.lines.append(Line(" ", ol, nl, line, raw))
+                ol += 1
+                nl += 1
+                left_old -= 1
+                left_new -= 1
+            else:
+                hunk.lines.append(Line("h", None, None, line, raw))
+            continue
+        if file is None or line.startswith("diff --git "):
+            file, hunk = FilePatch(), None
+            files.append(file)
+        m = HUNK.match(line)
+        if m:
+            left_old, left_new = int(m[2] or 1), int(m[4] or 1)
+            ol, nl = int(m[1]), int(m[3])
+            hunk = Hunk(ol, left_old, nl, left_new, line, [])
+            file.hunks.append(hunk)
+        elif hunk:
+            hunk.lines.append(Line("h", None, None, line, raw))
+        else:
+            file.headers.append(line)
+            if line.startswith("--- "):
+                file.old = header_path(line)
+            elif line.startswith("+++ "):
+                file.new = header_path(line)
+    return files
+
 
 def hunk_lines(patch):
     """Строки патча с номерами: (знак, номер в старой версии, номер в новой, текст)."""
-    ol = nl = 0
-    in_hunk = False
-    for line in patch.split("\n"):
-        m = HUNK.match(line)
-        if m:
-            ol, nl, in_hunk = int(m[1]), int(m[3]), True
-            yield "@", None, None, line
-        elif line.startswith("diff --git "):
-            in_hunk = False
+    for file in parse_diff(patch):
+        for line in file.headers:
             yield "h", None, None, line
-        elif not in_hunk or not line or line[0] not in "-+ ":
-            yield "h", None, None, line
-        elif line[0] == "-":
-            yield "-", ol, None, line
-            ol += 1
-        elif line[0] == "+":
-            yield "+", None, nl, line
-            nl += 1
-        else:
-            yield " ", ol, nl, line
-            ol += 1
-            nl += 1
+        for hunk in file.hunks:
+            yield "@", None, None, hunk.header
+            for line in hunk.lines:
+                yield line.sign, line.old_no, line.new_no, line.text
 
 
 def side_lines(patch):

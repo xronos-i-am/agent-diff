@@ -55,6 +55,69 @@ class RemapTest(unittest.TestCase):
         self.assertEqual(live.fresh([(2, 0, 3, 1), (8, 1, 9, 3), (12, 1, 14, 0)]), [3, 9, 10, 11])
 
 
+class InterdiffTest(unittest.TestCase):
+    """Ханки между двумя коммитами настоящего git по путям нового снимка."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="agent-diff-live-")
+        self.env = mock.patch.dict(os.environ, {
+            "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@t",
+        })
+        self.env.start()
+        self.repo = os.path.join(self.tmp, "repo")
+        sh("git", "init", "-q", "-b", "main", self.repo)
+
+    def tearDown(self):
+        self.env.stop()
+        shutil.rmtree(self.tmp)
+
+    def commit(self, files):
+        for name, text in files.items():
+            path = os.path.join(self.repo, name)
+            if text is None:
+                os.remove(path)
+            else:
+                with open(path, "w") as f:
+                    f.write(text)
+        sh("git", "add", "-A", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "c", cwd=self.repo)
+        return sh("git", "rev-parse", "HEAD", cwd=self.repo)
+
+    def interdiff(self, before, after):
+        return live.interdiff({"root": self.repo, "renames": 50}, self.commit(before), self.commit(after))
+
+    def test_deleted_line_like_file_header_keeps_next_hunks(self):
+        body = "".join(f"line{n}\n" for n in range(1, 8))
+        got = self.interdiff({"a.txt": f"-- x\n{body}last\n"}, {"a.txt": f"{body}LAST\n"})
+        self.assertEqual(got, {"a.txt": [(1, 1, 0, 0), (9, 1, 8, 1)]})
+
+    def test_path_with_space(self):
+        got = self.interdiff({"my file.txt": "a\n"}, {"my file.txt": "b\n"})
+        self.assertEqual(got, {"my file.txt": [(1, 1, 1, 1)]})
+
+    def test_quoted_path(self):
+        name = 'tab\tname.txt'
+        self.assertEqual(self.interdiff({name: "a\n"}, {name: "b\n"}), {name: [(1, 1, 1, 1)]})
+
+    def test_user_diff_prefix_does_not_change_paths(self):
+        sh("git", "config", "diff.noprefix", "true", cwd=self.repo)
+        self.assertEqual(self.interdiff({"a.txt": "a\n"}, {"a.txt": "b\n"}), {"a.txt": [(1, 1, 1, 1)]})
+
+    def test_renamed_file_is_under_new_path(self):
+        text = "".join(f"line{n}\n" for n in range(9))
+        got = self.interdiff({"old.txt": text}, {"old.txt": None, "new.txt": text + "tail\n"})
+        self.assertEqual(got, {"new.txt": [(9, 0, 10, 1)]})
+
+    def test_deleted_file_is_under_old_path(self):
+        got = self.interdiff({"keep.txt": "k\n", "gone.txt": "a\n"}, {"gone.txt": None})
+        self.assertEqual(got, {"gone.txt": [(1, 1, 0, 0)]})
+
+    def test_missing_snapshot_has_no_hunks(self):
+        self.assertEqual(live.interdiff({"root": self.repo, "renames": 50}, "0" * 40, "1" * 40), {})
+
+
 class LiveTest(unittest.TestCase):
     """Разбор рабочего дерева, после которого правят файл: страница видит правку без нового анализа."""
 

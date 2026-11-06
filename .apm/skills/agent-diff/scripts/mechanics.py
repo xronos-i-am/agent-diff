@@ -7,9 +7,8 @@ import tempfile
 from collections import defaultdict
 
 from gitcmd import DIFF, git
-from patch import HUNK
+from patch import parse_diff
 
-ANSI = re.compile(r"\x1b\[[0-9;]*m")
 LEAD = re.compile(r"^\x1b\[([0-9;]*)m")
 OLD_MOVED, NEW_MOVED = "35", "36"
 MOVED_COLORS = [
@@ -72,12 +71,6 @@ def entries(old, head, renames):
     return result
 
 
-def unquote(path):
-    if path.startswith('"') and path.endswith('"'):
-        return path[1:-1]
-    return path
-
-
 def moved_lines(old, head, renames, by_old, by_new):
     """Строки, которые git пометил как перенесённые, с файлом и номером строки."""
     args = [a for c in MOVED_COLORS for a in ("-c", c)]
@@ -85,45 +78,19 @@ def moved_lines(old, head, renames, by_old, by_new):
                "--color-moved-ws=allow-indentation-change", "--ws-error-highlight=none",
                f"-M{renames}%", old, head).stdout
     olds, news = [], []
-    a_path = b_path = None
-    in_hunk = False
-    ol = nl = 0
-    for raw in text.split("\n"):
-        line = ANSI.sub("", raw)
-        if line.startswith("diff --git "):
-            in_hunk = False
-            continue
-        if not in_hunk:
-            if line.startswith("--- "):
-                a_path = None if line == "--- /dev/null" else unquote(line[4:])[2:]
-            elif line.startswith("+++ "):
-                b_path = None if line == "+++ /dev/null" else unquote(line[4:])[2:]
-            elif line.startswith("@@ "):
-                in_hunk = True
-        if line.startswith("@@ "):
-            m = HUNK.match(line)
-            ol, nl = int(m[1]), int(m[3])
-            in_hunk = True
-            continue
-        if not in_hunk or not line:
-            continue
-        lead = LEAD.match(raw)
-        code = lead[1] if lead else ""
-        if line[0] == "-":
-            if code == OLD_MOVED:
-                olds.append((a_path, ol, line[1:].strip()))
-                if a_path in by_old:
-                    by_old[a_path].moved_del += 1
-            ol += 1
-        elif line[0] == "+":
-            if code == NEW_MOVED:
-                news.append((b_path, nl, line[1:].strip()))
-                if b_path in by_new:
-                    by_new[b_path].moved_add += 1
-            nl += 1
-        elif line[0] == " ":
-            ol += 1
-            nl += 1
+    for file in parse_diff(text, color=True):
+        for hunk in file.hunks:
+            for line in hunk.lines:
+                lead = LEAD.match(line.raw)
+                code = lead[1] if lead else ""
+                if line.sign == "-" and code == OLD_MOVED:
+                    olds.append((file.old, line.old_no, line.text[1:].strip()))
+                    if file.old in by_old:
+                        by_old[file.old].moved_del += 1
+                elif line.sign == "+" and code == NEW_MOVED:
+                    news.append((file.new, line.new_no, line.text[1:].strip()))
+                    if file.new in by_new:
+                        by_new[file.new].moved_add += 1
     return olds, news
 
 

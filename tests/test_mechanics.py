@@ -175,6 +175,64 @@ class MovedLines(Base):
         self.assertIn(("host.py", 2, 4, "nest.py", 2, 4, 3), pairs)
 
 
+class MovedAwkwardLines(unittest.TestCase):
+    """Перенос в файлах, чей вывод git выглядит не как обычно: пути и строки ханка."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="agent-diff-test-")
+        self.env = mock.patch.dict(os.environ, {
+            "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@t",
+        })
+        self.env.start()
+        self.repo = os.path.join(self.tmp, "repo")
+        sh("git", "init", "-q", "-b", "main", self.repo)
+        self.cwd = os.getcwd()
+        os.chdir(self.repo)
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        self.env.stop()
+        shutil.rmtree(self.tmp)
+
+    def commit(self, files):
+        Base.write(files)
+        sh("git", "add", "-A")
+        sh("git", "commit", "-q", "-m", "c")
+        return sh("git", "rev-parse", "HEAD")
+
+    def moved(self, source, target):
+        """Блок BLOCK едет из файла source в файл target: файлы по путям и группы механики."""
+        base = self.commit({source: lines("start_of_source_file", *BLOCK, "end_of_source_file"),
+                            target: lines("only_line_of_target")})
+        head = self.commit({source: lines("start_of_source_file", "end_of_source_file"),
+                            target: lines("only_line_of_target", *BLOCK)})
+        items = mechanics.entries(base, head, 30)
+        mechanics.moved_lines(base, head, 30, {e.old: e for e in items}, {e.new: e for e in items})
+        return {e.path: e for e in items}, mechanics.classify(items, base, head, False)
+
+    def test_file_with_space_in_path_is_moved(self):
+        items, groups = self.moved("my file.txt", "their file.txt")
+        self.assertEqual(items["my file.txt"].moved_del, len(BLOCK))
+        self.assertEqual(items["their file.txt"].moved_add, len(BLOCK))
+        self.assertEqual(sorted(e.path for e in groups["moved"]), ["my file.txt", "their file.txt"])
+
+    def test_file_with_quoted_path_is_moved(self):
+        name = 'tab\tname "q".txt'
+        items, groups = self.moved(name, "target.txt")
+        self.assertEqual(items[name].moved_del, len(BLOCK))
+        self.assertEqual(sorted(e.path for e in groups["moved"]), sorted([name, "target.txt"]))
+
+    def test_line_like_file_header_stays_in_hunk(self):
+        block = ["-- first_moved_line_here", *BLOCK[:3]]
+        base = self.commit({"a.txt": lines("start_of_a", *block, "end_of_a"), "b.txt": lines("only_b")})
+        head = self.commit({"a.txt": lines("start_of_a", "end_of_a"), "b.txt": lines("only_b", *block)})
+        items = mechanics.entries(base, head, 30)
+        olds, _ = mechanics.moved_lines(base, head, 30, {e.old: e for e in items}, {e.new: e for e in items})
+        self.assertEqual([(p, n) for p, n, _ in olds], [("a.txt", n) for n in range(2, 6)])
+
+
 class Blocks(unittest.TestCase):
     """blocks() на заданных строках: пары «откуда → куда» без git."""
 

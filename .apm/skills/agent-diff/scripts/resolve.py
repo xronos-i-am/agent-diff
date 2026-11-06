@@ -6,8 +6,12 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections import namedtuple
 
 from gitcmd import GitError, git, out
+
+# База, голова, заголовок карты и описание (пустое, если цель — не MR и не коммит)
+Target = namedtuple("Target", "old head title desc")
 
 # Хвосты вроде /files, /diffs, ?…, #… после номера или хеша отбрасываются. Коммит внутри PR
 # стоит раньше PR: ссылка …/pull/6/commits/<sha> ведёт на коммит, а не на весь PR
@@ -106,7 +110,7 @@ def resolve_mr(root, kind, host, path, n, remote, base):
         refspecs.append(f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}")
     git(root, "fetch", "-q", remote, *refspecs)
     label = f"PR #{n}" if kind == "pr" else f"MR !{n}"
-    return out(root, "merge-base", b, ref), out(root, "rev-parse", ref), f"{label} {path}: {b}...{ref}", desc
+    return Target(out(root, "merge-base", b, ref), out(root, "rev-parse", ref), f"{label} {path}: {b}...{ref}", desc)
 
 
 def local_commit(root, sha):
@@ -131,7 +135,7 @@ def resolve_commit(root, host, path, sha, remote, base):
             raise GitError(f"у коммита {sha} нет родителя; укажите --base")
         b = f"{head[:10]}^"
     desc = out(root, "log", "-1", "--format=%B", head)
-    return old, head, f"Коммит {head[:10]} {path}: {b}..{head[:10]}", desc
+    return Target(old, head, f"Коммит {head[:10]} {path}: {b}..{head[:10]}", desc)
 
 
 def snapshot(root):
@@ -180,21 +184,21 @@ def resolve_worktree(root, base):
     if base:
         b = base
         label = f"worktree {branch or 'HEAD'}" if git_dir != common_dir else (f"ветка {branch}" if branch else "рабочее дерево")
-        return out(root, "merge-base", b, "HEAD"), head, f"{label}: {b}...{head[:10]}", ""
+        return Target(out(root, "merge-base", b, "HEAD"), head, f"{label}: {b}...{head[:10]}", "")
     if git_dir != common_dir:
         b = main_checkout_branch(root)
         if not b:
             raise GitError("основной чекаут не на ветке — не знаю, куда вольётся worktree; "
                            "укажите --base")
         branch = branch or "HEAD"
-        return out(root, "merge-base", b, "HEAD"), head, f"worktree {branch}: {b}...{head[:10]}", ""
+        return Target(out(root, "merge-base", b, "HEAD"), head, f"worktree {branch}: {b}...{head[:10]}", "")
     def_b = default_branch(root)
     rem = def_b.split("/", 1)[0] if def_b and "/" in def_b else ""
     def_name = def_b[len(rem) + 1:] if rem and def_b.startswith(f"{rem}/") else def_b
     if not branch or not def_b or branch == def_name:
-        return out(root, "rev-parse", "HEAD"), head, f"рабочее дерево: HEAD..{head[:10]}", ""
+        return Target(out(root, "rev-parse", "HEAD"), head, f"рабочее дерево: HEAD..{head[:10]}", "")
     b = def_b
-    return out(root, "merge-base", b, "HEAD"), head, f"ветка {branch}: {b}...{head[:10]}", ""
+    return Target(out(root, "merge-base", b, "HEAD"), head, f"ветка {branch}: {b}...{head[:10]}", "")
 
 
 def short_target(target):
@@ -209,7 +213,7 @@ def short_target(target):
 
 
 def resolve(root, target, remote, base):
-    """База, голова, заголовок карты и описание (пустое, если цель — не MR и не коммит)."""
+    """Цель разбора из ссылки, диапазона или рабочего дерева."""
     if not target:
         return resolve_worktree(root, base)
     link = parse_link(target)
@@ -223,10 +227,10 @@ def resolve(root, target, remote, base):
         raise GitError(f"номер {target} не называет репозиторий; дайте ссылку на MR или PR")
     if "..." in target:
         b, h = target.split("...", 1)
-        return out(root, "merge-base", b or "HEAD", h or "HEAD"), out(root, "rev-parse", h or "HEAD"), target, ""
+        return Target(out(root, "merge-base", b or "HEAD", h or "HEAD"), out(root, "rev-parse", h or "HEAD"), target, "")
     if ".." in target:
         b, h = target.split("..", 1)
-        return out(root, "rev-parse", b or "HEAD"), out(root, "rev-parse", h or "HEAD"), target, ""
+        return Target(out(root, "rev-parse", b or "HEAD"), out(root, "rev-parse", h or "HEAD"), target, "")
     # Свою ветку показывает запуск без цели из её worktree, а чужую — ссылка на её MR
     raise GitError(f"{target} — не ссылка и не диапазон; дайте ссылку на MR, PR или коммит, "
                    f"диапазон A...B или запустите без цели")

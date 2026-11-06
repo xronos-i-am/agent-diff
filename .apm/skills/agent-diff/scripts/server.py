@@ -348,8 +348,8 @@ def start(path, open_browser, port, idle_minutes=30):
     if shown.endswith(READY):
         print(shown[:-len(READY)], end="")
         return 0
-    if proc.poll() is None:
-        # Канал открыт, а READY нет: сервер завис на старте, и ждать его дальше незачем
+    if time.time() >= deadline and proc.poll() is None:
+        # Срок вышел, а READY нет: сервер завис на старте. Закрытый раньше срока канал — упавший сервер, он выходит сам
         proc.terminate()
         print(f"agent-diff: сервер не начал слушать порт за {START_WAIT} с")
     proc.wait()

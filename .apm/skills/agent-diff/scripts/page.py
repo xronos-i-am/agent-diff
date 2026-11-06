@@ -1,6 +1,5 @@
 """Страница MR: аннотация агента, привязанная к диффу, в шаблоне assets/page.html."""
 
-import hashlib
 import html
 import json
 import os
@@ -26,6 +25,11 @@ CHROME_FLAGS = [
     "--disable-background-networking", "--disable-client-side-phishing-detection", "--no-pings",
     "--start-maximized",
 ]
+
+
+class OldCatalog(ValueError):
+    """Каталог разбора записан версией без key и fresh в файлах разбора: страница не получала бы обновлений.
+    Разбор дешевле повторить, а каталог всё равно временный. Текст — для человека, без префикса agent-diff."""
 
 
 def load_annotations(path, files):
@@ -130,22 +134,18 @@ def data_version(path):
 def page_data(path):
     """Данные страницы: карта, аннотация и переписка — фрагменты человека и ответы агента на них.
 
-    Рабочее дерево правили после разбора — карта и строки нового снимка, а у файла — строки, которых
-    не было в разобранном снимке (fresh). Ключ файла меняется только с ним: по ключу страница
-    перерисовывает только изменившиеся файлы."""
+    Рабочее дерево правили после разбора — карта и строки нового снимка."""
     version = data_version(path)
     with open(os.path.join(path, "map.json")) as f:
         m = json.load(f)
+    if any("key" not in f for f in m["files"]):
+        raise OldCatalog("каталог разбора старой версии — запустите --prepare заново")
     ann, warnings = load_annotations(path, m["files"])
     cur = live.load(path, m.get("head"))
     data = cur or m
     cfg = m.get("live")
-    changes = live.interdiff(cfg, m["head"], data["head"]) if cur else {}
     if cur:
-        ann = live.onto(ann, m["files"], data["files"], changes)
-    for f in data["files"]:
-        f["fresh"] = live.fresh(changes.get(f["new"], [])) if f["new"] else []
-        f["key"] = hashlib.sha1(json.dumps(f, sort_keys=True).encode()).hexdigest()[:16]
+        ann = live.onto(ann, m["files"], data["files"], live.interdiff(cfg, m["head"], data["head"]))
     data["analyzed"] = m.get("head")
     # Правила, по которым агент писал аннотацию, — разобранного снимка, а не живого
     data["rules"] = m.get("rules")

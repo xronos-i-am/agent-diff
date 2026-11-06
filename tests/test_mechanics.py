@@ -103,9 +103,8 @@ class Base(unittest.TestCase):
 
         cls.items = mechanics.entries(cls.repo, cls.base, cls.head, 30)
         cls.by_path = {e.path: e for e in cls.items}
-        by_old = {e.old: e for e in cls.items if e.old}
-        by_new = {e.new: e for e in cls.items if e.new}
-        cls.olds, cls.news = mechanics.moved_lines(cls.repo, cls.base, cls.head, 30, by_old, by_new)
+        cls.moved = mechanics.moved_lines(cls.repo, cls.base, cls.head, 30)
+        cls.olds, cls.news = cls.moved.olds, cls.moved.news
 
     @classmethod
     def tearDownClass(cls):
@@ -159,9 +158,12 @@ class MovedLines(Base):
         self.assertEqual([n for p, n, _ in self.olds if p == "host.py"], [2, 3, 4])
         self.assertEqual([n for p, n, _ in self.news if p == "nest.py"], [2, 3, 4])
 
-    def test_counters_on_entries(self):
-        self.assertEqual((self.by_path["src.py"].moved_del, self.by_path["src.py"].moved_add), (len(BLOCK), 0))
-        self.assertEqual((self.by_path["dst.py"].moved_del, self.by_path["dst.py"].moved_add), (0, len(BLOCK)))
+    def test_lines_of_file(self):
+        src, dst = self.by_path["src.py"], self.by_path["dst.py"]
+        block = len(BLOCK)
+        self.assertEqual((self.moved.old_lines(src), self.moved.new_lines(src)), (list(range(3, 3 + block)), []))
+        self.assertEqual(self.moved.counts(src), (0, block))
+        self.assertEqual((self.moved.old_lines(dst), self.moved.new_lines(dst)), ([], list(range(2, 2 + block))))
 
     def test_ordinary_edit_is_not_moved(self):
         self.assertNotIn("logic.py", {p for p, _, _ in self.olds + self.news})
@@ -203,27 +205,26 @@ class MovedAwkwardLines(unittest.TestCase):
         head = self.commit({source: lines("start_of_source_file", "end_of_source_file"),
                             target: lines("only_line_of_target", *BLOCK)})
         items = mechanics.entries(self.repo, base, head, 30)
-        mechanics.moved_lines(self.repo, base, head, 30, {e.old: e for e in items}, {e.new: e for e in items})
-        return {e.path: e for e in items}, mechanics.classify(self.repo, items, base, head, False)
+        moved = mechanics.moved_lines(self.repo, base, head, 30)
+        return {e.path: e for e in items}, moved, mechanics.classify(self.repo, items, moved, base, head, False)
 
     def test_file_with_space_in_path_is_moved(self):
-        items, groups = self.moved("my file.txt", "their file.txt")
-        self.assertEqual(items["my file.txt"].moved_del, len(BLOCK))
-        self.assertEqual(items["their file.txt"].moved_add, len(BLOCK))
+        items, moved, groups = self.moved("my file.txt", "their file.txt")
+        self.assertEqual(len(moved.old_lines(items["my file.txt"])), len(BLOCK))
+        self.assertEqual(len(moved.new_lines(items["their file.txt"])), len(BLOCK))
         self.assertEqual(sorted(e.path for e in groups["moved"]), ["my file.txt", "their file.txt"])
 
     def test_file_with_quoted_path_is_moved(self):
         name = 'tab\tname "q".txt'
-        items, groups = self.moved(name, "target.txt")
-        self.assertEqual(items[name].moved_del, len(BLOCK))
+        items, moved, groups = self.moved(name, "target.txt")
+        self.assertEqual(len(moved.old_lines(items[name])), len(BLOCK))
         self.assertEqual(sorted(e.path for e in groups["moved"]), sorted([name, "target.txt"]))
 
     def test_line_like_file_header_stays_in_hunk(self):
         block = ["-- first_moved_line_here", *BLOCK[:3]]
         base = self.commit({"a.txt": lines("start_of_a", *block, "end_of_a"), "b.txt": lines("only_b")})
         head = self.commit({"a.txt": lines("start_of_a", "end_of_a"), "b.txt": lines("only_b", *block)})
-        items = mechanics.entries(self.repo, base, head, 30)
-        olds, _ = mechanics.moved_lines(self.repo, base, head, 30, {e.old: e for e in items}, {e.new: e for e in items})
+        olds = mechanics.moved_lines(self.repo, base, head, 30).olds
         self.assertEqual([(p, n) for p, n, _ in olds], [("a.txt", n) for n in range(2, 6)])
 
 
@@ -257,7 +258,7 @@ class Blocks(unittest.TestCase):
 class Classify(Base):
     def groups(self, has_difft):
         return {k: sorted(e.path for e in es) for k, es in
-                mechanics.classify(self.repo, self.items, self.base, self.head, has_difft).items() if es}
+                mechanics.classify(self.repo, self.items, self.moved, self.base, self.head, has_difft).items() if es}
 
     def test_without_difft(self):
         self.assertEqual(self.groups(False), {
@@ -278,13 +279,14 @@ class Classify(Base):
 
     def test_deleted_file_moved_elsewhere_is_moved(self):
         e = mechanics.Entry("D", "gone.py", None, None)
-        e.dele = e.moved_del = 4
-        groups = mechanics.classify(self.repo, [e], self.base, self.head, False)
+        e.dele = 4
+        moved = mechanics.Moved([("gone.py", n, f"line{n}") for n in range(1, 5)], [])
+        groups = mechanics.classify(self.repo, [e], moved, self.base, self.head, False)
         self.assertEqual(groups["moved"], [e])
 
     def test_added_empty_file_is_read(self):
         e = mechanics.Entry("A", None, "empty.txt", None)
-        self.assertEqual(mechanics.classify(self.repo, [e], self.base, self.head, False)["read"], [e])
+        self.assertEqual(mechanics.classify(self.repo, [e], mechanics.Moved([], []), self.base, self.head, False)["read"], [e])
 
 
 if __name__ == "__main__":

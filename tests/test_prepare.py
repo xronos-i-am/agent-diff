@@ -16,6 +16,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
+import analysis  # noqa: E402
 import mechanics  # noqa: E402
 import prepare  # noqa: E402
 from patch import side_lines  # noqa: E402
@@ -55,7 +56,7 @@ class PatchFor(unittest.TestCase):
         shutil.rmtree(cls.tmp)
 
     def changed(self, path):
-        patch = prepare.patch_for(self.repo, self.items[path], "HEAD~", "HEAD", 30)
+        patch = analysis.patch_for(self.repo, self.items[path], "HEAD~", "HEAD", 30)
         return [line for line in patch.split("\n")[4:] if line.startswith(("+", "-"))]
 
     def test_reindented_lines_are_context(self):
@@ -144,10 +145,10 @@ class RepoCase(unittest.TestCase):
         return self.analysis("HEAD~..HEAD")["files"][0]
 
     def analysis(self, target):
-        old, head, title, _ = resolve(self.repo, target, None, None)
-        items = mechanics.entries(self.repo, old, head, 30)
-        olds, news, pairs, groups, card = prepare.analyze(self.repo, title, old, head, items, 30, 3)
-        return prepare.map_data(self.repo, title, old, head, items, groups, olds, news, pairs, card, 30)[0]
+        return self.mechanics(target).data()
+
+    def mechanics(self, target):
+        return analysis.Analysis(self.repo, resolve(self.repo, target, None, None), 30, 3)
 
 
 class Decoding(RepoCase):
@@ -186,6 +187,29 @@ class Analysis(RepoCase):
         self.change()
         self.assertEqual(self.analysis("HEAD~..HEAD")["repo"], "repo")
 
+    def test_target_without_changes_has_no_files(self):
+        self.change()
+        self.assertEqual(self.analysis("HEAD..HEAD")["files"], [])
+
+    def test_fresh_lines_go_to_their_file(self):
+        self.commit("a.txt", b"one\n")
+        self.commit("b.txt", b"two\n")
+        target = self.mechanics("HEAD~..HEAD")
+        self.assertEqual(target.data({"b.txt": [1]})["files"][0]["fresh"], [1])
+        self.assertEqual(target.data({"a.txt": [1]})["files"][0]["fresh"], [])
+
+    def test_key_follows_file_and_its_fresh_lines(self):
+        """По ключу страница перерисовывает только изменившиеся файлы: серые строки — тоже изменение."""
+        self.change()
+        target = self.mechanics("HEAD~..HEAD")
+
+        def key(fresh=None):
+            return target.data(fresh)["files"][0]["key"]
+
+        self.assertRegex(key(), "^[0-9a-f]{16}$")
+        self.assertEqual(key(), key())
+        self.assertNotEqual(key(), key({"a.txt": [1]}))
+
 
 class Command(RepoCase):
     """Запуск команды: где разрешается каталог разбора и как выглядит отказ."""
@@ -208,6 +232,54 @@ class Command(RepoCase):
         with open(os.path.join(self.tmp, "out", "read.diff"), "rb") as f:
             want = f.read().count(b"\n") + 1
         self.assertIn(f"read.diff, строк: {want}\n", r.stdout)
+
+    def test_diffs_are_split_by_category(self):
+        self.commit("kept.txt", b"".join(b"line %d\n" % n for n in range(9)))
+        self.change()
+        sh("git", "mv", "kept.txt", "renamed.txt", cwd=self.repo)
+        self.commit("a.txt", b"three\n")
+        out = os.path.join(self.tmp, "out")
+        r = self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(out, "read.diff")) as f:
+            reading = f.read()
+        with open(os.path.join(out, "other.diff")) as f:
+            other = f.read()
+        self.assertIn("+three", reading)
+        self.assertNotIn("renamed.txt", reading)
+        self.assertIn("rename to renamed.txt", other)
+        self.assertNotIn("+three", other)
+
+    def test_map_carries_key_and_no_fresh_lines(self):
+        self.change()
+        out = os.path.join(self.tmp, "out")
+        self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
+        with open(os.path.join(out, "map.json")) as f:
+            (file,) = json.load(f)["files"]
+        self.assertEqual(file["fresh"], [])
+        self.assertRegex(file["key"], "^[0-9a-f]{16}$")
+
+    def add_submodule(self):
+        """Коммит с новым субмодулем: его коммита нет в репозитории, и git show по нему падает."""
+        self.commit("a.txt", b"one\n")
+        sh("git", "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},sub", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "sub", cwd=self.repo)
+
+    def test_card_does_not_read_files(self):
+        self.add_submodule()
+        r = self.tool("HEAD~..HEAD", cwd=self.repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ОСТАЛЬНОЕ — читать (1)\n  sub", r.stdout)
+
+    def test_card_is_printed_before_files_are_read(self):
+        self.add_submodule()
+        r = self.tool("HEAD~..HEAD", "--prepare", os.path.join(self.tmp, "out"), cwd=self.repo)
+        self.assertIn("ОСТАЛЬНОЕ — читать (1)\n  sub", r.stdout)
+
+    def test_no_changes_is_message_and_exit_1(self):
+        self.change()
+        r = self.tool("HEAD..HEAD", cwd=self.repo)
+        self.assertEqual((r.returncode, r.stdout), (1, "HEAD..HEAD: изменений нет\n"))
 
     def test_git_failure_is_message_without_traceback(self):
         self.commit("a.txt", b"one\n")

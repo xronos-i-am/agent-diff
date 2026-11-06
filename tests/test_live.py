@@ -177,6 +177,17 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(f["fresh"], [2, 3, 7])
         self.assertEqual([(c["file"], c["side"], c["line"]) for c in data["ann"]["comments"]], [(0, "new", 7)])
 
+    def test_live_file_is_written_with_fresh_lines_and_keys(self):
+        self.write("a.py", self.lines("line1 FIX"))
+        analyzed = self.prepare()
+        self.write("a.py", self.lines("line1 FIX line3"))
+        self.assertTrue(live.refresh(self.dir))
+        with open(os.path.join(self.dir, live.LIVE)) as f:
+            (file,) = json.load(f)["files"]
+        self.assertEqual(file["fresh"], [3])
+        self.assertRegex(file["key"], "^[0-9a-f]{16}$")
+        self.assertNotEqual(file["key"], analyzed["files"][0]["key"])
+
     def test_page_names_rules_of_analysis_not_of_live_snapshot(self):
         self.write("a.py", self.lines("line1 FIX"))
         self.prepare()

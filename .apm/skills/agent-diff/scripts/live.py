@@ -5,10 +5,10 @@
 import json
 import os
 
+from analysis import Analysis
 from gitcmd import DIFF, git
-from mechanics import entries
 from patch import parse_diff, side_lines
-from prepare import LIVE, analyze, map_data
+from prepare import LIVE
 from resolve import resolve
 
 
@@ -87,22 +87,21 @@ def refresh(path):
     cur = load(path, m["head"])
     shown = cur["head"] if cur else m["head"]
     root = cfg["root"]
-    old, head, title, _ = resolve(root, None, cfg["remote"], cfg["base"])
-    if head == shown:
+    target = resolve(root, None, cfg["remote"], cfg["base"])
+    if target.head == shown:
         return False
-    target = os.path.join(path, LIVE)
-    if head == m["head"]:
-        os.remove(target)
+    live_path = os.path.join(path, LIVE)
+    if target.head == m["head"]:
+        os.remove(live_path)
         return True
-    items = entries(root, old, head, cfg["renames"])
-    olds, news, pairs, groups, card = analyze(root, title, old, head, items, cfg["renames"], cfg["min_lines"])
-    data, _, _ = map_data(root, title, old, head, items, groups, olds, news, pairs, card, cfg["renames"])
+    changes = interdiff(cfg, m["head"], target.head)
+    data = Analysis(root, target, cfg["renames"], cfg["min_lines"]).data({p: fresh(h) for p, h in changes.items()})
     data["analyzed"] = m["head"]
     data["live"] = cfg
     # Страница читает файл, пока сервер его пишет: она видит или прежний, или новый целиком
-    with open(target + ".tmp", "w") as f:
+    with open(live_path + ".tmp", "w") as f:
         json.dump(data, f, ensure_ascii=False)
-    os.replace(target + ".tmp", target)
+    os.replace(live_path + ".tmp", live_path)
     return True
 
 

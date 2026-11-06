@@ -168,7 +168,7 @@ class PendingEventsTest(unittest.TestCase):
     def test_known_files_come_as_keys(self):
         with open(os.path.join(self.dir, "map.json"), "w") as f:
             json.dump({"title": "t", "head": "h", "files": [
-                {"status": "M", "old": n, "new": n, "category": "read", "patch": ""} for n in ("a", "b")]}, f)
+                {"status": "M", "old": n, "new": n, "category": "read", "patch": "", "key": n} for n in ("a", "b")]}, f)
         first = pending_events(self.dir, 0, "0")["data"]["files"]
         self.assertEqual([f["new"] for f in first], ["a", "b"])
         again = pending_events(self.dir, 0, "0", [first[0]["key"]])["data"]["files"]
@@ -482,6 +482,25 @@ class StartTest(unittest.TestCase):
         r = self.run_tool("--serve", self.dir, "--no-open")
         self.assertEqual(r.returncode, 1)
         self.assertIn("map.json", r.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "server.url")))
+
+    def old_catalog(self):
+        """Каталог разбора версии, которая ещё не писала key и fresh в файлы разбора."""
+        with open(os.path.join(self.dir, "map.json"), "w") as f:
+            json.dump({"title": "t", "head": "h", "files": [
+                {"status": "M", "old": "a", "new": "a", "category": "read", "patch": ""}]}, f)
+
+    def test_render_refuses_old_catalog(self):
+        self.old_catalog()
+        r = self.run_tool("--render", self.dir, "--no-open")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr.strip(), "agent-diff: каталог разбора старой версии — запустите --prepare заново")
+
+    def test_serve_refuses_old_catalog(self):
+        self.old_catalog()
+        r = self.run_tool("--serve", self.dir, "--no-open")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout.strip(), "agent-diff: каталог разбора старой версии — запустите --prepare заново")
         self.assertFalse(os.path.exists(os.path.join(self.dir, "server.url")))
 
     def test_stop_clears_url_of_killed_server(self):

@@ -25,7 +25,6 @@ class Entry:
         self.status, self.old, self.new, self.sim = status, old, new, sim
         self.add = self.dele = 0
         self.binary = False
-        self.moved_add = self.moved_del = 0
 
     @property
     def path(self):
@@ -35,6 +34,28 @@ class Entry:
         if self.status in "RC" and self.old != self.new:
             return f"{self.old} → {self.new}"
         return self.path
+
+
+class Moved:
+    """Перенесённые строки разбора: olds и news — (файл, номер, текст) старой и новой стороны."""
+
+    def __init__(self, olds, news):
+        self.olds, self.news = olds, news
+        self.by_old, self.by_new = defaultdict(list), defaultdict(list)
+        for p, n, _ in olds:
+            self.by_old[p].append(n)
+        for p, n, _ in news:
+            self.by_new[p].append(n)
+
+    def old_lines(self, e):
+        return self.by_old.get(e.old, [])
+
+    def new_lines(self, e):
+        return self.by_new.get(e.new, [])
+
+    def counts(self, e):
+        """Сколько строк файла перенесено: в новую версию и из старой."""
+        return len(self.new_lines(e)), len(self.old_lines(e))
 
 
 def entries(root, old, head, renames):
@@ -71,7 +92,7 @@ def entries(root, old, head, renames):
     return result
 
 
-def moved_lines(root, old, head, renames, by_old, by_new):
+def moved_lines(root, old, head, renames):
     """Строки, которые git пометил как перенесённые, с файлом и номером строки."""
     args = [a for c in MOVED_COLORS for a in ("-c", c)]
     text = git(root, *args, *DIFF, "--color=always", "--color-moved=blocks",
@@ -85,13 +106,9 @@ def moved_lines(root, old, head, renames, by_old, by_new):
                 code = lead[1] if lead else ""
                 if line.sign == "-" and code == OLD_MOVED:
                     olds.append((file.old, line.old_no, line.text[1:].strip()))
-                    if file.old in by_old:
-                        by_old[file.old].moved_del += 1
                 elif line.sign == "+" and code == NEW_MOVED:
                     news.append((file.new, line.new_no, line.text[1:].strip()))
-                    if file.new in by_new:
-                        by_new[file.new].moved_add += 1
-    return olds, news
+    return Moved(olds, news)
 
 
 def runs(lines):
@@ -152,12 +169,12 @@ def formatting_only(root, e, old, head, tmp):
     return r.returncode == 0
 
 
-def classify(root, items, old, head, has_difft):
+def classify(root, items, moved, old, head, has_difft):
     groups = defaultdict(list)
     with tempfile.TemporaryDirectory() as tmp:
         for e in items:
             changed = e.add + e.dele
-            fully_moved = changed > 0 and e.moved_add == e.add and e.moved_del == e.dele
+            fully_moved = changed > 0 and moved.counts(e) == (e.add, e.dele)
             if e.binary:
                 groups["binary"].append(e)
             elif e.status in "RC" and changed == 0:

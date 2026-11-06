@@ -27,6 +27,9 @@ class Entry:
         self.status, self.old, self.new, self.sim = status, old, new, sim
         self.add = self.dele = 0
         self.binary = False
+        # Сабмодуль (режим 160000) — ссылка на коммит другого репозитория: его объекта здесь нет,
+        # и файл ни на одной из сторон прочитать нельзя
+        self.submodule = False
 
     @property
     def path(self):
@@ -61,18 +64,20 @@ class Moved:
 
 
 def entries(root, old, head, renames):
-    raw = git(root, *DIFF, "-z", "--name-status", f"-M{renames}%", old, head).stdout.split("\0")
+    raw = git(root, *DIFF, "-z", "--raw", f"-M{renames}%", old, head).stdout.split("\0")
     result, i = [], 0
     while i < len(raw) and raw[i]:
-        st = raw[i]
+        old_mode, new_mode, _, _, st = raw[i][1:].split(" ")
         kind, sim = st[0], int(st[1:]) if st[1:].isdigit() else None
         if kind in "RC":
-            result.append(Entry(kind, raw[i + 1], raw[i + 2], sim))
+            e = Entry(kind, raw[i + 1], raw[i + 2], sim)
             i += 3
         else:
             path = raw[i + 1]
-            result.append(Entry(kind, None if kind == "A" else path, None if kind == "D" else path, sim))
+            e = Entry(kind, None if kind == "A" else path, None if kind == "D" else path, sim)
             i += 2
+        e.submodule = "160000" in (old_mode, new_mode)
+        result.append(e)
 
     by_new = {e.path: e for e in result}
     raw = git(root, *DIFF, "-z", "--numstat", f"-M{renames}%", old, head).stdout.split("\0")
@@ -185,7 +190,7 @@ def classify(root, items, moved, old, head, has_difft):
                 groups["moved"].append(e)
             elif e.status == "D":
                 groups["deleted"].append(e)
-            elif e.status == "A" or changed == 0:
+            elif e.status == "A" or e.submodule or changed == 0:
                 groups["read"].append(e)
             elif whitespace_only(root, e, old, head):
                 groups["whitespace"].append(e)

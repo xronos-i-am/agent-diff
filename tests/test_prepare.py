@@ -265,6 +265,74 @@ class Command(RepoCase):
         sh("git", "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},sub", cwd=self.repo)
         sh("git", "commit", "-q", "-m", "sub", cwd=self.repo)
 
+    def shift_submodule(self):
+        """Коммит со сдвигом сабмодуля на другой коммит, которого тоже нет в репозитории."""
+        self.add_submodule()
+        sh("git", "update-index", "--add", "--cacheinfo", f"160000,{'2' * 40},sub", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "shift", cwd=self.repo)
+
+    def prepared(self):
+        """--prepare диапазона HEAD~..HEAD: данные страницы и дифф файлов «читать»."""
+        out = os.path.join(self.tmp, "out")
+        r = self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(out, "map.json")) as f:
+            data = json.load(f)
+        with open(os.path.join(out, "read.diff")) as f:
+            return data, f.read()
+
+    def submodule_file(self, data):
+        (f,) = [f for f in data["files"] if f["new"] == "sub"]
+        return f
+
+    def test_prepare_with_added_submodule(self):
+        self.add_submodule()
+        data, reading = self.prepared()
+        f = self.submodule_file(data)
+        self.assertEqual(f["lines"], [])
+        self.assertEqual(f["category"], "read")
+        self.assertIn(f"+Subproject commit {'1' * 40}", f["patch"])
+        self.assertIn(f"+Subproject commit {'1' * 40}", reading)
+
+    def test_prepare_with_shifted_submodule(self):
+        self.shift_submodule()
+        data, reading = self.prepared()
+        f = self.submodule_file(data)
+        self.assertEqual(f["lines"], [])
+        self.assertEqual(f["category"], "read")
+        self.assertIn(f"-Subproject commit {'1' * 40}\n+Subproject commit {'2' * 40}", f["patch"])
+        self.assertIn(f"+Subproject commit {'2' * 40}", reading)
+
+    def test_shifted_submodule_leaves_other_files_alone(self):
+        """Обычный файл в том же MR разбирается как раньше: строки и патч на месте."""
+        self.add_submodule()
+        with open(os.path.join(self.repo, "a.txt"), "wb") as f:
+            f.write(b"two\n")
+        sh("git", "update-index", "--add", "--cacheinfo", f"160000,{'2' * 40},sub", cwd=self.repo)
+        sh("git", "add", "a.txt", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "shift", cwd=self.repo)
+        data, _ = self.prepared()
+        (a,) = [f for f in data["files"] if f["new"] == "a.txt"]
+        self.assertEqual(a["lines"], ["two"])
+        self.assertEqual(a["category"], "read")
+        self.assertIn("-one\n+two", a["patch"])
+        self.assertEqual(self.submodule_file(data)["lines"], [])
+
+    def test_prepare_with_submodule_in_worktree(self):
+        """Живой разбор рабочего дерева читает файлы тем же кодом, что и разбор диапазона."""
+        self.commit("a.txt", b"one\n")
+        sh("git", "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},sub", cwd=self.repo)
+        # Каталог на месте гитлинка: без него git add -A снимка посчитал бы сабмодуль удалённым
+        os.mkdir(os.path.join(self.repo, "sub"))
+        out = os.path.join(self.tmp, "out")
+        r = self.tool("--prepare", out, cwd=self.repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(out, "map.json")) as f:
+            data = json.load(f)
+        sub = self.submodule_file(data)
+        self.assertEqual(sub["lines"], [])
+        self.assertIn(f"+Subproject commit {'1' * 40}", sub["patch"])
+
     def test_card_does_not_read_files(self):
         self.add_submodule()
         r = self.tool("HEAD~..HEAD", cwd=self.repo)

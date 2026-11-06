@@ -110,6 +110,12 @@ test('не раскрывается патч без строк новой вер
   assert.ok(!expandable({view: PATCH, lines: []}, parsePatch(PATCH)));
 });
 
+test('не раскрывается сабмодуль: у ссылки на чужой коммит нет строк новой версии', () => {
+  const view = ['diff --git a/sub b/sub', 'index ' + '1'.repeat(7) + '..' + '2'.repeat(7) + ' 160000', '--- a/sub', '+++ b/sub',
+    '@@ -1 +1 @@', '-Subproject commit ' + '1'.repeat(40), '+Subproject commit ' + '2'.repeat(40), ''].join('\n');
+  assert.ok(!expandable({view, lines: []}, parsePatch(view)));
+});
+
 test('не раскрывается смена типа файла: git пишет её двумя diff --git', () => {
   const view = ['diff --git a/f b/f', 'deleted file mode 100644', '--- a/f', '+++ /dev/null', '@@ -1,2 +0,0 @@', '-a', '-b',
     'diff --git a/f b/f', 'new file mode 120000', '--- /dev/null', '+++ b/f', '@@ -0,0 +1 @@', '+x',

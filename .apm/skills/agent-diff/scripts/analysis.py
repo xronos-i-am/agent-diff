@@ -30,8 +30,9 @@ def patch_for(root, e, old, head, renames):
 
 
 def head_lines(root, e, head, patch):
-    """Строки файла на head: из них страница раскрывает контекст, скрытый между ханками."""
-    if not patch or e.status == "D":
+    """Строки файла на head: из них страница раскрывает контекст, скрытый между ханками.
+    У сабмодуля строк нет: его git show читать не умеет — это ссылка на чужой коммит."""
+    if not patch or e.status == "D" or e.submodule:
         return []
     text = git(root, "show", f"{head}:{e.new}").stdout
     return text.split("\n")[:-1] if text.endswith("\n") else text.split("\n")

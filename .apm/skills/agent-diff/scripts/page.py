@@ -11,6 +11,7 @@ from patch import side_lines
 from prepare import LIVE
 
 PAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "assets", "page.html")
+HUNKS = os.path.join(os.path.dirname(PAGE), "hunks.js")
 # Свой профиль — свой процесс Chrome: окно уже запущенного Chrome флаги размера пропускает
 CHROME_PROFILE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "agent-diff", "chrome")
 # Окну страницы из Chrome нужен только показ страницы и микрофон, которого флаги не касаются.
@@ -163,7 +164,11 @@ def build_page(path):
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     with open(PAGE) as f:
         template = f.read()
-    return template.replace("__TITLE__", html.escape(data["title"])).replace("__DATA__", payload), warnings
+    with open(HUNKS) as f:
+        hunks = f.read()
+    # Логика встаёт раньше данных: дифф самой страницы несёт __HUNKS__ в тексте патча
+    page = template.replace("__HUNKS__", hunks)
+    return page.replace("__TITLE__", html.escape(data["title"])).replace("__DATA__", payload), warnings
 
 
 def window_cmd(url):

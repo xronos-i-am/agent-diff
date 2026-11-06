@@ -11,6 +11,8 @@ from patch import parse_diff
 
 LEAD = re.compile(r"^\x1b\[([0-9;]*)m")
 OLD_MOVED, NEW_MOVED = "35", "36"
+# Заголовок каждой категории — в CATEGORY страницы: файл с ключом не оттуда пропал бы со страницы молча
+CATEGORIES = ("renamed", "copied", "whitespace", "formatting", "moved", "deleted", "binary", "read")
 MOVED_COLORS = [
     "color.diff.oldMoved=magenta", "color.diff.oldMovedAlternative=magenta",
     "color.diff.newMoved=cyan", "color.diff.newMovedAlternative=cyan",
@@ -170,7 +172,7 @@ def formatting_only(root, e, old, head, tmp):
 
 
 def classify(root, items, moved, old, head, has_difft):
-    groups = defaultdict(list)
+    groups = {k: [] for k in CATEGORIES}
     with tempfile.TemporaryDirectory() as tmp:
         for e in items:
             changed = e.add + e.dele

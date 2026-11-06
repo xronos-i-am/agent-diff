@@ -22,7 +22,9 @@ setup:
 
 # Тесты лежат вне .apm/skills, поэтому в установленный скилл не попадают
 test:
+	@command -v node >/dev/null || { echo "make test: нет node — поставьте его: make setup" >&2; exit 1; }
 	python3 -B -m unittest discover -s tests
+	node --test tests/hunks.test.js
 
 # make release [minor|major] — по умолчанию patch; слово после release уходит в release.sh, и он
 # проверяет его до выпуска, а не make — после

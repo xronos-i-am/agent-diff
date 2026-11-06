@@ -6,9 +6,9 @@ import os
 import shutil
 import subprocess
 
+import catalog
 import live
 from patch import side_lines
-from prepare import LIVE
 
 PAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "assets", "page.html")
 HUNKS = os.path.join(os.path.dirname(PAGE), "hunks.js")
@@ -29,22 +29,19 @@ CHROME_FLAGS = [
 
 
 class OldCatalog(ValueError):
-    """Каталог разбора записан версией без key и fresh в файлах разбора: страница не получала бы обновлений.
+    """Каталог разметки записан версией без key и fresh в файлах разбора: страница не получала бы обновлений.
     Разбор дешевле повторить, а каталог всё равно временный. Текст — для человека, без префикса agent-diff."""
 
 
 def load_annotations(path, files):
     """Привязывает комментарии агента к файлам и строкам диффа; что не привязалось — в предупреждения."""
-    ann_path = os.path.join(path, "annotations.json")
     ann = None
     warnings = []
-    # Аннотация старше map.json описывает прошлый разбор: её строки на другом снимке, и пока агент
-    # пишет новую, страница показывает разбор без неё
-    if os.path.exists(ann_path) and os.path.getmtime(ann_path) < os.path.getmtime(os.path.join(path, "map.json")):
+    # Пока агент пишет новую аннотацию, страница показывает разбор без неё
+    if catalog.annotations_stale(path):
         warnings.append("annotations.json от прошлого разбора — запиши аннотацию заново")
-    elif os.path.exists(ann_path):
-        with open(ann_path) as f:
-            ann = json.load(f)
+    else:
+        ann = catalog.read_annotations(path)
     by_path = {}
     for i, f in enumerate(files):
         for p in (f["old"], f["new"]):
@@ -97,48 +94,12 @@ def load_annotations(path, files):
     return {"summary": ann.get("summary", ""), "groups": groups, "comments": comments}, warnings
 
 
-def read_delivered(path):
-    try:
-        with open(os.path.join(path, "delivered")) as f:
-            return int(f.read().strip() or 0)
-    except (OSError, ValueError):
-        return 0
-
-
-def read_jsonl(path, name):
-    """Записи файла по порядку; недописанная последняя строка ещё не запись."""
-    records = []
-    try:
-        with open(os.path.join(path, name)) as f:
-            for line in f:
-                if not line.endswith("\n"):
-                    break
-                if line.strip():
-                    records.append(json.loads(line))
-    except OSError:
-        pass
-    return records
-
-
-def data_version(path):
-    """Версия данных страницы — время правки разбора, живых данных и аннотации: по ней страница узнаёт,
-    что агент переписал annotations.json или разобрал заново, а сервер снял новый снимок."""
-    stamps = []
-    for name in ("map.json", LIVE, "annotations.json"):
-        try:
-            stamps.append(str(os.stat(os.path.join(path, name)).st_mtime_ns))
-        except OSError:
-            stamps.append("0")
-    return ":".join(stamps)
-
-
 def page_data(path):
     """Данные страницы: карта, аннотация и переписка — фрагменты человека и ответы агента на них.
 
     Рабочее дерево правили после разбора — карта и строки нового снимка."""
-    version = data_version(path)
-    with open(os.path.join(path, "map.json")) as f:
-        m = json.load(f)
+    version = catalog.data_version(path)
+    m = catalog.read_analysis(path)
     if any("key" not in f for f in m["files"]):
         raise OldCatalog("каталог разбора старой версии — запустите --prepare заново")
     ann, warnings = load_annotations(path, m["files"])
@@ -153,9 +114,9 @@ def page_data(path):
     data["ann"] = ann
     data["version"] = version
     # Переписка живёт в файлах каталога, а не на странице: после перезагрузки она снова на своих строках
-    data["notes"] = [live.note_onto(n, cfg, data.get("head")) for n in read_jsonl(path, "feedback.jsonl")]
-    data["replies"] = read_jsonl(path, "replies.jsonl")
-    data["delivered"] = read_delivered(path)
+    data["notes"] = [live.note_onto(n, cfg, data.get("head")) for n in catalog.read_notes(path)]
+    data["replies"] = catalog.read_replies(path)
+    data["delivered"] = catalog.read_delivered(path)
     return data, warnings
 
 
@@ -191,11 +152,9 @@ def open_window(cmd):
 def render_page(path, open_browser, need_annotations=False):
     """Предупреждения печатает и возвращает: без аннотации страница собирается, но разметки агента в ней нет."""
     page_html, warnings = build_page(path)
-    if need_annotations and not os.path.exists(os.path.join(path, "annotations.json")):
+    if need_annotations and not catalog.has_annotations(path):
         warnings.append("нет annotations.json — запиши аннотацию")
-    page = os.path.join(path, "index.html")
-    with open(page, "w") as f:
-        f.write(page_html)
+    page = catalog.write_page(path, page_html)
     for w in warnings:
         print(f"!!! {w}")
     print(f"страница: {page}")

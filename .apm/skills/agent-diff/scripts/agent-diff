@@ -46,6 +46,7 @@ import tempfile
 
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
+import catalog  # noqa: E402
 from analysis import Analysis  # noqa: E402
 from gitcmd import GitError, out  # noqa: E402
 from page import OldCatalog, render_page  # noqa: E402
@@ -130,7 +131,7 @@ def main():
 
 
 def analysis(args):
-    """Разбор цели: карта в stdout, а с --prepare или --html — каталог разбора и страница."""
+    """Разбор цели: карта в stdout, а с --prepare или --html — каталог разметки и страница."""
     root = out(".", "rev-parse", "--show-toplevel")
     target = resolve(root, args.target, args.remote, args.base)
     result = Analysis(root, target, args.renames, args.min_lines)
@@ -151,13 +152,10 @@ def analysis(args):
         live = None if args.target else {"root": root, "remote": args.remote, "base": args.base,
                                          "renames": args.renames, "min_lines": args.min_lines}
         rules = prepare(root, path, target.desc, result.data(), live)
-        # Номер последней строки у инструмента чтения агента: он считает и строку после последнего \n.
-        # Файл читается байтами: текстовый режим сделал бы переводом строки и \r внутри строки диффа
-        with open(os.path.join(path, "read.diff"), "rb") as f:
-            read_lines = f.read().count(b"\n") + 1
-        print(f"\nкаталог: {path}\nревизия MR: {target.head}\nданные: {path}/map.json\n"
-              f"дифф для агента: {path}/read.diff, строк: {read_lines}\n"
-              f"дифф механики и удалённых: {path}/other.diff\nописание и коммиты: {path}/mr.md")
+        print(f"\nкаталог: {path}\nревизия MR: {target.head}\nданные: {catalog.analysis_file(path)}\n"
+              f"дифф для агента: {catalog.read_diff_file(path)}, строк: {catalog.read_diff_lines(path)}\n"
+              f"дифф механики и удалённых: {catalog.other_diff_file(path)}\n"
+              f"описание и коммиты: {catalog.description_file(path)}")
         if rules:
             print(f"правила проекта: {os.path.join(root, rules)}")
     if args.html:

@@ -212,7 +212,7 @@ class Analysis(RepoCase):
 
 
 class Command(RepoCase):
-    """Запуск команды: где разрешается каталог разбора и как выглядит отказ."""
+    """Запуск команды: где разрешается каталог разметки и как выглядит отказ."""
 
     def tool(self, *args, cwd):
         return subprocess.run([sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), *args], cwd=cwd,

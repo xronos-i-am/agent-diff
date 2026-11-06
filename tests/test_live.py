@@ -182,7 +182,7 @@ class LiveTest(unittest.TestCase):
         analyzed = self.prepare()
         self.write("a.py", self.lines("line1 FIX line3"))
         self.assertTrue(live.refresh(self.dir))
-        with open(os.path.join(self.dir, live.LIVE)) as f:
+        with open(os.path.join(self.dir, "live.json")) as f:
             (file,) = json.load(f)["files"]
         self.assertEqual(file["fresh"], [3])
         self.assertRegex(file["key"], "^[0-9a-f]{16}$")
@@ -209,7 +209,7 @@ class LiveTest(unittest.TestCase):
         self.assertTrue(live.refresh(self.dir))
         self.write("a.py", self.lines("line1 FIX"))
         self.assertTrue(live.refresh(self.dir))
-        self.assertFalse(os.path.exists(os.path.join(self.dir, live.LIVE)))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "live.json")))
         data, _ = page_data(self.dir)
         self.assertEqual(data["head"], analyzed)
         self.assertEqual(data["files"][0]["fresh"], [])

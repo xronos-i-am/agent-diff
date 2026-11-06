@@ -19,9 +19,9 @@ import urllib.request
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
-from page import data_version  # noqa: E402
+import catalog  # noqa: E402
 from server import (DELIVER_WAIT, EVENTS_WAIT, LISTEN_TTL, NO_AGENT_IDLE, TAB_TTL, WINDOW_IDLE,  # noqa: E402
-                    clear_feedback, listening, next_notes, pending_events, should_stop, wait_agent, write_reply)
+                    listening, next_notes, pending_events, should_stop, wait_agent)
 
 NOW = 1_000_000.0
 TOOL = os.path.abspath(os.path.join(SCRIPTS, "agent-diff"))
@@ -94,34 +94,15 @@ class WaitAgentTest(unittest.TestCase):
     def test_agent_appears(self):
         threading.Timer(0.2, self.touch).start()
         started = time.time()
-        self.assertTrue(wait_agent(self.alive, started - 1, 5))
+        self.assertTrue(wait_agent(self.dir, started - 1, 5))
         self.assertLess(time.time() - started, 2)
 
     def test_old_agent_alive_does_not_count(self):
         self.touch(time.time() - 60)
-        self.assertFalse(wait_agent(self.alive, time.time() - 1, 0.5))
+        self.assertFalse(wait_agent(self.dir, time.time() - 1, 0.5))
 
     def test_no_agent_times_out(self):
-        self.assertFalse(wait_agent(self.alive, time.time(), 0.5))
-
-
-class ClearFeedbackTest(unittest.TestCase):
-    def setUp(self):
-        self.dir = tempfile.mkdtemp()
-
-    def tearDown(self):
-        shutil.rmtree(self.dir)
-
-    def test_clears_files(self):
-        for name in ("feedback.jsonl", "replies.jsonl", "delivered"):
-            with open(os.path.join(self.dir, name), "w") as f:
-                f.write("data\n")
-        clear_feedback(self.dir)
-        for name in ("feedback.jsonl", "replies.jsonl", "delivered"):
-            self.assertFalse(os.path.exists(os.path.join(self.dir, name)))
-
-    def test_idempotent_when_files_missing(self):
-        clear_feedback(self.dir)
+        self.assertFalse(wait_agent(self.dir, time.time(), 0.5))
 
 
 class PendingEventsTest(unittest.TestCase):
@@ -140,29 +121,29 @@ class PendingEventsTest(unittest.TestCase):
             f.write(text)
 
     def test_nothing_new(self):
-        self.assertEqual(pending_events(self.dir, 0, data_version(self.dir)), {})
+        self.assertEqual(pending_events(self.dir, 0, catalog.data_version(self.dir)), {})
 
     def test_replies_after_cursor(self):
-        write_reply(self.dir, 1, "первый")
-        write_reply(self.dir, 1, "второй")
-        ev = pending_events(self.dir, 1, data_version(self.dir))
+        catalog.add_reply(self.dir, 1, "первый")
+        catalog.add_reply(self.dir, 1, "второй")
+        ev = pending_events(self.dir, 1, catalog.data_version(self.dir))
         self.assertEqual(ev, {"replies": [{"id": 1, "text": "второй"}], "cursor": 2})
 
     def test_unfinished_reply_line_waits(self):
         with open(os.path.join(self.dir, "replies.jsonl"), "w") as f:
             f.write('{"id": 1, "te')
-        self.assertEqual(pending_events(self.dir, 0, data_version(self.dir)), {})
+        self.assertEqual(pending_events(self.dir, 0, catalog.data_version(self.dir)), {})
 
     def test_reply_to_unknown_fragment(self):
         with self.assertRaises(ValueError):
-            write_reply(self.dir, 2, "ответ")
+            catalog.add_reply(self.dir, 2, "ответ")
 
     def test_new_annotation(self):
-        old = data_version(self.dir)
+        old = catalog.data_version(self.dir)
         self.write_ann('{"summary": "суть", "groups": []}')
         ev = pending_events(self.dir, 0, old)
         self.assertEqual(ev["data"]["ann"]["summary"], "суть")
-        self.assertEqual(ev["data"]["version"], data_version(self.dir))
+        self.assertEqual(ev["data"]["version"], catalog.data_version(self.dir))
         self.assertEqual(pending_events(self.dir, 0, ev["data"]["version"]), {})
 
     def test_known_files_come_as_keys(self):
@@ -222,10 +203,9 @@ class ExchangeTest(unittest.TestCase):
 
     def next_(self):
         """Запускает --next и ждёт, пока он начнёт слушать: фрагмент, пришедший раньше, он получил бы и так."""
-        alive = os.path.join(self.dir, "agent.alive")
         started = time.time()
         p = self.tool("--next", self.dir)
-        self.assertTrue(wait_agent(alive, started, 10))
+        self.assertTrue(wait_agent(self.dir, started, 10))
         return p
 
     def post(self, action, body):
@@ -285,10 +265,9 @@ class ExchangeTest(unittest.TestCase):
 
     def test_wait_carries_into_printed_commands(self):
         # Фоновый --next с длинным ожиданием не скатывается к короткому через команды из своего вывода
-        alive = os.path.join(self.dir, "agent.alive")
         started = time.time()
         nxt = self.tool("--next", self.dir, "--wait", "540")
-        self.assertTrue(wait_agent(alive, started, 10))
+        self.assertTrue(wait_agent(self.dir, started, 10))
         self.assertEqual(self.post("note", self.NOTE)["id"], 1)
         out, _ = nxt.communicate(timeout=5)
         self.assertIn(f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1 --wait 540\n", out)
@@ -338,7 +317,7 @@ class ExchangeTest(unittest.TestCase):
         last = self.tool("--reply", self.dir, "2")
         last.stdin.write("и тут так же")
         last.stdin.close()
-        self.assertTrue(wait_agent(os.path.join(self.dir, "agent.alive"), started, 10))
+        self.assertTrue(wait_agent(self.dir, started, 10))
         self.assertEqual(self.post("note", {**self.NOTE, "text": "а здесь?"}), {"id": 3, "delivered": True})
         out = last.stdout.read()
         self.assertEqual(last.wait(timeout=5), 0)
@@ -353,7 +332,7 @@ class ExchangeTest(unittest.TestCase):
         # Страница уже ждёт событий, когда агент отвечает
         threading.Timer(0.5, replier.stdin.close).start()
         started = time.time()
-        ev = self.post("events", {"cursor": 0, "version": data_version(self.dir)})
+        ev = self.post("events", {"cursor": 0, "version": catalog.data_version(self.dir)})
         self.assertLess(time.time() - started, EVENTS_WAIT)
         self.assertEqual(ev, {"replies": [{"id": 1, "text": "чтобы `x` был задан"}], "cursor": 1})
         with urllib.request.urlopen(self.url, timeout=5) as r:
@@ -363,8 +342,8 @@ class ExchangeTest(unittest.TestCase):
 
     def test_thread_reply_shows_last_agent_answer_instead_of_code(self):
         self.queue({"id": 1, **self.NOTE})
-        write_reply(self.dir, 1, "старый ответ")
-        write_reply(self.dir, 1, "чтобы `x` был задан")
+        catalog.add_reply(self.dir, 1, "старый ответ")
+        catalog.add_reply(self.dir, 1, "чтобы `x` был задан")
         self.queue({"id": 2, **self.NOTE, "text": "а если нет?", "thread": 1})
 
         out, _ = self.tool("--next", self.dir).communicate(timeout=5)

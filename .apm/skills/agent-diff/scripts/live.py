@@ -2,13 +2,10 @@
 новый дифф без нового анализа. Строки, изменённые с разобранного снимка, страница помечает серыми
 номерами, а комментарии агента и фрагменты человека переезжают на свои строки нового снимка."""
 
-import json
-import os
-
+import catalog
 from analysis import Analysis
 from gitcmd import DIFF, git
 from patch import parse_diff, side_lines
-from prepare import LIVE
 from resolve import resolve
 
 
@@ -67,20 +64,15 @@ def note_onto(note, cfg, head):
 
 def load(path, analyzed):
     """Данные страницы на снимке новее разобранного или None: живых нет или они от прежнего разбора."""
-    try:
-        with open(os.path.join(path, LIVE)) as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return None
-    return data if data.get("analyzed") == analyzed else None
+    data = catalog.read_live(path)
+    return data if data and data.get("analyzed") == analyzed else None
 
 
 def refresh(path):
     """Снимает рабочее дерево разбора path и пересобирает live.json, если снимок ушёл от показанного.
 
     True — данные страницы изменились; разбор ссылки или диапазона не живой и всегда False."""
-    with open(os.path.join(path, "map.json")) as f:
-        m = json.load(f)
+    m = catalog.read_analysis(path)
     cfg = m.get("live")
     if not cfg:
         return False
@@ -90,18 +82,14 @@ def refresh(path):
     target = resolve(root, None, cfg["remote"], cfg["base"])
     if target.head == shown:
         return False
-    live_path = os.path.join(path, LIVE)
     if target.head == m["head"]:
-        os.remove(live_path)
+        catalog.remove_live(path)
         return True
     changes = interdiff(cfg, m["head"], target.head)
     data = Analysis(root, target, cfg["renames"], cfg["min_lines"]).data({p: fresh(h) for p, h in changes.items()})
     data["analyzed"] = m["head"]
     data["live"] = cfg
-    # Страница читает файл, пока сервер его пишет: она видит или прежний, или новый целиком
-    with open(live_path + ".tmp", "w") as f:
-        json.dump(data, f, ensure_ascii=False)
-    os.replace(live_path + ".tmp", live_path)
+    catalog.write_live(path, data)
     return True
 
 

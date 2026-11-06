@@ -108,20 +108,19 @@ class ClearFeedback(CatalogCase):
 class Analysis(CatalogCase):
     def test_new_analysis_replaces_files_and_drops_live_data(self):
         self.write("live.json", "{}")
-        catalog.write_analysis(self.dir, {"head": "abc"}, "прочитать", "прочее", "описание")
+        catalog.write_analysis(self.dir, {"head": "abc"}, "прочитать", "прочее")
         self.assertEqual(catalog.read_analysis(self.dir), {"head": "abc"})
         self.assertEqual(self.read("read.diff"), "прочитать")
         self.assertEqual(self.read("other.diff"), "прочее")
-        self.assertEqual(self.read("mr.md"), "описание")
         self.assertFalse(os.path.exists(self.file("live.json")))
 
     def test_read_diff_lines_counts_only_line_feeds(self):
-        catalog.write_analysis(self.dir, {}, "а\rб\nв\n", "", "")
+        catalog.write_analysis(self.dir, {}, "а\rб\nв\n", "")
         self.assertEqual(catalog.read_diff_lines(self.dir), 3)
 
     def test_creates_missing_directory(self):
         path = os.path.join(self.dir, "a", "b")
-        catalog.write_analysis(path, {}, "", "", "")
+        catalog.write_analysis(path, {}, "", "")
         self.assertEqual(catalog.read_analysis(path), {})
 
 

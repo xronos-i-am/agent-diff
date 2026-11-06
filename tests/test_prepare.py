@@ -226,6 +226,14 @@ class Command(RepoCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(os.path.exists(os.path.join(sub, "out", "map.json")))
 
+    def test_prepare_writes_no_mr_md_and_does_not_name_it(self):
+        self.change()
+        out = os.path.join(self.tmp, "out")
+        r = self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(out, "mr.md")))
+        self.assertNotIn("mr.md", r.stdout)
+
     def test_read_diff_lines_are_counted_by_lf_only(self):
         self.change(after=b"one\rtwo\rthree\n")
         r = self.tool("HEAD~..HEAD", "--prepare", os.path.join(self.tmp, "out"), cwd=self.repo)

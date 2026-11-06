@@ -15,7 +15,6 @@ _LIVE = "live.json"
 _ANNOTATIONS = "annotations.json"
 _READ_DIFF = "read.diff"
 _OTHER_DIFF = "other.diff"
-_DESCRIPTION = "mr.md"
 _PAGE = "index.html"
 _NOTES = "feedback.jsonl"
 _REPLIES = "replies.jsonl"
@@ -55,10 +54,6 @@ def other_diff_file(path):
     return _file(path, _OTHER_DIFF)
 
 
-def description_file(path):
-    return _file(path, _DESCRIPTION)
-
-
 def notes_file(path):
     return _file(path, _NOTES)
 
@@ -86,15 +81,14 @@ def read_analysis(path):
         return json.load(f)
 
 
-def write_analysis(path, data, read_diff, other_diff, description):
-    """Пишет разбор: данные страницы, дифф для агента, дифф механики и удалённых, описание и коммиты."""
+def write_analysis(path, data, read_diff, other_diff):
+    """Пишет разбор: данные страницы, дифф для агента и дифф механики и удалённых."""
     os.makedirs(path, exist_ok=True)
     _write(path, _ANALYSIS, json.dumps(data, ensure_ascii=False))
     # Новый разбор — на новом снимке: прежние живые данные описывают правки после старого
     remove_live(path)
     _write(path, _READ_DIFF, read_diff)
     _write(path, _OTHER_DIFF, other_diff)
-    _write(path, _DESCRIPTION, description)
 
 
 def read_live(path):

@@ -105,16 +105,12 @@ def page_data(path):
     ann, warnings = load_annotations(path, m["files"])
     cur = live.load(path, m.get("head"))
     data = cur or m
-    cfg = m.get("live")
-    if cur:
-        ann = live.onto(ann, m["files"], data["files"], live.interdiff(cfg, m["head"], data["head"]))
+    # Переписка живёт в файлах каталога, а не на странице: после перезагрузки она снова на своих строках
+    data["ann"], data["notes"] = live.carry(ann, catalog.read_notes(path), m, cur)
     data["analyzed"] = m.get("head")
     # Правила, по которым агент писал аннотацию, — разобранного снимка, а не живого
     data["rules"] = m.get("rules")
-    data["ann"] = ann
     data["version"] = version
-    # Переписка живёт в файлах каталога, а не на странице: после перезагрузки она снова на своих строках
-    data["notes"] = [live.note_onto(n, cfg, data.get("head")) for n in catalog.read_notes(path)]
     data["replies"] = catalog.read_replies(path)
     data["delivered"] = catalog.read_delivered(path)
     return data, warnings

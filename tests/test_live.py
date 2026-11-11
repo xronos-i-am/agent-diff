@@ -1,4 +1,4 @@
-"""Правки рабочего дерева после разбора: перенос строк по диффу между снимками, серые строки
+"""Правки рабочего дерева после разбора: серые строки, перенос аннотации и фрагментов
 и пересборка данных страницы на настоящем git."""
 
 import json
@@ -23,99 +23,6 @@ from server import EVENTS_WAIT  # noqa: E402
 
 def sh(*args, cwd=None, env=None):
     return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True, env=env).stdout.strip()
-
-
-class RemapTest(unittest.TestCase):
-    # Ханки -U0: (начало в старой версии, строк, начало в новой, строк), как в заголовке @@
-    def test_lines_before_hunk_stay(self):
-        self.assertEqual(live.remap([(5, 1, 5, 1)], 4), 4)
-
-    def test_insertion_shifts_lines_below(self):
-        hunks = [(5, 0, 6, 2)]
-        self.assertEqual(live.remap(hunks, 5), 5)
-        self.assertEqual(live.remap(hunks, 6), 8)
-
-    def test_deleted_line_is_gone(self):
-        hunks = [(5, 2, 4, 0)]
-        self.assertIsNone(live.remap(hunks, 6))
-        self.assertEqual(live.remap(hunks, 7), 5)
-
-    def test_rewritten_line_follows_its_place(self):
-        hunks = [(5, 2, 5, 3)]
-        self.assertEqual(live.remap(hunks, 6), 6)
-        self.assertEqual(live.remap(hunks, 7), 8)
-
-    def test_shorter_rewrite_keeps_last_line(self):
-        self.assertEqual(live.remap([(5, 3, 5, 1)], 7), 5)
-
-    def test_shifts_add_up(self):
-        self.assertEqual(live.remap([(2, 0, 3, 1), (8, 1, 9, 3)], 20), 23)
-
-    def test_fresh_lines(self):
-        self.assertEqual(live.fresh([(2, 0, 3, 1), (8, 1, 9, 3), (12, 1, 14, 0)]), [3, 9, 10, 11])
-
-
-class InterdiffTest(unittest.TestCase):
-    """Ханки между двумя коммитами настоящего git по путям нового снимка."""
-
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="agent-diff-live-")
-        self.env = mock.patch.dict(os.environ, {
-            "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@t",
-        })
-        self.env.start()
-        self.repo = os.path.join(self.tmp, "repo")
-        sh("git", "init", "-q", "-b", "main", self.repo)
-
-    def tearDown(self):
-        self.env.stop()
-        shutil.rmtree(self.tmp)
-
-    def commit(self, files):
-        for name, text in files.items():
-            path = os.path.join(self.repo, name)
-            if text is None:
-                os.remove(path)
-            else:
-                with open(path, "w") as f:
-                    f.write(text)
-        sh("git", "add", "-A", cwd=self.repo)
-        sh("git", "commit", "-q", "-m", "c", cwd=self.repo)
-        return sh("git", "rev-parse", "HEAD", cwd=self.repo)
-
-    def interdiff(self, before, after):
-        return live.interdiff({"root": self.repo, "renames": 50}, self.commit(before), self.commit(after))
-
-    def test_deleted_line_like_file_header_keeps_next_hunks(self):
-        body = "".join(f"line{n}\n" for n in range(1, 8))
-        got = self.interdiff({"a.txt": f"-- x\n{body}last\n"}, {"a.txt": f"{body}LAST\n"})
-        self.assertEqual(got, {"a.txt": [(1, 1, 0, 0), (9, 1, 8, 1)]})
-
-    def test_path_with_space(self):
-        got = self.interdiff({"my file.txt": "a\n"}, {"my file.txt": "b\n"})
-        self.assertEqual(got, {"my file.txt": [(1, 1, 1, 1)]})
-
-    def test_quoted_path(self):
-        name = 'tab\tname.txt'
-        self.assertEqual(self.interdiff({name: "a\n"}, {name: "b\n"}), {name: [(1, 1, 1, 1)]})
-
-    def test_user_diff_prefix_does_not_change_paths(self):
-        sh("git", "config", "diff.noprefix", "true", cwd=self.repo)
-        self.assertEqual(self.interdiff({"a.txt": "a\n"}, {"a.txt": "b\n"}), {"a.txt": [(1, 1, 1, 1)]})
-
-    def test_renamed_file_is_under_new_path(self):
-        text = "".join(f"line{n}\n" for n in range(9))
-        got = self.interdiff({"old.txt": text}, {"old.txt": None, "new.txt": text + "tail\n"})
-        self.assertEqual(got, {"new.txt": [(9, 0, 10, 1)]})
-
-    def test_deleted_file_is_under_old_path(self):
-        got = self.interdiff({"keep.txt": "k\n", "gone.txt": "a\n"}, {"gone.txt": None})
-        self.assertEqual(got, {"gone.txt": [(1, 1, 0, 0)]})
-
-    def test_missing_snapshot_has_no_hunks(self):
-        self.assertEqual(live.interdiff({"root": self.repo, "renames": 50}, "0" * 40, "1" * 40), {})
 
 
 class LiveTest(unittest.TestCase):
@@ -229,10 +136,7 @@ class LiveTest(unittest.TestCase):
 
     def test_note_lines_follow_to_current_snapshot(self):
         self.write("a.py", self.lines("line1 FIX line3"))
-        analyzed = self.prepare()["head"]
-        with open(os.path.join(self.dir, "feedback.jsonl"), "w") as f:
-            f.write(json.dumps({"id": 1, "path": "a.py", "side": "new", "start": 3, "end": 3,
-                                "text": "?", "snapshot": analyzed}) + "\n")
+        self.note(self.prepare()["head"], "a.py", 3, 3)
         self.write("a.py", self.lines("NEW line1 FIX line3"))
         live.refresh(self.dir)
         data, _ = page_data(self.dir)
@@ -240,6 +144,69 @@ class LiveTest(unittest.TestCase):
         # В feedback.jsonl фрагмент остаётся на своём снимке: агент читает код этого снимка
         with open(os.path.join(self.dir, "feedback.jsonl")) as f:
             self.assertEqual(json.loads(f.readline())["start"], 3)
+
+    def note(self, snapshot, path, start, end):
+        with open(os.path.join(self.dir, "feedback.jsonl"), "w") as f:
+            f.write(json.dumps({"id": 1, "path": path, "side": "new", "start": start, "end": end,
+                                "text": "?", "snapshot": snapshot}) + "\n")
+
+    def test_note_follows_renamed_file(self):
+        body = "".join(f"line{n}\n" for n in range(1, 11))
+        self.write("a.py", body + "FIX\n")
+        self.note(self.prepare()["head"], "a.py", 10, 10)
+        os.remove(os.path.join(self.repo, "a.py"))
+        self.write("b.py", "NEW1\nNEW2\n" + body + "FIX\n")
+        live.refresh(self.dir)
+        data, _ = page_data(self.dir)
+        self.assertEqual([(n["path"], n["start"], n["end"]) for n in data["notes"]], [("b.py", 12, 12)])
+
+    def test_note_of_deleted_file_keeps_path_and_loses_lines(self):
+        self.write("a.py", self.lines("line1 FIX"))
+        self.note(self.prepare()["head"], "a.py", 2, 2)
+        os.remove(os.path.join(self.repo, "a.py"))
+        live.refresh(self.dir)
+        data, _ = page_data(self.dir)
+        self.assertEqual([(n["path"], n["start"], n["end"]) for n in data["notes"]], [("a.py", None, None)])
+
+    def test_note_of_missing_snapshot_stays_in_place(self):
+        self.write("a.py", self.lines("line1 FIX line3"))
+        self.prepare()
+        self.note("0" * 40, "a.py", 3, 3)
+        self.write("a.py", self.lines("NEW line1 FIX line3"))
+        live.refresh(self.dir)
+        data, _ = page_data(self.dir)
+        self.assertEqual([(n["path"], n["start"], n["end"]) for n in data["notes"]], [("a.py", 3, 3)])
+
+    def test_comment_and_group_follow_renamed_new_file(self):
+        body = "".join(f"new{n}\n" for n in range(1, 11))
+        self.write("a.py", self.lines("line1 FIX"))
+        self.write("n.py", body)
+        self.prepare()
+        with open(os.path.join(self.dir, "annotations.json"), "w") as f:
+            json.dump({"summary": "", "groups": [
+                {"title": "g", "files": [{"path": "a.py", "role": "read"}, {"path": "n.py", "role": "read"}]}],
+                "comments": [{"path": "n.py", "side": "new", "line": 4, "text": "о новом файле"}]}, f)
+        os.remove(os.path.join(self.repo, "n.py"))
+        self.write("m.py", "TOP\n" + body)
+        self.assertTrue(live.refresh(self.dir))
+        data, warnings = page_data(self.dir)
+        self.assertEqual(warnings, [])
+        m = [f["new"] for f in data["files"]].index("m.py")
+        self.assertEqual([(c["file"], c["line"]) for c in data["ann"]["comments"]], [(m, 5)])
+        self.assertEqual([g["title"] for g in data["ann"]["groups"]], ["g"])
+        self.assertIn(m, [x["file"] for x in data["ann"]["groups"][0]["files"]])
+
+
+    def test_comment_of_file_deleted_after_review_goes_to_file_header(self):
+        self.write("a.py", self.lines("line1 FIX"))
+        self.prepare()
+        self.annotate([{"path": "a.py", "side": "new", "line": 2, "text": "о FIX"}])
+        os.remove(os.path.join(self.repo, "a.py"))
+        self.assertTrue(live.refresh(self.dir))
+        data, _ = page_data(self.dir)
+        self.assertEqual([(f["old"], f["new"]) for f in data["files"]], [("a.py", None)])
+        self.assertEqual([(c["file"], c["line"]) for c in data["ann"]["comments"]], [(0, None)])
+        self.assertEqual([x["file"] for x in data["ann"]["groups"][0]["files"]], [0])
 
     def test_waiting_page_gets_edit_after_review(self):
         self.write("a.py", self.lines("line1 FIX"))

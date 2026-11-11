@@ -312,6 +312,15 @@ class Command(RepoCase):
         self.assertIn(f"-Subproject commit {'1' * 40}\n+Subproject commit {'2' * 40}", f["patch"])
         self.assertIn(f"+Subproject commit {'2' * 40}", reading)
 
+    def test_user_diff_submodule_keeps_submodule_patch(self):
+        sh("git", "config", "diff.submodule", "log", cwd=self.repo)
+        self.shift_submodule()
+        data, reading = self.prepared()
+        f = self.submodule_file(data)
+        self.assertIn("diff --git a/sub b/sub", f["patch"])
+        self.assertIn(f"-Subproject commit {'1' * 40}\n+Subproject commit {'2' * 40}", f["patch"])
+        self.assertIn(f"+Subproject commit {'2' * 40}", reading)
+
     def test_shifted_submodule_leaves_other_files_alone(self):
         """Обычный файл в том же MR разбирается как раньше: строки и патч на месте."""
         self.add_submodule()

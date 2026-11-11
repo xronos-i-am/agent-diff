@@ -4,7 +4,7 @@
 import subprocess
 
 GIT = ["git", "-c", "core.quotepath=false"]
-DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]
+DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short"]
 # Коды выхода команды: 0 — успех, 1 — изменений нет / предупреждения --render,
 # 2 — ошибка аргументов, 3 — ошибка окружения или инструмента, 4 — ошибка git или данных
 OK, NOTHING, USAGE, ENV, DATA = 0, 1, 2, 3, 4

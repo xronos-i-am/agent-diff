@@ -125,6 +125,11 @@ class Analysis(CatalogCase):
         catalog.write_analysis(path, {}, "", "")
         self.assertEqual(catalog.read_analysis(path), {})
 
+    def test_missing_analysis_asks_for_prepare(self):
+        with self.assertRaises(ValueError) as e:
+            catalog.read_analysis(self.dir)
+        self.assertEqual(str(e.exception), f"нет {self.file('map.json')}; запустите --prepare {self.dir}")
+
 
 class Live(CatalogCase):
     def test_round_trip_leaves_no_temporary_file(self):
@@ -236,6 +241,15 @@ class Page(CatalogCase):
         page = catalog.write_page(self.dir, "<html>")
         self.assertEqual(page, self.file("index.html"))
         self.assertEqual(self.read("index.html"), "<html>")
+
+
+class Log(CatalogCase):
+    def test_open_and_read_log(self):
+        self.assertEqual(catalog.read_log(self.dir), "")
+        with catalog.open_log(self.dir) as f:
+            f.write("строка лога\n")
+        self.assertEqual(catalog.read_log(self.dir), "строка лога\n")
+        self.assertEqual(catalog.log_file(self.dir), self.file("server.log"))
 
 
 if __name__ == "__main__":

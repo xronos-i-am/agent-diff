@@ -66,6 +66,24 @@ def log_file(path):
     return _file(path, _LOG)
 
 
+def open_log(path):
+    """Открывает лог сервера страницы на запись."""
+    return open(_file(path, _LOG), "w")
+
+
+def read_log(path):
+    """Содержимое лога сервера страницы; лога нет — пустая строка."""
+    try:
+        with open(_file(path, _LOG), errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def annotations_file(path):
+    return _file(path, _ANNOTATIONS)
+
+
 def _write(path, name, text):
     with open(_file(path, name), "w") as f:
         f.write(text)
@@ -77,8 +95,14 @@ def _remove(path, name):
 
 
 def read_analysis(path):
-    with open(_file(path, _ANALYSIS)) as f:
-        return json.load(f)
+    name = _file(path, _ANALYSIS)
+    try:
+        with open(name) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        raise ValueError(f"нет {name}; запустите --prepare {path}") from None
+    except ValueError as e:
+        raise ValueError(f"повреждён {name}: {e}; запустите --prepare {path} заново") from None
 
 
 def write_analysis(path, data, read_diff, other_diff):
@@ -126,12 +150,16 @@ def annotations_stale(path):
 
 
 def read_annotations(path):
-    """Аннотация или None, когда её нет; ValueError — агент её ещё дописывает."""
+    """Аннотация или None, когда её нет; ValueError — агент её ещё дописывает или JSON битый."""
+    file = _file(path, _ANNOTATIONS)
     try:
-        with open(_file(path, _ANNOTATIONS)) as f:
+        with open(file) as f:
             return json.load(f)
     except FileNotFoundError:
         return None
+    except json.JSONDecodeError as e:
+        raise ValueError(f"{file}: невалидный JSON (строка {e.lineno}, столбец {e.colno}); "
+                         f"исправьте синтаксис JSON") from None
 
 
 def data_version(path):
@@ -189,7 +217,7 @@ def add_note(path, note):
 def add_reply(path, note_id, text):
     """Дописывает ответ агента на фрагмент #note_id; фрагмента нет — ValueError."""
     if not any(r["id"] == note_id for r in read_notes(path)):
-        raise ValueError(f"нет фрагмента #{note_id}")
+        raise ValueError(f"нет фрагмента #{note_id}; проверьте номер в выводе --next")
     _append_jsonl(path, _REPLIES, {"id": note_id, "text": text})
 
 

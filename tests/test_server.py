@@ -296,7 +296,7 @@ class ExchangeTest(unittest.TestCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             next_notes(self.dir, wait=0.3)
-        self.assertEqual(buf.getvalue(), "разбор окончен: сервер страницы погас без --stop\n")
+        self.assertEqual(buf.getvalue(), "разбор окончен: сервер страницы погас\n")
         self.assertFalse(os.path.exists(url_file))
 
     def test_agent_alive_from_previous_server_does_not_count(self):
@@ -388,8 +388,15 @@ class ExchangeTest(unittest.TestCase):
     def test_reply_to_unknown_fragment_fails(self):
         r = subprocess.run([sys.executable, "-B", TOOL, "--reply", self.dir, "7"], input="ответ",
                            capture_output=True, text=True)
-        self.assertEqual(r.returncode, 1)
-        self.assertEqual(r.stderr.strip(), "agent-diff: нет фрагмента #7")
+        self.assertEqual(r.returncode, 4)
+        self.assertEqual(r.stderr.strip(), "agent-diff: нет фрагмента #7; проверьте номер в выводе --next")
+
+    def test_reply_without_number_or_text_fails_with_usage_code(self):
+        for num, body in (("abc", "ответ"), ("1", "   ")):
+            r = subprocess.run([sys.executable, "-B", TOOL, "--reply", self.dir, num], input=body,
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2)
+            self.assertTrue(r.stderr.startswith("agent-diff: нужны номер фрагмента и текст ответа в stdin"), r.stderr)
 
     def test_next_exits_after_server(self):
         nxt = self.next_()
@@ -427,12 +434,36 @@ class ExchangeTest(unittest.TestCase):
         req = urllib.request.Request(base + "alive", b"{}", {"Content-Type": "application/json"})
         with self.assertRaises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(req, timeout=5)
-        self.assertEqual(e.exception.code, 404)
-        e.exception.close()
+        with e.exception:
+            self.assertEqual(e.exception.code, 404)
+            payload = json.loads(e.exception.read().decode())
+            self.assertEqual(payload["error"], "нет такого адреса")
+            self.assertTrue(payload["hint"])
+
+    def test_post_invalid_json_returns_400_json(self):
+        req = urllib.request.Request(self.url + "alive", b"{bad", {"Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=5)
+        with e.exception:
+            self.assertEqual(e.exception.code, 400)
+            payload = json.loads(e.exception.read().decode())
+            self.assertIn("битый JSON запроса", payload["error"])
+            self.assertTrue(payload["hint"])
+
+    def test_get_with_invalid_annotations_shape_returns_503_json(self):
+        with open(catalog.annotations_file(self.dir), "w") as f:
+            json.dump({"groups": [{"files": [1]}]}, f)
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(self.url, timeout=10)
+        with e.exception:
+            self.assertEqual(e.exception.code, 503)
+            payload = json.loads(e.exception.read().decode())
+            self.assertIn("annotations.json", payload["error"])
+            self.assertTrue(payload["hint"])
 
 
 class StartTest(unittest.TestCase):
-    """Фоновый --serve: выходит, когда сервер слушает порт, или с кодом 1, когда сервер упал; --stop его гасит."""
+    """Фоновый --serve: выходит, когда сервер слушает порт, или с кодом ошибки и путём к логу; --stop его гасит."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -446,8 +477,7 @@ class StartTest(unittest.TestCase):
         return subprocess.run([sys.executable, "-B", self.tool, *args], capture_output=True, text=True, timeout=30)
 
     def test_serve_returns_when_listening_and_stop_shuts_it(self):
-        with open(os.path.join(self.dir, "map.json"), "w") as f:
-            json.dump({"title": "t", "files": []}, f)
+        catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
         r = self.run_tool("--serve", self.dir, "--no-open")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         url = r.stdout.strip().split("\n")[-1].removeprefix("страница: ")
@@ -455,45 +485,59 @@ class StartTest(unittest.TestCase):
             self.assertEqual(page.status, 200)
         r = self.run_tool("--stop", self.dir)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertFalse(os.path.exists(os.path.join(self.dir, "server.url")))
+        self.assertFalse(catalog.has_url(self.dir))
 
     def test_serve_fails_when_server_crashes(self):
         r = self.run_tool("--serve", self.dir, "--no-open")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("map.json", r.stdout)
-        self.assertFalse(os.path.exists(os.path.join(self.dir, "server.url")))
+        self.assertEqual(r.returncode, 4)
+        self.assertIn("map.json", r.stderr)
+        self.assertIn(f"лог: {catalog.log_file(self.dir)}", r.stderr)
+        self.assertFalse(catalog.has_url(self.dir))
+
+    def test_serve_fails_on_busy_port(self):
+        import socket
+        catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            s.listen(1)
+            port = s.getsockname()[1]
+            r = self.run_tool("--serve", self.dir, "--port", str(port), "--no-open")
+        self.assertEqual(r.returncode, 3)
+        self.assertIn(f"agent-diff: порт {port} занят; укажите другой --port или запустите без него", r.stderr)
+        self.assertIn(f"лог: {catalog.log_file(self.dir)}", r.stderr)
 
     def old_catalog(self):
-        """Каталог разбора версии, которая ещё не писала key и fresh в файлы разбора."""
-        with open(os.path.join(self.dir, "map.json"), "w") as f:
-            json.dump({"title": "t", "head": "h", "files": [
-                {"status": "M", "old": "a", "new": "a", "category": "read", "patch": ""}]}, f)
+        """Каталог разметки версии, которая ещё не писала key и fresh в файлы разбора."""
+        catalog.write_analysis(self.dir, {"title": "t", "head": "h", "files": [
+            {"status": "M", "old": "a", "new": "a", "category": "read", "patch": ""}]}, "", "")
 
     def test_render_refuses_old_catalog(self):
         self.old_catalog()
         r = self.run_tool("--render", self.dir, "--no-open")
-        self.assertEqual(r.returncode, 1)
-        self.assertEqual(r.stderr.strip(), "agent-diff: каталог разбора старой версии — запустите --prepare заново")
+        self.assertEqual(r.returncode, 4)
+        self.assertEqual(r.stderr.strip(), "agent-diff: каталог разметки старой версии — запустите --prepare заново")
 
     def test_serve_refuses_old_catalog(self):
         self.old_catalog()
         r = self.run_tool("--serve", self.dir, "--no-open")
-        self.assertEqual(r.returncode, 1)
-        self.assertEqual(r.stdout.strip(), "agent-diff: каталог разбора старой версии — запустите --prepare заново")
-        self.assertFalse(os.path.exists(os.path.join(self.dir, "server.url")))
+        self.assertEqual(r.returncode, 4)
+        self.assertEqual(r.stderr.strip(),
+                         "agent-diff: каталог разметки старой версии — запустите --prepare заново\n"
+                         f"лог: {catalog.log_file(self.dir)}")
+        self.assertFalse(catalog.has_url(self.dir))
 
     def test_stop_clears_url_of_killed_server(self):
         with open(os.path.join(self.dir, "server.url"), "w") as f:
             f.write("http://127.0.0.1:9/token/\n")
         r = self.run_tool("--stop", self.dir)
-        self.assertEqual(r.returncode, 1)
-        self.assertEqual(r.stderr.strip(), "agent-diff: сервер страницы уже погас — server.url от него убран")
+        self.assertEqual(r.returncode, 3)
+        self.assertEqual(r.stderr.strip(), "agent-diff: сервер страницы погас — server.url от него убран")
         self.assertFalse(os.path.exists(os.path.join(self.dir, "server.url")))
 
     def test_stop_without_server_fails(self):
         r = self.run_tool("--stop", self.dir)
-        self.assertEqual(r.returncode, 1)
-        self.assertEqual(r.stderr.strip(), "agent-diff: сервер страницы уже погас")
+        self.assertEqual(r.returncode, 3)
+        self.assertEqual(r.stderr.strip(), "agent-diff: сервер страницы погас")
 
 
 if __name__ == "__main__":

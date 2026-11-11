@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from collections import namedtuple
 
-from gitcmd import GitError, git, out
+from gitcmd import USAGE, GitError, git, out
 
 # База, голова и заголовок карты
 Target = namedtuple("Target", "old head title")
@@ -222,7 +222,7 @@ def resolve(root, target, remote, base):
         return resolve_mr(root, kind, host, path, n, remote or remote_for(root, host, path), base)
     if target.isdigit():
         # В форке origin — свой репозиторий, а MR открыт в чужом: номер не говорит, в каком
-        raise GitError(f"номер {target} не называет репозиторий; дайте ссылку на MR или PR")
+        raise GitError(f"номер {target} не называет репозиторий; дайте ссылку на MR или PR", USAGE)
     if "..." in target:
         b, h = target.split("...", 1)
         return Target(out(root, "merge-base", b or "HEAD", h or "HEAD"), out(root, "rev-parse", h or "HEAD"), target)
@@ -231,4 +231,4 @@ def resolve(root, target, remote, base):
         return Target(out(root, "rev-parse", b or "HEAD"), out(root, "rev-parse", h or "HEAD"), target)
     # Свою ветку показывает запуск без цели из её worktree, а чужую — ссылка на её MR
     raise GitError(f"{target} — не ссылка и не диапазон; дайте ссылку на MR, PR или коммит, "
-                   f"диапазон A...B или запустите без цели")
+                   f"диапазон A...B или запустите без цели", USAGE)

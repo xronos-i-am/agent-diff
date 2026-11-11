@@ -2,6 +2,7 @@
 а ответы агента и правки аннотации сервер отдаёт странице."""
 
 import contextlib
+import errno
 import http.server
 import json
 import os
@@ -18,7 +19,11 @@ import urllib.request
 
 import catalog
 import live
+from gitcmd import DATA, ENV, OK, USAGE
 from page import build_page, open_window, page_data, window_cmd
+
+
+SERVER_GONE = "сервер страницы погас"
 
 
 # Вкладка шлёт alive раз в минуту: молчит три — закрыта, даже если bye не дошёл
@@ -136,7 +141,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
             # Ошибка повторяется на каждом снимке: агенту хватает её первого раза
             if str(e) != state["refresh_error"]:
                 state["refresh_error"] = str(e)
-                print(f"!!! правки рабочего дерева не показаны: {e}", flush=True)
+                print(f"agent-diff: правки рабочего дерева не показаны: {e}", flush=True)
         finally:
             state["refreshed"] = time.time()
             refreshing.release()
@@ -164,26 +169,41 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 self.end_headers()
                 self.wfile.write(data)
 
+        def reply_error(self, code, error, hint=None):
+            self.reply(code, json.dumps({"error": error, "hint": hint}, ensure_ascii=False),
+                       "application/json; charset=utf-8")
+
         def do_GET(self):
             if self.path != f"/{token}/":
-                return self.reply(404, "нет такой страницы", "text/plain; charset=utf-8")
+                return self.reply_error(404, "нет такой страницы",
+                                        "откройте адрес из вывода --serve или позовите --open")
             # Страница собирается заново на каждый запрос: в ней последний снимок, аннотация и вся переписка
             refresh(force=True)
+            last_err = None
             for _ in range(GET_RETRIES):
-                with contextlib.suppress(ValueError):
+                try:
                     page_html, _ = build_page(path)
                     return self.reply(200, page_html, "text/html; charset=utf-8")
+                except ValueError as e:
+                    last_err = str(e)
                 time.sleep(EVENTS_POLL)
-            self.reply(503, "агент дописывает annotations.json — обновите страницу через пару секунд",
-                       "text/plain; charset=utf-8")
+            self.reply_error(503, last_err or "не удалось собрать страницу",
+                             "агент дописывает или исправляет annotations.json — обновите страницу через пару секунд")
 
         def do_POST(self):
             # application/json с чужого сайта браузер шлёт только после preflight, а на него сервер не отвечает
             action = self.path.removeprefix(f"/{token}/")
             if action not in ("note", "alive", "bye", "events", "open", "stop", "clear_feedback") or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
-                return self.reply(404, "нет такого адреса", "text/plain; charset=utf-8")
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-            getattr(self, f"post_{action}")(body)
+                return self.reply_error(404, "нет такого адреса",
+                                        "обновите страницу или откройте её заново через --open")
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            except ValueError as e:
+                return self.reply_error(400, f"битый JSON запроса: {e}", "обновите страницу")
+            try:
+                getattr(self, f"post_{action}")(body)
+            except Exception as e:
+                self.reply_error(500, str(e), "закройте окно и откройте страницу заново через --open")
 
         def post_clear_feedback(self, body):
             catalog.clear_feedback(path)
@@ -237,7 +257,12 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
     sys.stdout.reconfigure(line_buffering=True)
     # SIGTERM до первого файла каталога: без обработчика finally не убрал бы server.url, и next ждал бы погасший сервер
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    try:
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    except OSError as e:
+        if e.errno == errno.EADDRINUSE:
+            raise OSError(errno.EADDRINUSE, f"порт {port} занят; укажите другой --port или запустите без него") from None
+        raise
     url = f"http://127.0.0.1:{srv.server_port}/{token}/"
 
     def open_page_window(cmd):
@@ -296,8 +321,7 @@ def start(path, open_browser, port, idle_minutes=30):
     r, w = os.pipe()
     cmd = [sys.executable, "-B", TOOL, "--serve", path, "--foreground", "--ready-fd", str(w),
            "--port", str(port), "--idle-minutes", str(idle_minutes)] + ([] if open_browser else ["--no-open"])
-    log_path = catalog.log_file(path)
-    with open(log_path, "w") as log:
+    with catalog.open_log(path) as log:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 pass_fds=(w,), start_new_session=True)
     os.close(w)
@@ -311,16 +335,15 @@ def start(path, open_browser, port, idle_minutes=30):
     shown = b"".join(chunks).decode(errors="replace")
     if shown.endswith(READY):
         print(shown[:-len(READY)], end="")
-        return 0
+        return OK
     if time.time() >= deadline and proc.poll() is None:
         # Срок вышел, а READY нет: сервер завис на старте. Закрытый раньше срока канал — упавший сервер, он выходит сам
         proc.terminate()
-        print(f"agent-diff: сервер не начал слушать порт за {START_WAIT} с")
+        print(f"agent-diff: сервер не начал слушать порт за {START_WAIT} с", file=sys.stderr)
     proc.wait()
-    print(shown, end="")
-    with open(log_path) as f:
-        print(f.read(), end="")
-    return 1
+    print(shown + catalog.read_log(path), end="", file=sys.stderr)
+    print(f"лог: {catalog.log_file(path)}", file=sys.stderr)
+    return proc.returncode if proc.returncode in (USAGE, ENV, DATA) else ENV
 
 
 def stop(path):
@@ -331,14 +354,14 @@ def stop(path):
     try:
         url = catalog.read_url(path)
     except FileNotFoundError:
-        raise ValueError("сервер страницы уже погас") from None
+        raise ValueError(SERVER_GONE) from None
     req = urllib.request.Request(url + "stop", b"{}", {"Content-Type": "application/json"})
     try:
         urllib.request.urlopen(req, timeout=5).close()
     except OSError:
         # server.url от сервера, которого убили без finally: next ждал бы его до таймаута
         catalog.remove_url(path)
-        raise ValueError("сервер страницы уже погас — server.url от него убран") from None
+        raise ValueError(f"{SERVER_GONE} — server.url от него убран") from None
     deadline = time.time() + STOP_WAIT
     while catalog.has_url(path):
         if time.time() >= deadline:
@@ -460,7 +483,7 @@ def next_notes(path, wait=None):
             return
         if time.time() >= deadline:
             if server_gone(path):
-                print("разбор окончен: сервер страницы погас без --stop", flush=True)
+                print(f"разбор окончен: {SERVER_GONE}", flush=True)
             else:
                 print(f"фрагментов нет — ждать дальше: {TOOL} --next {path}{wait_arg(wait)}", flush=True)
             return
@@ -490,7 +513,7 @@ def send_reply(path, note_id, text, wait=None):
     catalog.add_reply(path, note_id, text)
     if not catalog.has_url(path):
         # Тем же началом, что у next: агент узнаёт конец разбора по одной строке
-        print(f"разбор окончен: сервер страницы погас, ответ на #{note_id} записан — его покажет страница "
+        print(f"разбор окончен: {SERVER_GONE}, ответ на #{note_id} записан — его покажет страница "
               f"от нового --serve")
         return
     print(f"ответ на #{note_id} на странице", flush=True)
@@ -521,11 +544,11 @@ def open_page(path):
     except OSError:
         # server.url от сервера, которого убили без finally, новый сервер перепишет
         code = start(path, True, 0)
-        if code == 0:
-            print(f"сервер страницы погас и запущен заново: --next вышел вместе с ним — ждать фрагментов: "
+        if code == OK:
+            print(f"{SERVER_GONE} и запущен заново: --next вышел вместе с ним — ждать фрагментов: "
                   f"{TOOL} --next {path}")
         return code
     print(f"страница: {url}" if opened else f"нет ни Chrome, ни xdg-open — откройте адрес вручную: {url}")
-    return 0
+    return OK
 
 

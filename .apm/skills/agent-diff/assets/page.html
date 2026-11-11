@@ -96,6 +96,7 @@ tr.jump td { background: var(--sent) !important; box-shadow: inset 0 0 0 2px var
 .st { display: inline-block; width: 1em; text-align: center; font-weight: 700; }
 .st.ok { color: var(--ok); }
 .st.bad { color: var(--bad); cursor: help; }
+.err { color: var(--bad); }
 .st.queued { color: var(--muted); cursor: help; }
 .st.spin { width: .85em; height: .85em; vertical-align: -1px; border: 2px solid var(--line);
            border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
@@ -412,9 +413,19 @@ const TAB = Math.random().toString(36).slice(2);
 const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
 let agentOff = null;
 
-const post = (action, body, extra) => fetch(action, {
-  method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), ...extra,
-});
+async function post(action, body, extra) {
+  let r;
+  try {
+    r = await fetch(action, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), ...extra,
+    });
+  } catch (err) {
+    throw new Error('сервер страницы не отвечает — закройте окно и откройте страницу заново');
+  }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error([data.error || `ошибка сервера (${r.status})`, data.hint].filter(Boolean).join('; '));
+  return data;
+}
 
 // Реплика человека начинается иконкой, она меняется на месте: отправляется → ✓ получил или ⏳ в очереди
 function markEntry(s) {
@@ -425,7 +436,8 @@ function markEntry(s) {
     late: '<span class="st queued" title="агент пока не получил — дойдёт, когда он снова начнёт ждать фрагментов">⏳</span>',
     fail: `<span class="st bad" title="сервер не принял комментарий (${esc(s.err)})">✗</span>`,
   }[s.state];
-  return `${ic(icon)} ${s.id ? `#${s.id} ` : ''}${esc(s.text)}`;
+  const err = s.state === 'fail' ? ` <span class="err">(${esc(s.err)})</span>` : '';
+  return `${ic(icon)} ${s.id ? `#${s.id} ` : ''}${esc(s.text)}${err}`;
 }
 
 // Ветка — первый фрагмент, ответы человека в ней и ответы агента по порядку, все под одной строкой диффа.
@@ -508,9 +520,7 @@ function setAgent(msg) {
 async function heartbeat() {
   clearTimeout(heartbeat.t);
   try {
-    const r = await post('alive', {tab: TAB});
-    if (!r.ok) throw new Error(r.status);
-    const st = await r.json();
+    const st = await post('alive', {tab: TAB});
     setAgent(st.listening ? null : AGENT_OFF);
     sent.forEach((s, k) => { if (s.state === 'late' && s.id <= st.delivered) { s.state = 'ok'; refresh(k); } });
     if (reask && reask.state === 'late' && reask.id <= st.delivered) { reask.state = 'ok'; drawRe(); }
@@ -640,9 +650,7 @@ async function reanalyze() {
   reask = {state: 'sending', text: '', analyzed: D.analyzed};
   drawRe();
   try {
-    const r = await post('note', {kind: 'reanalyze', snapshot: D.head});
-    if (!r.ok) throw new Error(r.status);
-    const res = await r.json();
+    const res = await post('note', {kind: 'reanalyze', snapshot: D.head});
     reask.id = res.id;
     reask.state = res.delivered ? 'ok' : 'late';
     if (!res.delivered) pollSoon();
@@ -659,10 +667,9 @@ async function clearFeedback() {
   if (!confirm('Очистить все комментарии и ответы?')) return;
   if (SERVED) {
     try {
-      const r = await post('clear_feedback', {});
-      if (!r.ok) throw new Error(r.status);
+      await post('clear_feedback', {});
     } catch (err) {
-      showToast(`Сервер не ответил (${err.message})`);
+      showToast(`Комментарии не очищены: ${err.message}`);
       return;
     }
   }
@@ -704,9 +711,7 @@ function addReply(r) {
 async function listen() {
   const epoch = feedbackEpoch;
   try {
-    const r = await post('events', {cursor, version, keys: D.files.map(f => f.key)});
-    if (!r.ok) throw new Error(r.status);
-    const ev = await r.json();
+    const ev = await post('events', {cursor, version, keys: D.files.map(f => f.key)});
     if (epoch !== feedbackEpoch) { listen(); return; }
     (ev.replies || []).forEach(addReply);
     if (ev.cursor !== undefined) cursor = ev.cursor;
@@ -809,16 +814,14 @@ async function send() {
   // Сервер отвечает, когда --next напечатал фрагмент агенту, но не позже чем через 10 с: агент, занятый
   // ответом на прошлую пачку, получит фрагмент следующим вызовом, а слушает ли он, скажет alive
   try {
-    const r = await post('note', note);
-    if (!r.ok) throw new Error(r.status);
-    const res = await r.json();
+    const res = await post('note', note);
     s.id = res.id;
     s.state = res.delivered ? 'ok' : 'late';
     if (!res.delivered) pollSoon();
   } catch (err) {
     s.state = 'fail';
     s.err = err.message;
-    showToast(`Сервер не ответил (${err.message}) — закройте окно и откройте страницу заново`);
+    showToast(`Комментарий не отправлен: ${err.message}`);
   }
   refresh(k);
 }

@@ -14,6 +14,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 SKILL = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff")
 sys.path.insert(0, os.path.join(SKILL, "scripts"))
+import catalog  # noqa: E402
 import mechanics  # noqa: E402
 import page  # noqa: E402
 
@@ -56,6 +57,35 @@ class Categories(unittest.TestCase):
         e.binary = True
         with mock.patch.object(mechanics, "CATEGORIES", ("read",)), self.assertRaises(KeyError):
             mechanics.classify("", [e], mechanics.Moved([], []), "", "", False)
+
+
+class AnnotationsShape(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.ann_file = catalog.annotations_file(self.dir)
+        catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
+
+    def check_fails(self, raw, *parts):
+        with open(self.ann_file, "w") as f:
+            f.write(raw if isinstance(raw, str) else json.dumps(raw))
+        with self.assertRaises(ValueError) as e:
+            page.load_annotations(self.dir, [])
+        msg = str(e.exception)
+        self.assertIn(self.ann_file, msg)
+        self.assertIn("; ", msg)
+        for p in parts:
+            self.assertIn(p, msg)
+
+    def test_broken_json_names_file_and_line(self):
+        self.check_fails('{"summary":\n', "строка 2")
+
+    def test_invalid_shapes_raise_value_error_with_path_and_record_index(self):
+        self.check_fails([], "не объект")
+        self.check_fails({"comments": "x"}, "comments")
+        self.check_fails({"comments": [{"path": "a"}, 1]}, "comments[1]")
+        self.check_fails({"groups": [1]}, "groups[0]")
+        self.check_fails({"groups": [{"files": [1]}]}, "groups[0].files[0]")
 
 
 if __name__ == "__main__":

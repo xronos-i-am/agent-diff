@@ -28,9 +28,33 @@ CHROME_FLAGS = [
 ]
 
 
-class OldCatalog(ValueError):
-    """Каталог разметки записан версией без key и fresh в файлах разбора: страница не получала бы обновлений.
-    Разбор дешевле повторить, а каталог всё равно временный. Текст — для человека, без префикса agent-diff."""
+def check_annotations(path, ann):
+    """Проверяет форму annotations.json; не та форма — ValueError с путём к файлу и номером записи."""
+    name = catalog.annotations_file(path)
+    hint = "исправьте аннотацию по шаблону"
+    if not isinstance(ann, dict):
+        raise ValueError(f"{name}: корень — не объект; {hint}")
+    if not isinstance(ann.get("summary", ""), str):
+        raise ValueError(f"{name}: summary — не строка; {hint}")
+    groups = ann.get("groups", [])
+    if not isinstance(groups, list):
+        raise ValueError(f"{name}: groups — не список; {hint}")
+    for i, g in enumerate(groups):
+        if not isinstance(g, dict):
+            raise ValueError(f"{name}: groups[{i}] (запись #{i + 1}) — не объект; {hint}")
+        items = g.get("files", [])
+        if not isinstance(items, list):
+            raise ValueError(f"{name}: groups[{i}].files (запись #{i + 1}) — не список; {hint}")
+        for j, item in enumerate(items):
+            if not isinstance(item, dict) or not isinstance(item.get("path"), (str, type(None))):
+                raise ValueError(f"{name}: groups[{i}].files[{j}] (запись #{j + 1}) — не объект файла; {hint}")
+    comments = ann.get("comments", [])
+    if not isinstance(comments, list):
+        raise ValueError(f"{name}: comments — не список; {hint}")
+    for i, c in enumerate(comments):
+        if (not isinstance(c, dict) or not isinstance(c.get("path"), (str, type(None)))
+                or not isinstance(c.get("line"), (int, type(None))) or isinstance(c.get("line"), bool)):
+            raise ValueError(f"{name}: comments[{i}] (запись #{i + 1}) — не объект комментария; {hint}")
 
 
 def load_annotations(path, files):
@@ -42,6 +66,8 @@ def load_annotations(path, files):
         warnings.append("annotations.json от прошлого разбора — запиши аннотацию заново")
     else:
         ann = catalog.read_annotations(path)
+        if ann is not None:
+            check_annotations(path, ann)
     by_path = {}
     for i, f in enumerate(files):
         for p in (f["old"], f["new"]):
@@ -101,7 +127,7 @@ def page_data(path):
     version = catalog.data_version(path)
     m = catalog.read_analysis(path)
     if any("key" not in f for f in m["files"]):
-        raise OldCatalog("каталог разбора старой версии — запустите --prepare заново")
+        raise ValueError("каталог разметки старой версии — запустите --prepare заново")
     ann, warnings = load_annotations(path, m["files"])
     cur = live.load(path, m.get("head"))
     data = cur or m

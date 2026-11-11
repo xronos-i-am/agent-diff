@@ -17,6 +17,7 @@ sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
 import analysis  # noqa: E402
+import catalog  # noqa: E402
 import mechanics  # noqa: E402
 import prepare  # noqa: E402
 from patch import side_lines  # noqa: E402
@@ -355,24 +356,57 @@ class Command(RepoCase):
     def test_no_changes_is_message_and_exit_1(self):
         self.change()
         r = self.tool("HEAD..HEAD", cwd=self.repo)
-        self.assertEqual((r.returncode, r.stdout), (1, "HEAD..HEAD: изменений нет\n"))
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "HEAD..HEAD: изменений нет\n", ""))
 
     def test_git_failure_is_message_without_traceback(self):
         self.commit("a.txt", b"one\n")
         r = self.tool("нет-такой..HEAD", cwd=self.repo)
-        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.returncode, 4)
         self.assertTrue(r.stderr.startswith("agent-diff: git rev-parse нет-такой\n"), r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
     def test_outside_repository(self):
         r = self.tool(cwd=self.tmp)
-        self.assertEqual(r.returncode, 1)
-        self.assertTrue(r.stderr.startswith("agent-diff: git rev-parse --show-toplevel\n"), r.stderr)
+        self.assertEqual(r.returncode, 4)
+        self.assertEqual(r.stderr.strip(), "agent-diff: не git-репозиторий; запустите внутри репозитория")
+
+    def test_missing_remote(self):
+        self.commit("a.txt", b"one\n")
+        r = self.tool("https://github.com/other/repo/pull/1", cwd=self.repo)
+        self.assertEqual(r.returncode, 4)
+        self.assertEqual(r.stderr.strip(),
+                         "agent-diff: в репозитории нет remote для github.com/other/repo; "
+                         "запустите в клоне github.com/other/repo или укажите --remote")
+
+    def test_permission_denied(self):
+        self.change()
+        locked = os.path.join(self.tmp, "locked")
+        os.makedirs(locked, mode=0o500)
+        self.addCleanup(os.chmod, locked, 0o700)
+        r = self.tool("HEAD~..HEAD", "--prepare", os.path.join(locked, "out"), cwd=self.repo)
+        self.assertEqual(r.returncode, 3)
+        self.assertTrue(r.stderr.startswith("agent-diff: нет прав на "), r.stderr)
+        self.assertIn("; проверьте права или укажите другой каталог", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_corrupt_annotations_on_render(self):
+        self.change()
+        out = os.path.join(self.tmp, "out")
+        self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
+        ann = catalog.annotations_file(out)
+        for text, detail in (('{"summary":', "строка 1"), ('{"groups": [{"files": [1]}]}', "groups[0].files[0]")):
+            with open(ann, "w") as f:
+                f.write(text)
+            r = self.tool("--render", out, "--no-open", cwd=self.repo)
+            self.assertEqual(r.returncode, 4)
+            self.assertTrue(r.stderr.startswith(f"agent-diff: {ann}: "), r.stderr)
+            self.assertIn(detail, r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
 
     def test_target_error_is_message(self):
         self.commit("a.txt", b"one\n")
         r = self.tool("6", cwd=self.repo)
-        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.returncode, 2)
         self.assertEqual(r.stderr.strip(), "agent-diff: номер 6 не называет репозиторий; дайте ссылку на MR или PR")
 
 

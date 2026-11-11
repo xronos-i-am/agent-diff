@@ -74,6 +74,8 @@ td.expand { direction: ltr; padding: 0; }
 td.expand button { display: block; width: 100%; height: 20px; padding: 0; border: 0; border-radius: 0; background: transparent;
                    color: var(--accent); font-size: 17px; font-weight: 700; line-height: 20px; }
 td.expand button:hover { background: var(--accent); color: var(--bg); }
+.copy-path { flex: none; padding: 0 4px; border: 0; background: transparent; color: var(--fg); cursor: pointer; line-height: 1; }
+.copy-path:hover { color: var(--accent); }
 .cmt-file { background: var(--cmt); border-left: 3px solid var(--cmt-edge); padding: 6px 10px; margin: 4px 0; }
 code { font-family: ui-monospace, monospace; font-size: 14px; background: var(--panel);
        padding: 0 4px; border-radius: 4px; border: 1px solid var(--line); }
@@ -163,11 +165,21 @@ function fileBlock(i, role, note, open) {
   d.dataset.key = blockKey(i, role, note);
   d.dataset.path = f.new || f.old;
   d.open = open;
-  d.innerHTML = `<summary><span class="path">${esc(label(f))}</span><span class="stat">${esc(stat(f))}</span>`
+  d.innerHTML = `<summary><span class="path">${esc(label(f))}</span>`
+    + `<button type="button" class="copy-path" title="скопировать путь файла" aria-label="скопировать путь файла">📋</button><span class="stat">${esc(stat(f))}</span>`
     + (role ? `<span class="badge ${role}">${ROLE[role] || esc(role)}</span>` : '')
     + (note ? `<span class="note">${fmt(note)}</span>` : '')
     + `<label class="viewed-box" onclick="event.stopPropagation()"><input type="checkbox" ${open ? '' : 'checked'}> просмотрен</label></summary>`
     + `<div class="file-cmts"></div><div class="diff"></div>`;
+  // Путь без абсолютной части и номера строки; клик по кнопке не сворачивает и не раскрывает файл
+  const copyBtn = d.querySelector('.copy-path');
+  copyBtn.addEventListener('click', async e => {
+    e.preventDefault(); e.stopPropagation();
+    if (!await copyText(d.dataset.path)) { showToast('Буфер обмена недоступен: путь не скопирован'); return; }
+    // Новый путь переименованного файла и старый путь удалённого — тот же d.dataset.path
+    copyBtn.textContent = '✓';
+    setTimeout(() => { copyBtn.textContent = '📋'; }, 1500);
+  });
   // Галочка — то же, что свёрнутый файл: отметить файл значит свернуть его
   const box = d.querySelector('.viewed-box input');
   box.addEventListener('change', () => { d.open = !box.checked; });
@@ -515,6 +527,15 @@ function pollSoon() {
   heartbeat.t = setTimeout(heartbeat, 5000);
 }
 
+// Буфер обмена: navigator.clipboard, а без него — временный textarea; false, если не вышло ни то, ни другое
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (err) {
+    const t = document.createElement('textarea');
+    t.value = text; t.style.cssText = 'position:fixed;opacity:0;top:0'; document.body.appendChild(t); t.select();
+    try { return document.execCommand('copy'); } catch (e) { return false; } finally { t.remove(); }
+  }
+}
+
 function showToast(text) {
   toast.textContent = text;
   toast.style.display = 'block';
@@ -772,11 +793,8 @@ async function send() {
   if (!SERVED) {
     const lang = (p.path.split('.').pop() || '');
     const md = `${where(p)}\n\`\`\`${lang}\n${p.code}\n\`\`\`\n${text}`;
-    try { await navigator.clipboard.writeText(md); } catch (err) {
-      const t = document.createElement('textarea');
-      t.value = md; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
-    }
-    showToast('Фрагмент с комментарием в буфере обмена');
+    if (!await copyText(md)) showToast('Буфер обмена недоступен: фрагмент не скопирован');
+    else showToast('Фрагмент с комментарием в буфере обмена');
   }
   sent.push(s);
   const k = sent.length - 1;

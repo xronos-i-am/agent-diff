@@ -369,8 +369,7 @@ function decorate(i, el) {
     if (idx >= 0) drawThread(k, below(rows[idx]), below((s.side === 'old' ? R : L)[idx]));
     // Строку из раскрытого контекста после перезагрузки не видно, а удалённой правкой строки нет вовсе:
     // ветка встаёт над диффом файла
-    else lost += `<div class="muted sent-file-where">${s.side}${s.line === null ? '' : ':' + s.line}</div>`
-      + `<div data-sent-file="${k}">${fileThread(k)}</div>`;
+    else lost += lostThread(k, `${s.side}${s.line === null ? '' : ':' + s.line}`);
   });
   if (lost) el.insertAdjacentHTML('afterbegin', lost);
 }
@@ -443,6 +442,10 @@ function drawThread(k, tr, other) {
 
 const fileThread = k => threadItems(sent[k]).map(([cls, inner]) =>
   `<div class="cmt-file${cls === 'sent-row' ? ' sent-file' : ''}">${inner}</div>`).join('');
+
+// Ветка без своей строки диффа: подпись говорит, где фрагмент был
+const lostThread = (k, label) =>
+  `<div class="muted sent-file-where">${esc(label)}</div><div data-sent-file="${k}">${fileThread(k)}</div>`;
 
 // Ответ в ветке рисуется под строкой её первого фрагмента: свою строку диффа ему выделять не из чего
 const rootOf = k => (sent[k].thread ? sent.findIndex(x => x.id === sent[k].thread) : k);
@@ -545,7 +548,10 @@ function pick() {
   };
 }
 
-function where(p) { return `${p.path} ${p.side}:${p.start}${p.end !== p.start ? '–' + p.end : ''}`; }
+// У фрагмента удалённого файла строк нет: остаются путь и сторона
+function where(p) {
+  return `${p.path} ${p.side}` + (p.start === null ? '' : `:${p.start}${p.end !== p.start ? '–' + p.end : ''}`);
+}
 
 function closeAsk() {
   ask.style.display = 'none';
@@ -588,13 +594,24 @@ function placeNotes(notes) {
   const fileFor = x => D.files.findIndex(f => pathOf(f, x.side) === x.path);
   for (const n of notes || []) {
     if (n.kind) continue;
-    const at = {file: fileFor(n), start: n.start, end: n.end, line: n.end};
+    // Путь тоже: после переименования ответ в ветке иначе ушёл бы агенту со старым путём
+    const at = {file: fileFor(n), path: n.path, start: n.start, end: n.end, line: n.end};
     const s = sent.find(x => x.id === n.id);
     if (s) Object.assign(s, at);
-    else sent.push({...at, path: n.path, side: n.side, code: n.code, text: n.text, id: n.id,
+    else sent.push({...at, side: n.side, code: n.code, text: n.text, id: n.id,
                     thread: n.thread || null, state: n.id <= D.delivered ? 'ok' : 'late'});
   }
   sent.forEach(s => { if (!s.id) s.file = fileFor(s); });
+}
+
+// Фрагменты файлов, ушедших из диффа: строки под ветку нет, а вопрос человека и ответ агента остаются на странице.
+// Блок рисуется заново с каждой перерисовкой страницы: файл вернулся — ветка уходит к своей строке, ушёл — встаёт сюда
+function drawOut() {
+  const el = document.getElementById('out');
+  if (!el) return;
+  const ks = sent.map((s, k) => k).filter(k => sent[k].file < 0 && !sent[k].thread);
+  el.hidden = !ks.length;
+  el.innerHTML = `<h3>Вне диффа (${ks.length})</h3>` + ks.map(k => lostThread(k, where(sent[k]))).join('');
 }
 
 async function reanalyze() {
@@ -638,6 +655,7 @@ async function clearFeedback() {
   closeAsk();
   document.querySelectorAll('tr[data-sent], [data-sent-file], .sent-file-where').forEach(el => el.remove());
   document.querySelectorAll('details.file[open] .diff').forEach(alignRows);
+  drawOut();
   if (D) {
     D.notes = [];
     D.replies = [];
@@ -840,6 +858,8 @@ function build(prev) {
   });
   app.appendChild(bar);
   drawRe();
+  app.insertAdjacentHTML('beforeend', '<div class="box" id="out" hidden></div>');
+  drawOut();
 
   A.groups.forEach((g, k) => {
     const sec = document.createElement('section');

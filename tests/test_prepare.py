@@ -237,9 +237,9 @@ class Command(RepoCase):
     def test_read_diff_lines_are_counted_by_lf_only(self):
         self.change(after=b"one\rtwo\rthree\n")
         r = self.tool("HEAD~..HEAD", "--prepare", os.path.join(self.tmp, "out"), cwd=self.repo)
-        with open(os.path.join(self.tmp, "out", "read.diff"), "rb") as f:
-            want = f.read().count(b"\n") + 1
-        self.assertIn(f"read.diff, строк: {want}\n", r.stdout)
+        with open(os.path.join(self.tmp, "out", "read.diff"), newline="\n") as f:
+            self.assertEqual(len(f.readlines()), 10)
+        self.assertIn("read.diff, строк: 10\n", r.stdout)
 
     def test_diffs_are_split_by_category(self):
         self.commit("kept.txt", b"".join(b"line %d\n" % n for n in range(9)))

@@ -116,7 +116,9 @@ class Analysis(CatalogCase):
 
     def test_read_diff_lines_counts_only_line_feeds(self):
         catalog.write_analysis(self.dir, {}, "а\rб\nв\n", "")
-        self.assertEqual(catalog.read_diff_lines(self.dir), 3)
+        self.assertEqual(catalog.read_diff_lines(self.dir), 2)
+        catalog.write_analysis(self.dir, {}, "а\rб\nв", "")
+        self.assertEqual(catalog.read_diff_lines(self.dir), 2)
 
     def test_creates_missing_directory(self):
         path = os.path.join(self.dir, "a", "b")

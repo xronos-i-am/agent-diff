@@ -44,10 +44,11 @@ def read_diff_file(path):
 
 
 def read_diff_lines(path):
-    """Номер последней строки у инструмента чтения агента: он считает и строку после последнего \\n.
+    """Номер последней строки у инструмента чтения агента: завершающий \\n новую строку не начинает.
     Файл читается байтами: текстовый режим сделал бы переводом строки и \\r внутри строки диффа."""
     with open(_file(path, _READ_DIFF), "rb") as f:
-        return f.read().count(b"\n") + 1
+        raw = f.read()
+    return raw.count(b"\n") + (1 if raw and not raw.endswith(b"\n") else 0)
 
 
 def other_diff_file(path):

@@ -117,6 +117,8 @@ agent-diff --base master --html
 
 ## Разработка
 
+Исходник скилла, его скриптов и ассетов — `.apm/skills/agent-diff/`. Скиллы в `.claude/skills/` и `.agents/skills/` собирает `make setup` — agent-diff из `.apm/`, dev-скиллы из `apm_modules/`, — и следующий `make setup` затирает правки в них. `apm_modules/` — dev-зависимости из `apm.yml` и их зависимости, а не код этого репозитория.
+
 | Команда | Когда |
 | --- | --- |
 | `make test` | после правки скилла или команды |

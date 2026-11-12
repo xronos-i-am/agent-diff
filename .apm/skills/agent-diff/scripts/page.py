@@ -22,6 +22,7 @@ EMBEDDED = {
     for name, file in (
         ("HUNKS", "hunks.js"),
         ("TALK", "talk.js"),
+        ("MARKUP", "markup.js"),
         ("TOC", "toc.js"),
         ("PAGE_JS", "page.js"),
         ("PAGE_CSS", "page.css"),

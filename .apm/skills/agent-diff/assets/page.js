@@ -4,7 +4,11 @@ let D = JSON.parse(document.getElementById('data').textContent);
 let A = D.ann;
 const ic = x => `<span class="ic">${x}</span>`;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+// Однострочный fmt — для заметки в шапке файла: ей нужна строка без блоков, а blockKey ключуется сырым текстом заметки.
+// Остальной текст идёт через md
 const fmt = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+const markup = createMarkup(window.markdownit);
+const md = markup.render;
 const label = f => (f.old && f.new && f.old !== f.new ? `${f.old} → ${f.new}` : f.new || f.old);
 // Ключ блока меняется вместе с файлом или комментариями агента к нему: блок с прежним ключом перерисовка переносит как есть.
 // Ветки человека в ключ не входят: они рисуются сразу и обновляются по ключу ветки
@@ -742,7 +746,8 @@ async function post(action, body, extra) {
 }
 
 // Реплика человека начинается иконкой, она меняется на месте: отправляется → ✓ получил или ⏳ в очереди
-function markEntry(s) {
+// rich: ответ человека в ветке рендерится как Markdown, а короткий вопрос в строке ветки остаётся текстом
+function markEntry(s, rich) {
   if (s.state === 'copied') return `${ic('📋')} скопировано для агента — вставьте в терминал: ${esc(s.text)}`;
   const icon = {
     sending: '<span class="st spin" title="отправляется"></span>',
@@ -751,15 +756,17 @@ function markEntry(s) {
     fail: `<span class="st bad" title="сервер не принял комментарий (${esc(s.err)})">✗</span>`,
   }[s.state];
   const err = s.state === 'fail' ? ` <span class="err">(${esc(s.err)})</span>` : '';
-  return `${ic(icon)} ${s.id ? `#${s.id} ` : ''}${esc(s.text)}${err}`;
+  const id = s.id ? `#${s.id} ` : '';
+  if (rich) return `<div class="reply">${ic(icon)} <div>${id}${md(s.text)}${err}</div></div>`;
+  return `${ic(icon)} ${id}${esc(s.text)}${err}`;
 }
 
 // Ветка — первый фрагмент, ответы человека в ней и ответы агента по порядку, все под одной строкой диффа.
 // Для человека ответ агента — то же, что комментарий аннотации, поэтому и выглядит так же
 function threadItems(t) {
-  const items = t.items.map(x => {
-    if (x.type === 'sent') return ['sent-row', markEntry(x)];
-    if (x.type === 'agent') return ['agent', `<div class="reply">${ic('🤖')} ${fmt(x.text)}</div>`];
+  const items = t.items.map((x, i) => {
+    if (x.type === 'sent') return ['sent-row', markEntry(x, i > 0)];
+    if (x.type === 'agent') return ['agent', `<div class="reply">${ic('🤖')} ${md(x.text)}</div>`];
     return ['agent-wait', `${ic('🤖')} <span class="st spin"></span> <span class="muted">думает…</span>`];
   });
   // Вопрос агента отличает от комментария пометка перед текстом
@@ -1264,7 +1271,7 @@ function build(prev) {
     ` · файлов ${D.files.length}, +${total[0]} −${total[1]}` +
     (D.rules ? ` · правила проекта: <code>${esc(D.rules)}</code>` : '') +
     `</div>`;
-  if (A.summary) h += `<div class="summary">${fmt(A.summary)}</div>`;
+  if (A.summary) h += `<div class="summary">${md(A.summary)}</div>`;
   const placed = new Set(A.groups.flatMap(g => g.files.map(x => x.file)));
   const unplaced = D.files.map((_f, i) => i).filter(i => !placed.has(i) && D.files[i].category in CATEGORY);
   h +=
@@ -1319,7 +1326,7 @@ function build(prev) {
   A.groups.forEach((g, k) => {
     const sec = document.createElement('section');
     sec.id = `g${k}`;
-    sec.innerHTML = `<h2>${k + 1}. ${esc(g.title)}</h2>${g.description ? `<div class="summary">${fmt(g.description)}</div>` : ''}`;
+    sec.innerHTML = `<h2>${k + 1}. ${esc(g.title)}</h2>${g.description ? `<div class="summary">${md(g.description)}</div>` : ''}`;
     for (const x of g.files) sec.appendChild(take(x.file, x.role, x.note, x.role !== 'same'));
     app.appendChild(sec);
   });
@@ -1340,6 +1347,21 @@ function build(prev) {
   }
   app.appendChild(mech);
 }
+
+// Блоки кода Markdown подсвечиваются после любой вставки в страницу: ветки и описания рисуются через innerHTML
+// из многих мест, а перерисовка заменяет их целиком. Подсвеченный блок получает data-highlighted и повторно не берётся
+let highlightQueued = false;
+let hljs;
+new MutationObserver(() => {
+  if (highlightQueued || !document.querySelector('.md pre code:not([data-highlighted])')) return;
+  highlightQueued = true;
+  queueMicrotask(() => {
+    highlightQueued = false;
+    // hljs вшит в бандл diff2html и глобально не выставлен: берём его из экземпляра, как делает сам Diff2HtmlUI
+    hljs ??= new Diff2HtmlUI(document.createElement('div'), '').hljs;
+    if (hljs) markup.highlight(document, hljs);
+  });
+}).observe(document.body, {childList: true, subtree: true});
 
 build();
 if (SERVED) {

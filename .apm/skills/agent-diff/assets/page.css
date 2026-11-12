@@ -370,7 +370,73 @@ tr.cmt-row.resolved-note td,
   border-left-color: var(--mine-edge);
 }
 .reply {
-  white-space: pre-wrap;
+  display: flex;
+  align-items: flex-start;
+}
+.reply > .ic {
+  flex: none;
+}
+.reply > * {
+  min-width: 0;
+}
+/* Markdown комментариев, ответов и описаний: абзацы без внешних полей, блоки кода с прокруткой, а не переносом */
+.md {
+  overflow-wrap: anywhere;
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md pre {
+  overflow-x: auto;
+  margin: 6px 0;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.md pre code {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.md pre code.hljs {
+  padding: 0;
+  background: none;
+}
+.md table {
+  border-collapse: collapse;
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.md th,
+.md td {
+  border: 1px solid var(--line);
+  padding: 2px 8px;
+}
+.md blockquote {
+  margin: 6px 0;
+  padding: 0 10px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
+.md ul,
+.md ol {
+  margin: 4px 0;
+  padding-left: 1.5em;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  font-size: 1em;
+  margin: 8px 0 4px;
 }
 .sent-file-where {
   margin: 4px 0 0;

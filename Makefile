@@ -26,7 +26,7 @@ setup:
 test:
 	@command -v node >/dev/null || { echo "make test: нет node — поставьте его: make setup" >&2; exit 1; }
 	python3 -B -m unittest discover -s tests
-	node --test tests/hunks.test.js tests/talk.test.js tests/toc.test.js
+	node --test tests/hunks.test.js tests/markup.test.js tests/talk.test.js tests/toc.test.js
 
 # Те же проверки, что pre-commit в lefthook.yml, по всему репозиторию; правила — в pyproject.toml и biome.jsonc.
 # Исправить найденное: ruff check --fix . && ruff format . && biome check --write .

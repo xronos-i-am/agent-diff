@@ -513,7 +513,7 @@ test('вопрос агента к строке стоит у файла, а п�
   );
 });
 
-test('snapshot возвращает снимок обсуждений со всеми ответами, ветками и статусами', () => {
+test('snapshot отдаёт обсуждения, из которых createTalk восстанавливает ветки с ответами и статусами', () => {
   const initial = {
     files: [{old: 'a.py', new: 'a.py'}],
     delivered: 1,
@@ -552,19 +552,17 @@ test('snapshot возвращает снимок обсуждений со вс�
   // Офлайн-фрагмент без сервера
   talk.send({path: 'a.py', side: 'new', start: 1, end: 1, code: 'x', text: 'офлайн'}, {copied: true});
 
-  const snap = talk.snapshot();
-  assert.equal(snap.discussions.length, 3);
-  assert.equal(snap.delivered, 3);
-  assert.equal(snap.replies.length, 2);
-  assert.equal(snap.notes.length, 4);
+  // Снимок проходит через JSON, как в сохранённом файле
+  const snap = JSON.parse(JSON.stringify(talk.snapshot()));
+  assert.equal(snap.length, 3);
 
   // У офлайн-фрагмента нет фейкового h:<key> id
-  const offDisc = snap.discussions.find(d => d.text === 'офлайн');
+  const offDisc = snap.find(d => d.text === 'офлайн');
   assert.ok(offDisc);
   assert.equal(offDisc.id, undefined);
 
-  // Снимок инициализирует новый экземпляр talk с идентичным состоянием
-  const restored = createTalk({files: initial.files, delivered: snap.delivered, discussions: snap.discussions});
+  // Снимок инициализирует новый экземпляр talk с тем же состоянием
+  const restored = createTalk({files: initial.files, discussions: snap});
   const threads = restored.fileThreads(0);
   assert.equal(threads.length, 3);
 

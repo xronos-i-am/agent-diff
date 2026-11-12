@@ -1221,67 +1221,22 @@ ask.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeAsk();
 });
 
-// Сохранение автономной копии страницы в HTML-файл
-function exportFileName() {
-  const repo = (D.repo || 'diff').replace(/^.*[\\/]/, '').replace(/[^\w.-]+/g, '-') || 'diff';
-  const head = (D.head || D.analyzed || 'head').slice(0, 10).replace(/[^\w.-]+/g, '-') || 'head';
-  return `agent-diff-${repo}-${head}.html`;
-}
-
+// Сохранение автономной копии страницы в HTML-файл: D.exported выключает SERVED, и копия не ходит к серверу
 function exportHtml() {
-  const snapshotD = JSON.parse(JSON.stringify(D));
-  snapshotD.exported = true;
-  snapshotD.files.forEach((f, i) => {
-    const el = document.getElementById(`f${i}`);
-    if (el) f.open = el.open;
-  });
-  if (talk?.snapshot) {
-    const snap = talk.snapshot();
-    snapshotD.discussions = snap.discussions;
-    if (snap.delivered > (snapshotD.delivered || 0)) {
-      snapshotD.delivered = snap.delivered;
-    }
-    if (snap.notes.length) snapshotD.notes = snap.notes;
-    if (snap.replies.length) snapshotD.replies = snap.replies;
-  }
-
+  const data = {...D, exported: true, discussions: talk.snapshot()};
+  data.files = D.files.map((f, i) => ({...f, open: document.getElementById(`f${i}`)?.open}));
+  // Отрисованное build и drawPanel нарисуют заново при открытии копии: в файл идёт только каркас
   const doc = document.documentElement.cloneNode(true);
-  const barhost = doc.querySelector('#barhost');
-  if (barhost) barhost.innerHTML = '';
-  const app = doc.querySelector('#app');
-  if (app) app.innerHTML = '';
-  const plist = doc.querySelector('.plist');
-  if (plist) plist.innerHTML = '';
-  const panel = doc.querySelector('#panel');
-  if (panel) panel.hidden = true;
-  const ask = doc.querySelector('#ask');
-  if (ask) ask.removeAttribute('style');
-  const askBtn = doc.querySelector('#ask-btn');
-  if (askBtn) askBtn.removeAttribute('style');
-  const toast = doc.querySelector('#toast');
-  if (toast) toast.innerHTML = '';
-
-  const dataScript = doc.querySelector('#data');
-  const payload = JSON.stringify(snapshotD).replace(/<\//g, '<\\/');
-  if (dataScript) dataScript.textContent = payload;
-
-  const scripts = doc.querySelectorAll('body script:not(#data)');
-  for (const s of scripts) {
-    s.textContent = s.textContent.replace(/const SERVED = .*?;/, 'const SERVED = false;');
-  }
-
-  const html = `<!doctype html>\n${doc.outerHTML}`;
-  const blob = new Blob([html], {type: 'text/html;charset=utf-8'});
-  const url = URL.createObjectURL(blob);
+  for (const sel of ['#barhost', '#app', '.plist', '#toast']) doc.querySelector(sel).replaceChildren();
+  doc.querySelector('#panel').hidden = true;
+  for (const sel of ['#ask', '#ask-btn']) doc.querySelector(sel).removeAttribute('style');
+  doc.querySelector('#data').textContent = JSON.stringify(data).replace(/<\//g, '<\\/');
+  const url = URL.createObjectURL(new Blob([`<!doctype html>\n${doc.outerHTML}`], {type: 'text/html'}));
   const a = document.createElement('a');
   a.href = url;
-  a.download = exportFileName();
-  document.body.appendChild(a);
+  a.download = `agent-diff-${D.repo.replace(/^.*[\\/]/, '')}-${D.head.slice(0, 10)}.html`;
   a.click();
-  setTimeout(() => {
-    a.remove();
-    URL.revokeObjectURL(url);
-  }, 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // prev — блоки прежней отрисовки по ключу и раскрытость файлов по пути; без него раскрыто то, что велит аннотация
@@ -1337,7 +1292,7 @@ function build(prev) {
     `</span><span id="agent-state" hidden></span>` +
     (SERVED ? `<span id="thinking" hidden></span>` : '');
   bar.addEventListener('click', e => {
-    const a = e.target.closest('[data-a]')?.dataset.a;
+    const a = e.target.dataset.a;
     if (a === 'reanalyze') reanalyze();
     else if (a === 'panel') {
       // Кнопка с счётчиком обсуждений открывает панель на «Обсуждениях»

@@ -8,6 +8,11 @@
                                 MR !123 так же
   agent-diff https://github.com/owner/repo/commit/<sha>
                                 коммит против первого родителя (и …/-/commit/<sha> в GitLab)
+  agent-diff https://github.com/owner/repo/issues/19
+                                issue (и …/-/issues/19 в GitLab): PR или MR, который его закрывает; нескольких
+                                — список ссылок, никакого — коммиты из ленты issue
+  agent-diff 21                 номер, ветка, тег или хеш: PR или MR, который найдёт gh или glab; иначе ветка
+  agent-diff feature/login      от ветки по умолчанию, а тег и хеш — один коммит против первого родителя
   agent-diff main...feature     от merge-base до feature
   agent-diff A..B               от A до B
   agent-diff                    на ветке задачи — все её коммиты от общего предка с веткой по умолчанию
@@ -88,7 +93,10 @@ def os_error(e):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument(
-        "target", nargs="?", help="ссылка на MR, PR или коммит или диапазон A...B / A..B; без цели — рабочее дерево"
+        "target",
+        nargs="?",
+        help="ссылка на issue, MR, PR или коммит, номер, ветка, тег, хеш или диапазон A...B / A..B; "
+        "без цели — рабочее дерево",
     )
     p.add_argument("--remote", help="remote MR (по умолчанию тот, на чей репозиторий указывает ссылка, иначе origin)")
     p.add_argument(

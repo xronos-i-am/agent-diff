@@ -676,7 +676,7 @@ class Command(RepoCase):
         self.commit("a.txt", b"one\n")
         r = self.tool("6", cwd=self.repo)
         self.assertEqual(r.returncode, 2)
-        self.assertEqual(r.stderr.strip(), "agent-diff: номер 6 не называет репозиторий; дайте ссылку на MR или PR")
+        self.assertTrue(r.stderr.startswith("agent-diff: 6 — не ссылка и не диапазон; дайте ссылку"), r.stderr)
 
 
 if __name__ == "__main__":

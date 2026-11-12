@@ -14,10 +14,26 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts"))
 import resolve
 
-FAKE_CLI = """#!/bin/sh
-echo "$(basename "$0") $*" >> "$FAKE_LOG"
-pwd -P > "$FAKE_LOG.cwd"
-cat "$FAKE_DIR/$(basename "$0").json" 2>/dev/null || exit 1
+# Ответ — файл <имя>.json: объект отдаётся на любой вызов, а список пар [подстрока, ответ] — на первый вызов,
+# в аргументах которого есть подстрока; без ответа CLI падает, как без доступа
+FAKE_CLI = """#!/usr/bin/env python3
+import json, os, sys
+name = os.path.basename(sys.argv[0])
+args = " ".join(sys.argv[1:])
+with open(os.environ["FAKE_LOG"], "a") as f:
+    f.write(f"{name} {args}\\n")
+with open(os.environ["FAKE_LOG"] + ".cwd", "w") as f:
+    f.write(os.getcwd())
+try:
+    with open(os.path.join(os.environ["FAKE_DIR"], name + ".json")) as f:
+        answers = json.load(f)
+except OSError:
+    sys.exit(1)
+if isinstance(answers, list):
+    answers = next((a for needle, a in answers if needle in args), None)
+if answers is None:
+    sys.exit(1)
+print(json.dumps(answers))
 """
 
 
@@ -34,7 +50,8 @@ def commit(repo, name, text):
 
 
 class Base(unittest.TestCase):
-    """Хостинг corp/app: main, release, PR #6 и MR !7 из feature в main, PR #8 в release.
+    """Хостинг corp/app: main, release, PR #6 и MR !7 из feature в main, PR #8 в release, PR #9 влит
+    merge-коммитом в trunk, PR #10 — squash-коммитом в trunk2.
     Клон work: origin — форк me/app без PR, upstream — corp/app на GitHub, gl — тот же
     репозиторий как grp/sub/app на GitLab."""
 
@@ -74,12 +91,24 @@ class Base(unittest.TestCase):
         sh("git", "checkout", "-q", "-b", "feature", cls.main, cwd=src)
         cls.feature1 = commit(src, "f.txt", "1")
         cls.feature = commit(src, "f.txt", "2")
+        # PR #9 влит merge-коммитом в trunk, PR #10 — squash-коммитом в trunk2
+        sh("git", "checkout", "-q", "-b", "merged", cls.main, cwd=src)
+        cls.m1 = commit(src, "m.txt", "1")
+        cls.m2 = commit(src, "m.txt", "2")
+        sh("git", "checkout", "-q", "-b", "trunk", cls.main, cwd=src)
+        sh("git", "merge", "-q", "--no-ff", "-m", "Merge PR 9", "merged", cwd=src)
+        cls.merge = sh("git", "rev-parse", "HEAD", cwd=src)
+        sh("git", "checkout", "-q", "-b", "trunk2", cls.main, cwd=src)
+        cls.squash = commit(src, "m.txt", "2")
         sh("git", "checkout", "-q", "main", cwd=src)
 
         cls.hub = os.path.join(cls.tmp, "hub.git")
         sh("git", "clone", "-q", "--bare", src, cls.hub)
-        sh("git", "-C", cls.hub, "branch", "-D", "feature", "to-release")
+        sh("git", "-C", cls.hub, "branch", "-D", "feature", "to-release", "merged")
         for ref, sha in (
+            ("refs/pull/9/head", cls.m2),
+            ("refs/merge-requests/9/head", cls.m2),
+            ("refs/pull/10/head", cls.m2),
             ("refs/pull/6/head", cls.feature),
             ("refs/merge-requests/7/head", cls.feature),
             ("refs/pull/8/head", cls.pr8),
@@ -87,7 +116,7 @@ class Base(unittest.TestCase):
             sh("git", "-C", cls.hub, "update-ref", ref, sha)
         cls.fork = os.path.join(cls.tmp, "fork.git")
         sh("git", "clone", "-q", "--bare", src, cls.fork)
-        sh("git", "-C", cls.fork, "branch", "-D", "feature", "to-release")
+        sh("git", "-C", cls.fork, "branch", "-D", "feature", "to-release", "merged", "trunk", "trunk2")
         for url, to in (
             ("https://github.com/corp/app.git", cls.hub),
             ("git@gitlab.example.com:grp/sub/app.git", cls.hub),
@@ -113,8 +142,16 @@ class Base(unittest.TestCase):
             os.remove(os.path.join(os.environ["FAKE_DIR"], name))
         open(os.environ["FAKE_LOG"], "w").close()
 
-    def cli_answers(self, name, data):
-        with open(os.path.join(os.environ["FAKE_DIR"], f"{name}.json"), "w") as f:
+    def cli_answers(self, name, data, needle=None):
+        """Ответ CLI на любой вызов, а с needle — на вызов с этой подстрокой в аргументах."""
+        path = os.path.join(os.environ["FAKE_DIR"], f"{name}.json")
+        if needle:
+            answers = []
+            if os.path.exists(path):
+                with open(path) as f:
+                    answers = json.load(f)
+            data = [*answers, [needle, data]]
+        with open(path, "w") as f:
             json.dump(data, f)
 
     def cli_calls(self):
@@ -140,6 +177,13 @@ class ParseLink(unittest.TestCase):
             ),
             "https://github.com/corp/app/commit/abc1234": ("commit", "github.com", "corp/app", "abc1234"),
             "https://github.com/corp/app/pull/6/commits/abc1234def": ("commit", "github.com", "corp/app", "abc1234def"),
+            "https://github.com/corp/app/issues/19": ("gh_issue", "github.com", "corp/app", "19"),
+            "https://gitlab.example.com/grp/sub/app/-/issues/19#note_1": (
+                "gl_issue",
+                "gitlab.example.com",
+                "grp/sub/app",
+                "19",
+            ),
             "https://gitlab.example.com/grp/sub/app/-/commit/abc1234?view=parallel": (
                 "commit",
                 "gitlab.example.com",
@@ -156,6 +200,7 @@ class ParseLink(unittest.TestCase):
             "https://github.com/corp/app/pull/6x",
             "https://github.com/corp/app/commit/xyz",
             "https://github.com/corp/app",
+            "https://github.com/corp/app/issues/x",
             "123",
             "main...feature",
             "origin/feature",
@@ -180,6 +225,10 @@ class ParseLink(unittest.TestCase):
         self.assertEqual(resolve.short_target("https://github.com/corp/app/pull/6/files"), "pr-6")
         self.assertEqual(resolve.short_target("https://gitlab.example.com/g/app/-/merge_requests/7"), "mr-7")
         self.assertEqual(resolve.short_target("https://github.com/corp/app/commit/" + "a" * 40), "commit-" + "a" * 10)
+        self.assertEqual(resolve.short_target("https://github.com/corp/app/issues/19"), "issue-19")
+        self.assertEqual(resolve.short_target("https://gitlab.example.com/g/app/-/issues/19"), "issue-19")
+        self.assertEqual(resolve.short_target("21"), "21")
+        self.assertEqual(resolve.short_target("feature/login"), "feature/login")
         self.assertEqual(resolve.short_target("origin/feature"), "origin/feature")
         self.assertEqual(resolve.short_target(None), "worktree")
 
@@ -190,11 +239,25 @@ class PullRequest(Base):
         old, head, title = resolve.resolve(self.work, "https://github.com/corp/app/pull/6/files", None, None)
         self.assertEqual((old, head), (self.main, self.feature))
         self.assertEqual(title, "PR #6 corp/app: upstream/main...refs/pr/6")
-        self.assertEqual(self.cli_calls(), ["gh pr view 6 -R github.com/corp/app --json baseRefName"])
+        self.assertEqual(self.cli_calls(), ["gh pr view 6 -R github.com/corp/app --json baseRefName,state,mergeCommit"])
 
     def test_path_case_does_not_matter(self):
         _old, head, *_ = resolve.resolve(self.work, "https://github.com/Corp/App/pull/6", None, None)
         self.assertEqual(head, self.feature)
+
+    def test_merged_by_merge_commit_shows_its_commits(self):
+        answer = {"baseRefName": "trunk", "state": "MERGED", "mergeCommit": {"oid": self.merge}}
+        self.cli_answers("gh", answer)
+        old, head, title = resolve.resolve(self.work, "https://github.com/corp/app/pull/9", None, None)
+        self.assertEqual((old, head), (self.main, self.m2))
+        self.assertEqual(title, f"PR #9 corp/app: {self.merge[:10]}^1...{self.merge[:10]}^2")
+
+    def test_merged_by_squash_is_unchanged(self):
+        answer = {"baseRefName": "trunk2", "state": "MERGED", "mergeCommit": {"oid": self.squash}}
+        self.cli_answers("gh", answer)
+        old, head, title = resolve.resolve(self.work, "https://github.com/corp/app/pull/10", None, None)
+        self.assertEqual((old, head), (self.main, self.m2))
+        self.assertEqual(title, "PR #10 corp/app: upstream/trunk2...refs/pr/10")
 
     def test_base_comes_from_pr_target_branch(self):
         self.cli_answers("gh", {"baseRefName": "release"})
@@ -237,10 +300,6 @@ class PullRequest(Base):
             "запустите в клоне github.com/other/repo или укажите --remote",
         )
 
-    def test_number_asks_for_link(self):
-        msg = self.fails("6", "upstream", None)
-        self.assertEqual(msg, "номер 6 не называет репозиторий; дайте ссылку на MR или PR")
-
     def test_cli_runs_in_repository_not_in_current_directory(self):
         self.cli_answers("gh", {"baseRefName": "main"})
         resolve.resolve(self.work, "https://github.com/corp/app/pull/6", None, None)
@@ -257,6 +316,14 @@ class MergeRequest(Base):
         self.assertEqual((old, head), (self.main, self.feature))
         self.assertEqual(title, "MR !7 grp/sub/app: gl/main...refs/mr/7")
         self.assertEqual(self.cli_calls(), ["glab mr view 7 -R https://gitlab.example.com/grp/sub/app -F json"])
+
+    def test_merged_by_merge_commit_shows_its_commits(self):
+        self.cli_answers("glab", {"target_branch": "trunk", "state": "merged", "merge_commit_sha": self.merge})
+        old, head, title = resolve.resolve(
+            self.work, "https://gitlab.example.com/grp/sub/app/-/merge_requests/9", None, None
+        )
+        self.assertEqual((old, head), (self.main, self.m2))
+        self.assertEqual(title, f"MR !9 grp/sub/app: {self.merge[:10]}^1...{self.merge[:10]}^2")
 
     def test_explicit_base_does_not_call_cli(self):
         self.cli_answers("glab", {"target_branch": "release"})
@@ -314,13 +381,186 @@ class Range(Base):
             (self.root, self.main, f"{self.root}..{self.main}"),
         )
 
-    def test_branch_asks_for_link_or_range(self):
-        msg = self.fails("origin/release", None, None)
-        self.assertEqual(
-            msg,
-            "origin/release — не ссылка и не диапазон; дайте ссылку на MR, PR или коммит, "
-            "диапазон A...B или запустите без цели",
+
+class Issue(Base):
+    GH = "https://github.com/corp/app/issues/19"
+    GL = "https://gitlab.example.com/grp/sub/app/-/issues/19"
+
+    def closed_by(self, *nodes):
+        data = {"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": list(nodes)}}}}}
+        self.cli_answers("gh", data, "graphql")
+
+    def pr(self, n, state):
+        return {"url": f"https://github.com/corp/app/pull/{n}", "state": state}
+
+    def test_github_single_pr_is_resolved_as_pr(self):
+        self.closed_by(self.pr(6, "MERGED"))
+        self.cli_answers("gh", {"baseRefName": "main"}, "pr view")
+        old, head, title = resolve.resolve(self.work, self.GH, None, None)
+        self.assertEqual((old, head), (self.main, self.feature))
+        self.assertEqual(title, "Issue #19 → PR #6 corp/app: upstream/main...refs/pr/6")
+        self.assertIn("gh api graphql", self.cli_calls()[0])
+
+    def test_github_pr_closed_without_merge_does_not_count(self):
+        self.closed_by(self.pr(8, "CLOSED"), self.pr(6, "OPEN"))
+        _, head, _ = resolve.resolve(self.work, self.GH, None, None)
+        self.assertEqual(head, self.feature)
+
+    def test_github_several_prs_are_listed(self):
+        self.closed_by(self.pr(6, "OPEN"), self.pr(8, "MERGED"))
+        msg = self.fails(self.GH, None, None)
+        self.assertIn("несколько PR или MR", msg)
+        self.assertIn("  https://github.com/corp/app/pull/6 — открыт", msg)
+        self.assertIn("  https://github.com/corp/app/pull/8 — влит", msg)
+
+    def test_github_merged_pr_is_resolved_by_its_commits(self):
+        self.closed_by({"url": "https://github.com/corp/app/pull/9", "state": "MERGED"})
+        answer = {"baseRefName": "trunk", "state": "MERGED", "mergeCommit": {"oid": self.merge}}
+        self.cli_answers("gh", answer, "pr view")
+        old, head, title = resolve.resolve(self.work, self.GH, None, None)
+        self.assertEqual((old, head), (self.main, self.m2))
+        self.assertTrue(title.startswith("Issue #19 → PR #9 corp/app: "))
+
+    def test_github_failing_timeline_is_error(self):
+        self.closed_by()
+        self.assertIn("не вернул ленту", self.fails(self.GH, None, None))
+
+    def test_github_commits_from_timeline_when_no_prs(self):
+        self.closed_by()
+        events = [
+            {"event": "labeled"},
+            {"event": "referenced", "commit_id": self.feature1},
+            {"event": "referenced", "commit_id": self.feature1},
+            {"event": "referenced", "commit_id": self.feature},
+        ]
+        self.cli_answers("gh", events, "/timeline")
+        old, head, title = resolve.resolve(self.work, self.GH, None, None)
+        self.assertEqual((old, head), (self.main, self.feature))
+        self.assertEqual(title, f"Issue #19 corp/app: {self.feature1[:10]}^..{self.feature[:10]}")
+
+    def test_github_nothing_found_suggests_link(self):
+        self.closed_by()
+        self.cli_answers("gh", [], "/timeline")
+        msg = self.fails(self.GH, None, None)
+        self.assertIn("нет закрывающих PR или MR и упомянутых коммитов", msg)
+        self.assertIn("дайте ссылку на PR, MR или коммит, диапазон A...B или запустите без цели", msg)
+
+    def test_github_without_cli_is_error(self):
+        with mock.patch.object(resolve.shutil, "which", return_value=None):
+            msg = self.fails(self.GH, None, None)
+        self.assertIn("без gh не разобрать", msg)
+
+    def test_gitlab_single_mr_is_resolved_as_mr(self):
+        self.cli_answers(
+            "glab",
+            [{"web_url": "https://gitlab.example.com/grp/sub/app/-/merge_requests/7", "state": "opened"}],
+            "closed_by",
         )
+        self.cli_answers("glab", {"target_branch": "main"}, "mr view")
+        old, head, title = resolve.resolve(self.work, self.GL, None, None)
+        self.assertEqual((old, head), (self.main, self.feature))
+        self.assertEqual(title, "Issue #19 → MR !7 grp/sub/app: gl/main...refs/mr/7")
+        self.assertIn("projects/grp%2Fsub%2Fapp/issues/19/closed_by", self.cli_calls()[0])
+
+    def test_gitlab_several_mrs_skip_closed_and_are_listed(self):
+        mrs = [
+            {"web_url": "https://gitlab.example.com/grp/sub/app/-/merge_requests/7", "state": "opened"},
+            {"web_url": "https://gitlab.example.com/grp/sub/app/-/merge_requests/8", "state": "merged"},
+            {"web_url": "https://gitlab.example.com/grp/sub/app/-/merge_requests/9", "state": "closed"},
+        ]
+        self.cli_answers("glab", mrs, "closed_by")
+        msg = self.fails(self.GL, None, None)
+        self.assertIn("merge_requests/7 — открыт", msg)
+        self.assertIn("merge_requests/8 — влит", msg)
+        self.assertNotIn("merge_requests/9", msg)
+
+    def test_gitlab_commits_from_notes_when_no_mrs(self):
+        self.cli_answers("glab", [], "closed_by")
+        notes = [
+            {"system": False, "body": f"mentioned in commit {self.root}"},
+            {"system": True, "body": f"mentioned in commit {self.feature1}"},
+            {"system": True, "body": "changed the description"},
+            {"system": True, "body": f"mentioned in commit {self.feature}"},
+        ]
+        self.cli_answers("glab", notes, "/notes")
+        old, head, _ = resolve.resolve(self.work, self.GL, None, None)
+        self.assertEqual((old, head), (self.main, self.feature))
+
+    def test_gitlab_without_cli_is_error(self):
+        with mock.patch.object(resolve.shutil, "which", return_value=None):
+            msg = self.fails(self.GL, None, None)
+        self.assertIn("без glab не разобрать", msg)
+
+
+class Bare(Base):
+    """Голый аргумент: сначала PR или MR из CLI, потом ветка, тег и хеш."""
+
+    def test_number_goes_to_pr_of_remote(self):
+        self.cli_answers("gh", {"url": "https://github.com/corp/app/pull/6", "baseRefName": "main"})
+        old, head, title = resolve.resolve(self.work, "6", "upstream", None)
+        self.assertEqual((old, head), (self.main, self.feature))
+        self.assertEqual(title, "PR #6 corp/app: upstream/main...refs/pr/6")
+        self.assertEqual(self.cli_calls()[0], "gh pr view 6 -R github.com/corp/app --json url")
+
+    def test_gitlab_remote_asks_glab(self):
+        self.cli_answers("glab", {"web_url": "https://gitlab.example.com/grp/sub/app/-/merge_requests/7"})
+        old, head, _ = resolve.resolve(self.work, "7", "gl", None)
+        self.assertEqual((old, head), (self.main, self.feature))
+        self.assertEqual(self.cli_calls()[0], "glab mr view 7 -R https://gitlab.example.com/grp/sub/app -F json")
+
+    def test_default_remote_is_origin(self):
+        self.fails("6", None, None)
+        self.assertEqual(self.cli_calls(), ["gh pr view 6 -R github.com/me/app --json url"])
+
+    def test_branch_without_pr_is_its_commits_from_default_branch(self):
+        sh("git", "checkout", "-q", "-b", "feature/login", "origin/main", cwd=self.work)
+        mine = commit(self.work, "f.txt", "1")
+        sh("git", "checkout", "-q", "main", cwd=self.work)
+        old, head, title = resolve.resolve(self.work, "feature/login", None, None)
+        self.assertEqual((old, head), (self.main, mine))
+        self.assertEqual(title, "ветка feature/login: origin/main...feature/login")
+
+    def test_remote_branch_without_pr(self):
+        old, head, title = resolve.resolve(self.work, "upstream/release", None, None)
+        self.assertEqual((old, head), (self.root, self.release))
+        self.assertEqual(title, "ветка upstream/release: origin/main...upstream/release")
+
+    def test_remote_branch_by_short_name(self):
+        _, head, _ = resolve.resolve(self.work, "release", None, None)
+        self.assertEqual(head, self.release)
+
+    def test_branch_with_pr_is_resolved_as_pr(self):
+        self.cli_answers("gh", {"url": "https://github.com/corp/app/pull/8", "baseRefName": "release"})
+        old, head, _ = resolve.resolve(self.work, "release", "upstream", None)
+        self.assertEqual((old, head), (self.release, self.pr8))
+
+    def test_hash_is_one_commit_against_first_parent(self):
+        old, head, title = resolve.resolve(self.work, self.main[:8], None, None)
+        self.assertEqual((old, head), (self.root, self.main))
+        self.assertEqual(title, f"Коммит {self.main[:10]}: {self.main[:10]}^..{self.main[:10]}")
+
+    def test_tag_is_one_commit_against_first_parent(self):
+        sh("git", "tag", "-a", "-m", "v1", "v1", self.main, cwd=self.work)
+        old, head, title = resolve.resolve(self.work, "v1", None, None)
+        self.assertEqual((old, head), (self.root, self.main))
+        self.assertEqual(title, f"тег v1: {self.main[:10]}^..{self.main[:10]}")
+
+    def test_without_cli_argument_goes_on_as_branch(self):
+        with mock.patch.object(resolve.shutil, "which", return_value=None):
+            _, head, _ = resolve.resolve(self.work, "release", None, None)
+        self.assertEqual(head, self.release)
+        self.assertEqual(self.cli_calls(), [])
+
+    def test_gitlab_without_cli_argument_goes_on_as_branch(self):
+        with mock.patch.object(resolve.shutil, "which", return_value=None):
+            _, head, _ = resolve.resolve(self.work, "release", "gl", None)
+        self.assertEqual(head, self.release)
+        self.assertEqual(self.cli_calls(), [])
+
+    def test_other_strings_are_not_links(self):
+        msg = self.fails("нет-такого", None, None)
+        self.assertIn("нет-такого — не ссылка и не диапазон", msg)
+        self.assertIn("ветку, тег или хеш", msg)
 
 
 def write(repo, name, text):
@@ -440,6 +680,14 @@ class WorkTree(Base):
         commit(self.work, "a.txt", "3")
         old, *_ = resolve.resolve(self.work, None, None, self.root)
         self.assertEqual(old, self.root)
+
+
+class Help(unittest.TestCase):
+    def test_help_names_issue_branch_tag_and_hash(self):
+        script = os.path.join(os.path.dirname(resolve.__file__), "agent-diff")
+        text = sh(sys.executable, "-B", script, "--help")
+        for word in ("issues/19", "ветка, тег или хеш"):
+            self.assertIn(word, text)
 
 
 if __name__ == "__main__":

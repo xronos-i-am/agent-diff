@@ -95,7 +95,11 @@ tr.cmt-row.mv-link td { background: var(--moved); border-left: 3px solid var(--m
 /* Вспышка без рамки: цвет выделения плавно гаснет до обычного фона (JS снимает класс через 1,5 с) */
 @keyframes flash-fade { from { background-color: color-mix(in srgb, var(--accent) 45%, var(--bg)); } }
 tr.jump td { animation: flash-fade 1.5s ease-out; }
-.cmt-body button.reply-btn { margin-top: 6px; font-size: 14px; }
+button.reply-btn, button.resolve-btn { margin-top: 6px; font-size: 14px; }
+/* Решённое обсуждение свёрнуто до первого сообщения: оно приглушено, под ним пометка, клик по ветке раскрывает её */
+tr.cmt-row.resolved td, .cmt-file.resolved { cursor: pointer; }
+tr.cmt-row.resolved:not(.resolved-note) .cmt-body, .cmt-file.resolved:not(.resolved-note) { opacity: .6; }
+tr.cmt-row.resolved-note td, .cmt-file.resolved-note { padding-top: 0; padding-bottom: 2px; color: var(--muted); font-size: 14px; }
 .cmt-file.sent-file { background: var(--mine); border-left-color: var(--mine-edge); }
 .reply { white-space: pre-wrap; }
 .sent-file-where { margin: 4px 0 0; font-size: 14px; }
@@ -135,6 +139,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .plist { flex: 1; overflow-y: auto; padding-bottom: 12px; }
 .pgroup h4 { margin: 10px 12px 2px; font: 600 13px/1.4 ui-monospace, monospace; color: var(--muted); white-space: nowrap;
              overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.prow { display: flex; align-items: flex-start; }
+.prow .pitem { flex: 1; min-width: 0; width: auto; }
+.pact { flex: none; margin: 4px 8px 0 0; padding: 0 8px; font-size: 13px; }
+.prow.pres .pitem { opacity: .55; }
 .pitem { display: block; width: 100%; text-align: left; border: 0; border-left: 3px solid transparent; border-radius: 0;
          padding: 4px 12px; background: transparent; font-size: 14px; line-height: 1.4; }
 .pitem:hover { background: var(--panel); }
@@ -478,10 +486,13 @@ function panelItem(t, withPath) {
     t.lost ? '⚠ строка изменилась' : '',
   ].filter(Boolean).join(' · ');
   const where = (withPath && t.path !== null ? t.path : '') + lineLabel(t);
-  return `<button class="pitem${t.key === lastOpened ? ' cur' : ''}" data-key="${t.key}">`
+  // Кнопка статуса рядом с пунктом, а не в нём: кнопка в кнопке не бывает
+  const act = t.discussion === undefined ? ''
+    : `<button class="pact" data-a="status" data-key="${t.key}">${t.resolved ? 'вернуть' : '✓'}</button>`;
+  return `<div class="prow${t.resolved ? ' pres' : ''}"><button class="pitem${t.key === lastOpened ? ' cur' : ''}" data-key="${t.key}">`
     + `<span class="pl1"><span>${t.author === 'agent' ? '🤖' : '👤'}</span>`
     + (where ? `<span class="pwhere">${esc(where)}</span>` : '') + `<span class="ptext">${esc(t.text)}</span>${mark}</span>`
-    + (meta ? `<span class="pmeta">${meta}</span>` : '') + `</button>`;
+    + (meta ? `<span class="pmeta">${meta}</span>` : '') + `</button>${act}</div>`;
 }
 
 function drawPanel() {
@@ -547,6 +558,12 @@ function openDiscussion(key) {
 
 panelEl.addEventListener('click', e => {
   if (e.target.closest('[data-a=close-panel]')) { setPanel(false); return; }
+  const act = e.target.closest('[data-a=status]');
+  if (act) {
+    const t = talk.thread(+act.dataset.key);
+    if (t) changeStatus(t.key, t.resolved ? 'open' : 'resolved');
+    return;
+  }
   const item = e.target.closest('.pitem');
   if (item) openDiscussion(+item.dataset.key);
 });
@@ -608,9 +625,18 @@ function threadItems(t) {
     if (x.type === 'agent') return ['agent', `<div class="reply">${ic('🤖')} ${fmt(x.text)}</div>`];
     return ['agent-wait', `${ic('🤖')} <span class="st spin"></span> <span class="muted">думает…</span>`];
   });
+  // Решённое свёрнуто до первого сообщения; пометка и приглушённое сообщение раскрываются кликом, и статус снимается
+  if (t.resolved) {
+    const [cls, inner] = items[0];
+    return [[`${cls} resolved`, inner],
+            ['resolved resolved-note', `✓ решено · ${t.replies} ${plural(t.replies)} ▸`]];
+  }
   // Отвечают на ответ агента: пока его нет, продолжать разговор не на что
-  if (SERVED && t.canReply)
-    items[items.length - 1][1] += `<div><button class="reply-btn" data-thread="${t.key}">↩ ответить</button></div>`;
+  const acts = [];
+  if (SERVED && t.canReply) acts.push(`<button class="reply-btn" data-thread="${t.key}">↩ ответить</button>`);
+  // Обсуждению без id сервер ещё не знает: отметить его решённым можно, когда он ответит
+  if (t.discussion !== undefined) acts.push(`<button class="resolve-btn" data-thread="${t.key}">✓ решено</button>`);
+  if (acts.length) items[items.length - 1][1] += `<div>${acts.join(' ')}</div>`;
   return items;
 }
 
@@ -889,6 +915,31 @@ document.addEventListener('click', e => {
   rows[0].scrollIntoView({block: 'center'});
   rows.forEach(tr => tr.classList.add('jump'));
   setTimeout(() => rows.forEach(tr => tr.classList.remove('jump')), 1500);
+});
+
+// Статус обсуждения меняется на странице сразу; на сервере — по id, и вторая вкладка увидит его в новых данных.
+// Статическая страница (file://) сервера не имеет: статус живёт до перезагрузки
+async function changeStatus(key, status) {
+  const res = talk.setStatus(key, status);
+  if (!res) return;
+  refresh(key);
+  if (!SERVED) return;
+  try {
+    await post('resolve', {id: res.id, status});
+  } catch (err) {
+    talk.setStatus(key, res.was || 'open');
+    refresh(key);
+    showToast(`Статус не сохранён: ${err.message}`);
+  }
+}
+
+// Клик по свёрнутой ветке раскрывает её и снимает «решено»: раскрыть без смены статуса нельзя
+document.addEventListener('click', e => {
+  const b = e.target.closest('button.resolve-btn');
+  if (b) { changeStatus(+b.dataset.thread, 'resolved'); return; }
+  const folded = e.target.closest('.resolved');
+  const holder = folded && folded.closest('[data-sent], [data-sent-file]');
+  if (holder) changeStatus(+(holder.dataset.sent || holder.dataset.sentFile), 'open');
 });
 
 // Ответ в ветке берёт фрагмент из её первого комментария: выделять строки заново не нужно

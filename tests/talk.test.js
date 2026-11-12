@@ -251,6 +251,49 @@ test('listing: файл вне порядка чтения не теряется
   assert.deepEqual(talk.listing([1]).map(g => g.file), [1, 0]);
 });
 
+test('статус приходит с сервера, и place называет обсуждения, у которых он сменился', () => {
+  const talk = createTalk({files: FILES, discussions: [agent('x', 'a.py', 1, 'слово', {status: 'resolved'}), human(1, 'a.py', 2, 2, 'q')]});
+  const [a, h] = talk.fileThreads(0);
+  assert.deepEqual([a.resolved, h.resolved], [true, false]);
+  const changed = talk.place({files: FILES, discussions: [agent('x', 'a.py', 1, 'слово'), human(1, 'a.py', 2, 2, 'q', {status: 'resolved'})]});
+  assert.deepEqual(changed.sort(), [a.key, h.key].sort());
+  assert.deepEqual(talk.fileThreads(0).map(t => t.resolved), [false, true]);
+  assert.deepEqual(talk.place({files: FILES, discussions: [agent('x', 'a.py', 1, 'слово'), human(1, 'a.py', 2, 2, 'q', {status: 'resolved'})]}), []);
+});
+
+test('setStatus меняет статус по id; обсуждению без id статус не ставится', () => {
+  const talk = createTalk({files: FILES, discussions: [agent('x', 'a.py', 1, 'слово')]});
+  const [a] = talk.fileThreads(0);
+  assert.deepEqual(talk.setStatus(a.key, 'resolved'), {id: 'a:x', status: 'resolved', was: 'open'});
+  assert.equal(talk.thread(a.key).resolved, true);
+  assert.equal(talk.thread(a.key).canReply, false);
+  assert.deepEqual(talk.setStatus(a.key, 'open'), {id: 'a:x', status: 'open', was: 'resolved'});
+  const fresh = talk.send({path: 'a.py', side: 'new', start: 5, end: 5, code: 'c', text: 'q'});
+  assert.equal(talk.setStatus(fresh.rootKey, 'resolved'), null);
+  assert.equal(talk.setStatus(999, 'resolved'), null);
+});
+
+test('новая реплика человека и ответ агента возвращают решённое обсуждение в открытые', () => {
+  const talk = createTalk({files: FILES, discussions: [
+    agent('x', 'a.py', 1, 'слово', {status: 'resolved'}),
+    human(1, 'a.py', 2, 2, 'q', {status: 'resolved'}),
+  ]});
+  const [a, h] = talk.fileThreads(0);
+  talk.send({path: 'a.py', side: 'new', start: 1, end: 1, code: 'c', text: 'а почему?', thread: a.id});
+  assert.equal(talk.thread(a.key).resolved, false);
+  talk.reply({id: 1, text: 'вот'});
+  assert.equal(talk.thread(h.key).resolved, false);
+});
+
+test('решённое не меняет счётчик и порядок списка: последнее слово человека остаётся в ожидании', () => {
+  const waiting = human(1, 'a.py', 2, 2, 'q', {status: 'resolved'});
+  const talk = createTalk({files: FILES, delivered: 1, discussions: [waiting, agent('x', 'a.py', 1, 'слово')]});
+  assert.deepEqual(talk.counts(), {total: 2, waiting: 1});
+  const order = talk.listing([0]).flatMap(g => g.threads.map(t => t.discussion));
+  const open = createTalk({files: FILES, delivered: 1, discussions: [{...waiting, status: 'open'}, agent('x', 'a.py', 1, 'слово')]});
+  assert.deepEqual(order, open.listing([0]).flatMap(g => g.threads.map(t => t.discussion)));
+});
+
 test('selectionOf берёт только выделение: путь, сторону, диапазон и код', () => {
   assert.deepEqual(
     selectionOf({path: 'a.py', side: 'new', start: 1, end: 2, code: 'x', line: 2, text: 'q', thread: 3}),

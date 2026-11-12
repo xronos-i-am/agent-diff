@@ -18,6 +18,22 @@ def comment_id(c):
     return "~" + hashlib.sha1(key.encode()).hexdigest()[:_HASH_LEN]
 
 
+def human_id(note_id):
+    """id обсуждения человека — номер его корневого фрагмента."""
+    return f"h:{note_id}"
+
+
+def thread_id(thread):
+    """id обсуждения, которому принадлежит фрагмент с thread: id обсуждения агента или номер корневого
+    фрагмента человека."""
+    return thread if isinstance(thread, str) else human_id(thread)
+
+
+def of_note(note):
+    """id обсуждения, в которое входит фрагмент note."""
+    return human_id(note["id"]) if note.get("thread") is None else thread_id(note["thread"])
+
+
 def _path(f, side):
     return (f["old"] or f["new"]) if side == "old" else (f["new"] or f["old"])
 
@@ -31,9 +47,10 @@ def _extra(n, *names):
     return {k: n[k] for k in names if n.get(k) is not None}
 
 
-def collect(ann, files, notes, replies):
+def collect(ann, files, notes, replies, resolved=None):
     """Обсуждения страницы: ann — аннотация на показанных файлах files, notes — фрагменты на тех же
-    файлах, replies — ответы агента из Переписки."""
+    файлах, replies — ответы агента из Переписки, resolved — статусы по id обсуждения (catalog.read_resolved)."""
+    resolved = resolved or {}
     answers = {}
     for r in replies:
         answers.setdefault(r["id"], []).append({"author": "agent", "text": r["text"]})
@@ -56,14 +73,15 @@ def collect(ann, files, notes, replies):
         found.append({"id": key, "author": "agent", "origin": "annotation",
                       "anchor": _anchor(_path(files[c["file"]], c["side"]), c["side"], c["line"], c["line"],
                                         c.get("lost", False)),
-                      "text": c["text"], "replies": thread(key), "status": "open"})
+                      "text": c["text"], "replies": thread(key), "status": resolved.get(key, "open")})
     for n in notes:
         # Просьба о повторном анализе — не обсуждение, а фрагмент с thread — ответ в чужой ветке
         if n.get("kind") or n.get("thread"):
             continue
-        found.append({"id": f"h:{n['id']}", "author": "human", "origin": "human_question",
+        found.append({"id": human_id(n["id"]), "author": "human", "origin": "human_question",
                       "anchor": _anchor(n.get("path"), n.get("side"), n.get("start"), n.get("end"),
                                         n.get("lost", False)),
                       "text": n.get("text", ""), **_extra(n, "code", "client_id"),
-                      "replies": thread(n["id"], answers.get(n["id"], [])), "status": "open"})
+                      "replies": thread(n["id"], answers.get(n["id"], [])),
+                      "status": resolved.get(human_id(n["id"]), "open")})
     return found

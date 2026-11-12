@@ -15,7 +15,8 @@ const createTalk = (() => {
 
   function createTalk(initial) {
     let files = [];
-    // Обсуждение: {key, id, author, origin, path, side, start, end, lost, code, text, entries}.
+    // Обсуждение: {key, id, author, origin, path, side, start, end, lost, code, text, status, entries}.
+    // status — open или resolved, на стороне сервера он хранится по id обсуждения.
     // text — слово агента, с которого начат комментарий аннотации; entries — реплики человека по порядку
     // ({key, note, client_id, text, state, err}), у вопроса человека первая из них — сам вопрос.
     // Сначала идут обсуждения с сервера, за ними — отправленные здесь и ещё не вернувшиеся с него
@@ -61,7 +62,8 @@ const createTalk = (() => {
         key: disc.key, discussion: disc.id, id: refOf(disc), author: disc.author, origin: disc.origin,
         file: fileFor(disc), ...selectionOf(disc), lost: disc.lost, line: disc.end,
         // Продолжать разговор не на что, пока агент не ответил; ответ на слово агента без реплик человека не предлагается
-        canReply: items.length > 0 && last.type === 'agent' && disc.entries.length > 0,
+        canReply: items.length > 0 && last.type === 'agent' && disc.entries.length > 0 && disc.status !== 'resolved',
+        resolved: disc.status === 'resolved',
         text: spoken.length ? spoken[0].text : '',
         replies: Math.max(spoken.length - 1, 0),
         last: lastSpoken && lastSpoken.type === 'agent' ? 'agent' : 'human',
@@ -92,6 +94,8 @@ const createTalk = (() => {
         discs.push(disc);
       }
       disc.entries.push(entry);
+      // Новая реплика человека возвращает решённое обсуждение в открытые: сервер делает то же при записи фрагмента
+      disc.status = 'open';
       // payload — то, что страница отправляет серверу: форму записи фрагмента знает только модуль
       const payload = {...selectionOf(note), text: note.text, thread: note.thread || null, client_id};
       return {key, rootKey: disc.key, client_id, payload};
@@ -132,7 +136,19 @@ const createTalk = (() => {
       if (nextCursor !== undefined) cur = nextCursor;
       else cur++;
       const disc = discOfNote(answer.id);
+      // Ответ агента, как и реплика человека, возвращает решённое обсуждение в открытые
+      if (disc) disc.status = 'open';
       return disc ? disc.key : null;
+    }
+
+    // Статус обсуждения: меняется здесь сразу, а страница шлёт серверу {id, status} из ответа.
+    // Обсуждение без id сервер ещё не знает: статус ему не ставится — null
+    function setStatus(key, status) {
+      const disc = byKey(key);
+      if (!disc || disc.id === undefined) return null;
+      const was = disc.status;
+      disc.status = status;
+      return {id: disc.id, status, was};
     }
 
     // Реплики человека обсуждения с сервера и ответы агента на них: ответ стоит после реплики, на которую он дан
@@ -156,6 +172,8 @@ const createTalk = (() => {
     function place(data) {
       files = data.files || [];
       const fromServer = [];
+      // Обсуждения, у которых статус пришёл другой: страница перерисует их ветки, ключ блока файла от статуса не зависит
+      const statusChanged = [];
       for (const inc of data.discussions || []) {
         const first = inc.client_id;
         const disc = byId(inc.id)
@@ -168,6 +186,8 @@ const createTalk = (() => {
         });
         if (inc.code !== undefined) disc.code = inc.code;
         if (inc.author === 'agent') disc.text = inc.text;
+        if ((disc.status || 'open') !== (inc.status || 'open')) statusChanged.push(disc.key);
+        disc.status = inc.status || 'open';
         const {entries, said} = incomingEntries(inc);
         const merged = entries.map(item => {
           // Номер или client_id: фрагмент, отправленный отсюда, узнаётся и до того, как POST note вернул номер
@@ -185,7 +205,8 @@ const createTalk = (() => {
       }
       // Комментарий агента, которого нет в новых данных, ушёл после повторного анализа; ветки человека не уходят
       discs = [...fromServer, ...discs.filter(disc => !fromServer.includes(disc) && disc.origin === 'human_question')];
-      return deliver(data.delivered || 0);
+      const changed = deliver(data.delivered || 0);
+      return [...changed, ...statusChanged.filter(key => !changed.includes(key))];
     }
 
     // Страница рисует ветки — обсуждения с ответами и состоянием, а не внутренние записи
@@ -232,7 +253,7 @@ const createTalk = (() => {
     }
 
     return {
-      select, send, sent, fail, deliver, reply, place, thread, fileThreads, outOfDiff, general, listing, counts,
+      select, send, sent, fail, deliver, reply, setStatus, place, thread, fileThreads, outOfDiff, general, listing, counts,
       thinking, hasLate, cursor,
     };
   }

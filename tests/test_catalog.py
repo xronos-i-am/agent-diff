@@ -162,15 +162,71 @@ class Annotations(CatalogCase):
             catalog.read_annotations(self.dir)
 
 
+class Statuses(CatalogCase):
+    def test_no_file_means_everything_open(self):
+        self.assertEqual(catalog.read_resolved(self.dir), {})
+
+    def test_status_is_kept_by_discussion_id_and_never_dropped(self):
+        catalog.set_status(self.dir, "a:x", "resolved")
+        catalog.set_status(self.dir, "h:1", "resolved")
+        catalog.set_status(self.dir, "h:1", "open")
+        self.assertEqual(catalog.read_resolved(self.dir), {"a:x": "resolved", "h:1": "open"})
+
+    def test_unknown_status_and_empty_id_are_refused(self):
+        with self.assertRaises(ValueError):
+            catalog.set_status(self.dir, "a:x", "done")
+        with self.assertRaises(ValueError):
+            catalog.set_status(self.dir, "", "resolved")
+        self.assertEqual(catalog.read_resolved(self.dir), {})
+
+    def test_broken_file_reads_as_open(self):
+        self.write("resolved.json", "{")
+        self.assertEqual(catalog.read_resolved(self.dir), {})
+        self.write("resolved.json", "[1]")
+        self.assertEqual(catalog.read_resolved(self.dir), {})
+
+    def test_human_reply_reopens_thread_of_human_and_comment_of_agent(self):
+        catalog.set_status(self.dir, "a:x", "resolved")
+        catalog.set_status(self.dir, "h:1", "resolved")
+        catalog.add_note(self.dir, {"text": "вопрос"})
+        catalog.add_note(self.dir, {"text": "ответ в ветке", "thread": 1})
+        self.assertEqual(catalog.read_resolved(self.dir), {"a:x": "resolved", "h:1": "open"})
+        catalog.add_note(self.dir, {"text": "ответ агенту", "thread": "a:x"})
+        self.assertEqual(catalog.read_resolved(self.dir), {"a:x": "open", "h:1": "open"})
+
+    def test_new_root_question_and_reanalysis_request_touch_no_status(self):
+        catalog.set_status(self.dir, "h:1", "resolved")
+        catalog.add_note(self.dir, {"text": "ещё вопрос"})
+        catalog.add_note(self.dir, {"kind": "reanalyze"})
+        self.assertEqual(catalog.read_resolved(self.dir), {"h:1": "resolved"})
+
+    def test_agent_reply_reopens_discussion_of_the_fragment(self):
+        catalog.add_note(self.dir, {"text": "вопрос"})
+        catalog.add_note(self.dir, {"text": "ещё", "thread": 1})
+        catalog.set_status(self.dir, "h:1", "resolved")
+        catalog.add_reply(self.dir, 2, "вот")
+        self.assertEqual(catalog.read_resolved(self.dir), {"h:1": "open"})
+
+    def test_agent_reply_to_reanalysis_request_touches_no_status(self):
+        catalog.add_note(self.dir, {"kind": "reanalyze"})
+        catalog.add_reply(self.dir, 1, "готово")
+        self.assertEqual(catalog.read_resolved(self.dir), {})
+
+
 class DataVersion(CatalogCase):
     def test_empty_directory(self):
-        self.assertEqual(catalog.data_version(self.dir), "0:0:0")
+        self.assertEqual(catalog.data_version(self.dir), "0:0:0:0")
 
-    def test_follows_analysis_live_data_and_annotations(self):
-        for mtime, name in ((1, "map.json"), (2, "live.json"), (3, "annotations.json")):
+    def test_follows_analysis_live_data_annotations_and_statuses(self):
+        for mtime, name in ((1, "map.json"), (2, "live.json"), (3, "annotations.json"), (4, "resolved.json")):
             self.write(name, "{}")
             os.utime(self.file(name), (mtime, mtime))
-        self.assertEqual(catalog.data_version(self.dir), "1000000000:2000000000:3000000000")
+        self.assertEqual(catalog.data_version(self.dir), "1000000000:2000000000:3000000000:4000000000")
+
+    def test_status_change_changes_version(self):
+        before = catalog.data_version(self.dir)
+        catalog.set_status(self.dir, "a:x", "resolved")
+        self.assertNotEqual(catalog.data_version(self.dir), before)
 
     def test_ignores_correspondence(self):
         before = catalog.data_version(self.dir)

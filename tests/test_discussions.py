@@ -62,6 +62,27 @@ class Discussions(unittest.TestCase):
              "status": "open"},
         ])
 
+    def test_status_comes_from_resolved_json_by_id(self):
+        self.annotate([{"id": "x", "path": "a.py", "side": "new", "line": 2, "text": "о B"}])
+        self.write_jsonl("feedback.jsonl", [{"id": 1, "path": "a.py", "side": "new", "start": 2, "end": 2, "text": "q"}])
+        catalog.set_status(self.dir, "a:x", "resolved")
+        self.assertEqual([(d["id"], d["status"]) for d in self.discussions()[0]], [("a:x", "resolved"), ("h:1", "open")])
+        catalog.set_status(self.dir, "h:1", "resolved")
+        self.assertEqual([d["status"] for d in self.discussions()[0]], ["resolved", "resolved"])
+
+    def test_status_follows_id_through_new_line_lost_line_and_gone_comment(self):
+        catalog.set_status(self.dir, "a:x", "resolved")
+        self.annotate([{"id": "x", "path": "a.py", "side": "new", "line": 3, "text": "раз"}])
+        self.assertEqual(self.discussions()[0][0]["status"], "resolved")
+        self.annotate([{"id": "x", "path": "a.py", "side": "new", "line": 99, "text": "раз"}])
+        (lost,), _ = self.discussions()
+        self.assertEqual((lost["anchor"]["lost"], lost["status"]), (True, "resolved"))
+        # Комментарий пропал из аннотации и вернулся с тем же id: он снова решён
+        self.annotate([])
+        self.assertEqual(self.discussions()[0], [])
+        self.annotate([{"id": "x", "path": "a.py", "side": "new", "line": 2, "text": "раз"}])
+        self.assertEqual(self.discussions()[0][0]["status"], "resolved")
+
     def test_comment_without_id_gets_key_from_its_record_without_warnings(self):
         old = {"path": "a.py", "side": "new", "line": 2, "text": "сменилось значение"}
         self.annotate([old])

@@ -154,7 +154,8 @@ def page_data(path):
     data["rules"] = m.get("rules")
     data["version"] = version
     data["replies"] = catalog.read_replies(path)
-    data["discussions"] = discussions.collect(data["ann"], data["files"], data["notes"], data["replies"])
+    data["discussions"] = discussions.collect(data["ann"], data["files"], data["notes"], data["replies"],
+                                              catalog.read_resolved(path))
     data["delivered"] = catalog.read_delivered(path)
     return data, warnings
 

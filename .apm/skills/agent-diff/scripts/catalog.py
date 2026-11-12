@@ -9,6 +9,8 @@ import os
 import secrets
 import threading
 
+import discussions
+
 _ANALYSIS = "map.json"
 # Данные страницы на снимке рабочего дерева новее разобранного: их пишет сервер страницы, а не агент
 _LIVE = "live.json"
@@ -18,6 +20,9 @@ _OTHER_DIFF = "other.diff"
 _PAGE = "index.html"
 _NOTES = "feedback.jsonl"
 _REPLIES = "replies.jsonl"
+# Статус «решено» по id обсуждения: отдельно от annotations.json, который агент переписывает при повторном анализе
+_RESOLVED = "resolved.json"
+_RESOLVED_LOCK = "resolved.lock"
 _DELIVERED = "delivered"
 _LOCK = "next.lock"
 _OWNER = "next.owner"
@@ -29,6 +34,10 @@ _NOTE_FIELDS = ("kind", "path", "side", "start", "end", "code", "text", "thread"
 
 # Номер фрагмента — следующая строка файла: потоки сервера берут его по одному
 _notes_lock = threading.Lock()
+# Статус меняют потоки сервера и --reply агента: поток — этим замком, процесс — flock на resolved.lock
+_resolved_lock = threading.Lock()
+
+STATUSES = ("open", "resolved")
 
 
 def _file(path, name):
@@ -166,12 +175,43 @@ def data_version(path):
     """Версия данных страницы — время правки разбора, живых данных и аннотации: по ней страница узнаёт,
     что агент переписал аннотацию или разобрал заново, а сервер снял новый снимок."""
     stamps = []
-    for name in (_ANALYSIS, _LIVE, _ANNOTATIONS):
+    for name in (_ANALYSIS, _LIVE, _ANNOTATIONS, _RESOLVED):
         try:
             stamps.append(str(os.stat(_file(path, name)).st_mtime_ns))
         except OSError:
             stamps.append("0")
     return ":".join(stamps)
+
+
+def read_resolved(path):
+    """Статусы обсуждений: {id: "open"|"resolved"}; файла нет или он битый — пустой словарь, все обсуждения открыты.
+
+    Записи не удаляются: комментарий агента, пропавший из аннотации и вернувшийся с тем же id, снова решён."""
+    try:
+        with open(_file(path, _RESOLVED)) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if v in STATUSES} if isinstance(data, dict) else {}
+
+
+def set_status(path, discussion, status):
+    """Ставит обсуждению discussion статус status; неизвестный статус — ValueError."""
+    if status not in STATUSES:
+        raise ValueError(f"статус {status!r}: ждали open или resolved")
+    if not isinstance(discussion, str) or not discussion:
+        raise ValueError("нет id обсуждения")
+    with _resolved_lock, open(_file(path, _RESOLVED_LOCK), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        statuses = read_resolved(path)
+        if statuses.get(discussion, "open") == status:
+            return
+        statuses[discussion] = status
+        # Страница читает файл, пока его пишут: она видит или прежний, или новый целиком
+        name = _file(path, _RESOLVED)
+        with open(name + ".tmp", "w") as f:
+            json.dump(statuses, f, ensure_ascii=False, indent=1)
+        os.replace(name + ".tmp", name)
 
 
 def _read_jsonl(path, name):
@@ -204,6 +244,10 @@ def read_replies(path):
 
 def add_note(path, note):
     """Дописывает фрагмент со следующим номером и возвращает его запись; поля вне записи фрагмента отбрасывает."""
+    # Статус — до записи фрагмента: упавшая запись статуса не оставит фрагмента, который клиент отправил бы заново.
+    # Новая реплика человека в ветке возвращает решённое обсуждение в открытые
+    if note.get("thread") is not None and not note.get("kind"):
+        set_status(path, discussions.thread_id(note["thread"]), "open")
     with _notes_lock:
         count = 0
         if os.path.exists(_file(path, _NOTES)):
@@ -216,8 +260,12 @@ def add_note(path, note):
 
 def add_reply(path, note_id, text):
     """Дописывает ответ агента на фрагмент #note_id; фрагмента нет — ValueError."""
-    if not any(r["id"] == note_id for r in read_notes(path)):
+    note = next((n for n in read_notes(path) if n["id"] == note_id), None)
+    if note is None:
         raise ValueError(f"нет фрагмента #{note_id}; проверьте номер в выводе --next")
+    # Ответ агента, как и реплика человека, возвращает решённое обсуждение в открытые; статус — до записи ответа
+    if not note.get("kind"):
+        set_status(path, discussions.of_note(note), "open")
     _append_jsonl(path, _REPLIES, {"id": note_id, "text": text})
 
 

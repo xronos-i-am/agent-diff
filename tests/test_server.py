@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 
 # __pycache__ рядом с модулями попал бы в установленный скилл
@@ -21,7 +22,7 @@ SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent
 sys.path.insert(0, SCRIPTS)
 import catalog  # noqa: E402
 from server import (DELIVER_WAIT, EVENTS_WAIT, LISTEN_TTL, NO_AGENT_IDLE, TAB_TTL, WINDOW_IDLE,  # noqa: E402
-                    listening, next_notes, pending_events, should_stop, wait_agent)
+                    listening, next_notes, pending_events, should_stop, unanswered, wait_agent)
 
 NOW = 1_000_000.0
 TOOL = os.path.abspath(os.path.join(SCRIPTS, "agent-diff"))
@@ -325,6 +326,31 @@ class ExchangeTest(unittest.TestCase):
             page = r.read().decode()
         self.assertIn('"replies": [{"id": 1, "text": "чтобы `x` был задан"}]', page)
         self.assertIn('"text": "зачем?"', page)
+
+    def test_resolve_endpoint_saves_status_and_page_sees_new_version(self):
+        version = catalog.data_version(self.dir)
+        self.assertEqual(self.post("resolve", {"id": "h:1", "status": "resolved"}), {})
+        self.assertEqual(catalog.read_resolved(self.dir), {"h:1": "resolved"})
+        ev = self.post("events", {"cursor": 0, "version": version})
+        self.assertEqual(ev["data"]["version"], catalog.data_version(self.dir))
+
+    def test_resolve_endpoint_refuses_bad_status(self):
+        req = urllib.request.Request(self.url + "resolve", json.dumps({"id": "h:1", "status": "done"}).encode(),
+                                     {"Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(e.exception.code, 400)
+        e.exception.close()
+        self.assertEqual(catalog.read_resolved(self.dir), {})
+
+    def test_status_does_not_reach_agent(self):
+        self.queue({"id": 1, **self.NOTE})
+        self.post("resolve", {"id": "h:1", "status": "resolved"})
+        out = self.next_().communicate(timeout=5)[0]
+        self.assertIn("◆ agent-diff #1", out)
+        self.assertNotIn("status", out)
+        self.assertNotIn("решено", out)
+        self.assertEqual(unanswered(self.dir), [1])
 
     def test_thread_reply_shows_last_agent_answer_instead_of_code(self):
         self.queue({"id": 1, **self.NOTE})

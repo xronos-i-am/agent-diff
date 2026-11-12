@@ -1,4 +1,5 @@
 // Логика ханков страницы без DOM: build_page встраивает файл в page.html вместо заглушки, а тесты node импортируют его.
+// Карта строк патча для поиска браузера по свёрнутым файлам (lineTargets).
 // Раскрытие скрытых строк: страница держит патч файла ханками и дописывает в них контекст из f.lines.
 // Текста новой версии хватает обеим сторонам: при --ignore-space-change строки вне ханков могут различаться отступом,
 // но git и в контексте ханка показывает новый текст на обеих сторонах, и раскрытие ведёт себя так же.
@@ -69,4 +70,31 @@ function expand(f, k, dir, size) {
 }
 
 // Только для тестов node: на странице module нет
-if (typeof module !== 'undefined') module.exports = {parsePatch, printPatch, expandable, gap, expand};
+// Куда в диффе ведёт каждая строка патча (по номеру строки патча): шапка файла, заголовок ханка k, строка старой
+// стороны (-) или новой (+ и контекст) с номером в файле. Поиск браузера находит строку патча, а страница по этой
+// карте находит нарисованную строку диффа
+function lineTargets(patch) {
+  let o = 0,
+    n = 0,
+    hunk = -1;
+  const out = [];
+  for (const l of patch.split('\n')) {
+    const m = l.match(HUNK_HEAD);
+    const prev = out[out.length - 1] || {kind: 'head'};
+    if (m) {
+      hunk++;
+      o = +m[1];
+      n = +m[3];
+      out.push({kind: 'hunk', hunk});
+    } else if (hunk < 0) out.push({kind: 'head'});
+    else if (l === '' || l[0] === '\\') out.push(prev);
+    else if (l[0] === '-') out.push({kind: 'old', n: o++, hunk});
+    else {
+      if (l[0] !== '+') o++;
+      out.push({kind: 'new', n: n++, hunk});
+    }
+  }
+  return out;
+}
+
+if (typeof module !== 'undefined') module.exports = {parsePatch, printPatch, expandable, gap, expand, lineTargets};

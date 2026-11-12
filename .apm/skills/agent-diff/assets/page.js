@@ -83,6 +83,8 @@ function fileBlock(i, role, note, open) {
   const draw = () => {
     if (!d.dataset.drawn) {
       d.dataset.drawn = '1';
+      // Копия патча нужна поиску, пока дифф не нарисован: у нарисованного файла она нашлась бы второй раз
+      d.querySelector('.find-copy')?.remove();
       drawDiff(fileOf(d), d.querySelector('.diff'));
     }
   };
@@ -94,6 +96,86 @@ function fileBlock(i, role, note, open) {
   });
   if (d.open) requestAnimationFrame(draw);
   return d;
+}
+
+// Штатный Ctrl+F не видит дифф свёрнутого файла: его рисуют при раскрытии. Поэтому в простое после загрузки
+// у каждого ненарисованного свёрнутого файла лежит копия патча — по div hidden="until-found" на строку патча, —
+// которую браузер находит, но не рисует. Без поддержки until-found (не Chrome) копии не создаются
+const CAN_FIND = 'onbeforematch' in document.body;
+let copiesQueued = false;
+
+function addCopy(d) {
+  d.dataset.copy = '1';
+  const patch = D.files[fileOf(d)].patch;
+  // Без ханков drawDiff рисует заглушку: строки патча на странице не будет, и поиск нашёл бы то, чего не видно
+  if (!patch?.includes('@@')) return;
+  const box = document.createElement('div');
+  box.className = 'find-copy';
+  const rows = document.createDocumentFragment();
+  patch.split('\n').forEach((text, n) => {
+    if (!text) return;
+    const row = document.createElement('div');
+    row.hidden = 'until-found';
+    row.dataset.line = n;
+    row.textContent = text;
+    rows.appendChild(row);
+  });
+  box.appendChild(rows);
+  d.appendChild(box);
+}
+
+// По файлу за раз: первая отрисовка страницы не тяжелеет. Блоки, перенесённые перерисовкой, копию уже имеют
+function queueCopies() {
+  if (!CAN_FIND || copiesQueued) return;
+  copiesQueued = true;
+  const idle = window.requestIdleCallback || (fn => setTimeout(fn, 50));
+  const step = () => {
+    const d = document.querySelector('details.file:not([open]):not([data-drawn]):not([data-copy])');
+    if (!d) {
+      copiesQueued = false;
+      return;
+    }
+    addCopy(d);
+    idle(step);
+  };
+  idle(step);
+}
+
+// Совпадение в копии: файл раскрывается и рисуется сразу, копия уходит, а к строке диффа страница ведёт сама
+document.addEventListener(
+  'beforematch',
+  e => {
+    const row = e.target.closest?.('.find-copy > [data-line]');
+    const d = row?.closest('details.file');
+    if (!d) return;
+    const n = +row.dataset.line;
+    d.open = true;
+    d.draw();
+    requestAnimationFrame(() => showMatch(d, n));
+  },
+  true,
+);
+
+function showMatch(d, n) {
+  const t = lineTargets(D.files[fileOf(d)].patch)[n] || {kind: 'head'};
+  const panes = [...d.querySelectorAll('.d2h-file-side-diff')].map(p => [...p.querySelectorAll('tbody tr')]);
+  let k = -1;
+  if (panes.length === 2 && panes[0].length === panes[1].length) {
+    const rows = panes[t.kind === 'old' ? 0 : 1];
+    if (t.kind === 'hunk') k = rows.indexOf(rows.filter(tr => tr.querySelector('.d2h-info'))[t.hunk]);
+    else if (t.kind !== 'head') k = rows.findIndex(tr => lineNum(tr) === t.n);
+  }
+  if (k < 0) {
+    d.scrollIntoView({block: 'start'});
+    flash(d.querySelector('summary'));
+    return;
+  }
+  const row = panes.map(rows => rows[k]);
+  row[0].scrollIntoView({block: 'center'});
+  for (const tr of row) tr.classList.add('jump');
+  setTimeout(() => {
+    for (const tr of row) tr.classList.remove('jump');
+  }, 1500);
 }
 
 // Путь и строки блока переноса на стороне old (откуда) или new (куда)
@@ -1139,6 +1221,7 @@ function build(prev) {
     (unplaced.length ? `<li><a href="#mech">Механика</a></li>` : '') +
     `</ol></div>`;
   app.innerHTML = h;
+  queueCopies();
 
   const bar = document.createElement('div');
   bar.className = 'toolbar';

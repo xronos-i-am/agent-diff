@@ -2,7 +2,14 @@
 // на строку между сторонами, по промежутку сверху, между ханками и снизу.
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {expand, expandable, gap, parsePatch, printPatch} = require('../.apm/skills/agent-diff/assets/hunks.js');
+const {
+  expand,
+  expandable,
+  gap,
+  lineTargets,
+  parsePatch,
+  printPatch,
+} = require('../.apm/skills/agent-diff/assets/hunks.js');
 
 const HEAD = ['diff --git a/f b/f', '--- a/f', '+++ b/f'];
 const FIRST = [' L3', '-old', '+L4', '+L5', ' L6'];
@@ -167,4 +174,31 @@ test('не раскрывается смена типа пустого файл�
     '',
   ].join('\n');
   assert.ok(!expandable({view, lines: ['x']}, parsePatch(view)));
+});
+
+test('lineTargets: каждая строка патча ведёт к шапке, ханку или строке файла', () => {
+  const patch = [
+    'diff --git a/x b/x',
+    '--- a/x',
+    '+++ b/x',
+    '@@ -3,3 +3,3 @@ f',
+    ' ctx',
+    '-old',
+    '+new',
+    '\\ No newline at end of file',
+    ' tail',
+    '@@ -20,1 +20,1 @@',
+    '-a',
+    '',
+  ].join('\n');
+  const t = lineTargets(patch);
+  assert.deepEqual(t[0], {kind: 'head'});
+  assert.deepEqual(t[3], {kind: 'hunk', hunk: 0});
+  assert.deepEqual(t[4], {kind: 'new', n: 3, hunk: 0});
+  assert.deepEqual(t[5], {kind: 'old', n: 4, hunk: 0});
+  assert.deepEqual(t[6], {kind: 'new', n: 4, hunk: 0});
+  assert.deepEqual(t[7], t[6]);
+  assert.deepEqual(t[8], {kind: 'new', n: 5, hunk: 0});
+  assert.deepEqual(t[9], {kind: 'hunk', hunk: 1});
+  assert.deepEqual(t[10], {kind: 'old', n: 20, hunk: 1});
 });

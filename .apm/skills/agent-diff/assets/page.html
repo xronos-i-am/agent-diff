@@ -558,13 +558,13 @@ function pick() {
   const rows = all.slice(i1, i2 + 1).filter(tr => lineNum(tr) !== null);
   if (!rows.length) return null;
   const file = +block.id.slice(1);
-  const f = D.files[file];
   const side = sideIdx === 0 ? 'old' : 'new';
   return {
-    file,
-    path: pathOf(f, side), side,
-    start: lineNum(rows[0]), end: lineNum(rows[rows.length - 1]),
-    code: rows.map(tr => (tr.querySelector('.d2h-code-line-ctn') || {}).textContent || '').join('\n'),
+    ...talk.select({
+      file, side,
+      start: lineNum(rows[0]), end: lineNum(rows[rows.length - 1]),
+      code: rows.map(tr => (tr.querySelector('.d2h-code-line-ctn') || {}).textContent || '').join('\n'),
+    }),
     rows, other: panes[1 - sideIdx], all,
   };
 }
@@ -721,7 +721,7 @@ document.addEventListener('click', e => {
   if (!b || ask.style.display === 'block') return;
   if (agentOff) { showToast(agentOff); return; }
   const t = talk.thread(+b.dataset.thread);
-  picked = {file: t.file, path: t.path, side: t.side, start: t.start, end: t.end, code: t.code, thread: t.id, rows: []};
+  picked = {...talk.select(t), thread: t.id, rows: []};
   openAsk(e.pageX, e.pageY + 8, `ответ в ветке #${t.id} · ${where(picked)}`);
 });
 
@@ -729,17 +729,13 @@ async function send() {
   const text = ask.querySelector('textarea').value.trim();
   if (!picked || !text || (SERVED && agentOff)) return;
   const p = picked;
-  const note = {
-    path: p.path, side: p.side, start: p.start, end: p.end, code: p.code, text,
-    thread: p.thread || null,
-  };
   if (!SERVED) {
     const lang = (p.path.split('.').pop() || '');
     const md = `${where(p)}\n\`\`\`${lang}\n${p.code}\n\`\`\`\n${text}`;
     if (!await copyText(md)) showToast('Буфер обмена недоступен: фрагмент не скопирован');
     else showToast('Фрагмент с комментарием в буфере обмена');
   }
-  const {key, rootKey, client_id} = talk.send(note, {copied: !SERVED});
+  const {key, rootKey, payload} = talk.send({...p, text}, {copied: !SERVED});
   if (p.thread) refresh(rootKey);
   else {
     const last = p.rows[p.rows.length - 1];
@@ -751,7 +747,7 @@ async function send() {
   // Сервер отвечает, когда --next напечатал фрагмент агенту, но не позже чем через 10 с: агент, занятый
   // ответом на прошлую пачку, получит фрагмент следующим вызовом, а слушает ли он, скажет alive
   try {
-    const res = await post('note', {...note, snapshot: D.head, client_id});
+    const res = await post('note', {...payload, snapshot: D.head});
     refresh(talk.sent(key, res));
     if (!res.delivered) pollSoon();
   } catch (err) {

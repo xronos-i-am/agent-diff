@@ -2,7 +2,7 @@
 // выход из диффа, переименование и гонка отправки со свежим снимком.
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {createTalk, pathOf} = require('../.apm/skills/agent-diff/assets/talk.js');
+const {createTalk, pathOf, selectionOf} = require('../.apm/skills/agent-diff/assets/talk.js');
 
 const FILES = [
   {old: 'old.py', new: 'a.py'},
@@ -176,3 +176,26 @@ test('гонка с новым снимком: фрагмент без id узн
 
 
 
+
+test('selectionOf берёт только выделение: путь, сторону, диапазон и код', () => {
+  assert.deepEqual(
+    selectionOf({path: 'a.py', side: 'new', start: 1, end: 2, code: 'x', line: 2, text: 'q', thread: 3}),
+    {path: 'a.py', side: 'new', start: 1, end: 2, code: 'x'},
+  );
+});
+
+test('select: из индекса файла и стороны выводит путь, из ветки берёт готовый', () => {
+  const talk = createTalk({files: FILES});
+  const span = {side: 'old', start: 3, end: 4, code: 'x'};
+  assert.deepEqual(talk.select({file: 0, ...span}), {file: 0, path: 'old.py', ...span});
+  assert.deepEqual(talk.select({file: 1, ...span, side: 'new'}), {file: 1, path: 'del.py', ...span, side: 'new'});
+  const {key} = talk.send({path: 'old.py', ...span, text: 'q'});
+  const again = talk.select(talk.thread(key));
+  assert.deepEqual(again, {file: 0, path: 'old.py', ...span});
+});
+
+test('send отдаёт payload для сервера: выделение, текст, ветка и client_id', () => {
+  const talk = createTalk({files: FILES});
+  const {payload, client_id} = talk.send({path: 'a.py', side: 'new', start: 1, end: 2, code: 'c', text: 'вопрос', rows: [1]});
+  assert.deepEqual(payload, {path: 'a.py', side: 'new', start: 1, end: 2, code: 'c', text: 'вопрос', thread: null, client_id});
+});

@@ -1,116 +1,131 @@
 // Логика Переписки страницы без DOM: build_page встраивает файл в page.html вместо заглушки, а тесты node импортируют его.
-const pathOf = (f, side) => (side === 'old' ? f.old || f.new : f.new || f.old);
+// На странице наружу виден один createTalk: путь стороны и форма выделения остаются внутри модуля
+const createTalk = (() => {
+  const pathOf = (f, side) => (side === 'old' ? f.old || f.new : f.new || f.old);
 
-function createTalk(initial) {
-  let files = [];
-  const notes = [];
-  const replies = {};
-  let cur = 0;
-  let nextKey = 1;
+  // Выделение Фрагмента: где он стоит и какой код захвачен; остальное (текст, ветка, состояние) к выделению не относится
+  const SELECTION_FIELDS = ['path', 'side', 'start', 'end', 'code'];
+  const selectionOf = src => Object.fromEntries(SELECTION_FIELDS.map(field => [field, src[field]]));
 
-  const fileFor = x => files.findIndex(f => pathOf(f, x.side) === x.path);
-  const byKey = key => notes.find(x => x.key === key);
-  const rootOf = x => (x && x.thread ? notes.find(y => y.id === x.thread) : x);
-  const rootKey = s => { const r = rootOf(s); return r ? r.key : (s ? s.key : null); };
+  function createTalk(initial) {
+    let files = [];
+    const notes = [];
+    const replies = {};
+    let cur = 0;
+    let nextKey = 1;
 
-  function thread(key) {
-    const root = rootOf(byKey(key));
-    if (!root) return null;
-    const items = [];
-    for (const x of [root, ...(root.id ? notes.filter(y => y.thread === root.id) : [])]) {
-      items.push({type: 'sent', state: x.state, id: x.id, text: x.text, err: x.err});
-      (replies[x.id] || []).forEach(text => items.push({type: 'agent', text}));
-      if (x.id && x.state === 'ok' && !replies[x.id]) items.push({type: 'wait'});
+    const fileFor = note => files.findIndex(f => pathOf(f, note.side) === note.path);
+    const byKey = key => notes.find(note => note.key === key);
+    const byId = id => notes.find(note => note.id === id);
+    const rootOf = note => (note && note.thread ? byId(note.thread) : note);
+    const rootKey = note => { const root = rootOf(note); return root ? root.key : (note ? note.key : null); };
+
+    function thread(key) {
+      const root = rootOf(byKey(key));
+      if (!root) return null;
+      const items = [];
+      for (const note of [root, ...(root.id ? notes.filter(other => other.thread === root.id) : [])]) {
+        items.push({type: 'sent', state: note.state, id: note.id, text: note.text, err: note.err});
+        (replies[note.id] || []).forEach(text => items.push({type: 'agent', text}));
+        if (note.id && note.state === 'ok' && !replies[note.id]) items.push({type: 'wait'});
+      }
+      const canReply = items.length > 0 && items[items.length - 1].type === 'agent';
+      return {
+        key: root.key, id: root.id, file: root.file, ...selectionOf(root), line: root.line, canReply, items,
+      };
     }
-    const canReply = items.length > 0 && items[items.length - 1].type === 'agent';
-    return {
-      key: root.key, id: root.id, file: root.file, path: root.path, side: root.side,
-      start: root.start, end: root.end, line: root.line, code: root.code, canReply, items,
-    };
+
+    // Выделение с путём: из страницы приходит индекс файла и сторона, из ветки — уже путь
+  function select(src) {
+    const file = src.file !== undefined ? src.file : fileFor(src);
+    const path = src.path !== undefined ? src.path : pathOf(files[file], src.side);
+    return {file, ...selectionOf({...src, path})};
   }
 
   function send(note, opts = {}) {
-    const key = nextKey++;
-    const client_id = opts.copied ? undefined : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${key}`;
-    const item = {
-      key, client_id, file: fileFor(note), path: note.path, side: note.side,
-      start: note.start, end: note.end, line: note.end, code: note.code, text: note.text,
-      thread: note.thread || null, state: opts.copied ? 'copied' : 'sending', id: undefined, err: undefined,
-    };
-    notes.push(item);
-    return {key, rootKey: rootKey(item), client_id};
-  }
-
-  function sent(key, res) {
-    const s = byKey(key);
-    if (!s) return null;
-    s.id = res.id;
-    s.state = res.delivered ? 'ok' : 'late';
-    return rootKey(s);
-  }
-
-  function fail(key, err) {
-    const s = byKey(key);
-    if (!s) return null;
-    s.state = 'fail';
-    s.err = err;
-    return rootKey(s);
-  }
-
-  function deliver(delivered) {
-    const changed = [];
-    for (const s of notes) {
-      if (s.state === 'late' && s.id <= delivered) {
-        s.state = 'ok';
-        const k = rootKey(s);
-        if (k && !changed.includes(k)) changed.push(k);
-      }
+      const key = nextKey++;
+      const client_id = opts.copied ? undefined : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${key}`;
+      const item = {
+        key, client_id, file: fileFor(note), ...selectionOf(note), line: note.end, text: note.text,
+        thread: note.thread || null, state: opts.copied ? 'copied' : 'sending', id: undefined, err: undefined,
+      };
+      notes.push(item);
+      // payload — то, что страница отправляет серверу: форму записи фрагмента знает только модуль
+    const payload = {...selectionOf(item), text: item.text, thread: item.thread, client_id};
+    return {key, rootKey: rootKey(item), client_id, payload};
     }
-    return changed;
-  }
 
-  function reply(r, nextCursor) {
-    (replies[r.id] = replies[r.id] || []).push(r.text);
-    if (nextCursor !== undefined) cur = nextCursor;
-    else cur++;
-    const s = notes.find(x => x.id === r.id);
-    return rootKey(s);
-  }
-
-  function place(data) {
-    files = data.files || [];
-    for (const n of data.notes || []) {
-      if (n.kind) continue;
-      // Путь тоже: после переименования ответ в ветке иначе ушёл бы агенту со старым путём
-      const at = {file: fileFor(n), path: n.path, start: n.start, end: n.end, line: n.end};
-      const s = (n.client_id && notes.find(x => x.client_id === n.client_id))
-        || notes.find(x => x.id === n.id);
-      if (s) {
-        Object.assign(s, at, {id: n.id});
-      } else {
-        notes.push({
-          key: nextKey++, client_id: n.client_id, ...at, side: n.side, code: n.code, text: n.text,
-          id: n.id, thread: n.thread || null, state: 'late', err: undefined,
-        });
-      }
+    function sent(key, res) {
+      const note = byKey(key);
+      if (!note) return null;
+      note.id = res.id;
+      note.state = res.delivered ? 'ok' : 'late';
+      return rootKey(note);
     }
-    notes.forEach(s => { if (!s.id) s.file = fileFor(s); });
-    return deliver(data.delivered || 0);
+
+    function fail(key, err) {
+      const note = byKey(key);
+      if (!note) return null;
+      note.state = 'fail';
+      note.err = err;
+      return rootKey(note);
+    }
+
+    function deliver(delivered) {
+      const changed = [];
+      for (const note of notes) {
+        if (note.state === 'late' && note.id <= delivered) {
+          note.state = 'ok';
+          const root = rootKey(note);
+          if (root && !changed.includes(root)) changed.push(root);
+        }
+      }
+      return changed;
+    }
+
+    function reply(answer, nextCursor) {
+      (replies[answer.id] = replies[answer.id] || []).push(answer.text);
+      if (nextCursor !== undefined) cur = nextCursor;
+      else cur++;
+      return rootKey(byId(answer.id));
+    }
+
+    function place(data) {
+      files = data.files || [];
+      for (const incoming of data.notes || []) {
+        if (incoming.kind) continue;
+        // Путь тоже: после переименования ответ в ветке иначе ушёл бы агенту со старым путём
+        const pos = {file: fileFor(incoming), path: incoming.path, start: incoming.start, end: incoming.end, line: incoming.end};
+        const known = (incoming.client_id && notes.find(note => note.client_id === incoming.client_id))
+          || byId(incoming.id);
+        if (known) {
+          Object.assign(known, pos, {id: incoming.id});
+        } else {
+          notes.push({
+            key: nextKey++, client_id: incoming.client_id, ...pos, side: incoming.side, code: incoming.code, text: incoming.text,
+            id: incoming.id, thread: incoming.thread || null, state: 'late', err: undefined,
+          });
+        }
+      }
+      notes.forEach(note => { if (!note.id) note.file = fileFor(note); });
+      return deliver(data.delivered || 0);
+    }
+
+    const fileThreads = file => notes.filter(note => !note.thread && note.file === file).map(note => thread(note.key));
+    const outOfDiff = () => notes.filter(note => !note.thread && note.file < 0).map(note => thread(note.key));
+    const thinking = () => notes.filter(note => note.id && note.state === 'ok' && !replies[note.id]).map(note => note.id);
+    const hasLate = () => notes.some(note => note.state === 'late');
+    const cursor = () => cur;
+
+    if (initial) {
+      place(initial);
+      for (const answer of initial.replies || []) reply(answer);
+    }
+
+    return {select, send, sent, fail, deliver, reply, place, thread, fileThreads, outOfDiff, thinking, hasLate, cursor};
   }
 
-  const fileThreads = file => notes.filter(s => !s.thread && s.file === file).map(s => thread(s.key));
-  const outOfDiff = () => notes.filter(s => !s.thread && s.file < 0).map(s => thread(s.key));
-  const thinking = () => notes.filter(s => s.id && s.state === 'ok' && !replies[s.id]).map(s => s.id);
-  const hasLate = () => notes.some(s => s.state === 'late');
-  const cursor = () => cur;
-
-  if (initial) {
-    place(initial);
-    for (const r of initial.replies || []) reply(r);
-  }
-
-  return {send, sent, fail, deliver, reply, place, thread, fileThreads, outOfDiff, thinking, hasLate, cursor};
-}
-
-// Только для тестов node: на странице module нет
-if (typeof module !== 'undefined') module.exports = {createTalk, pathOf};
+  // Только для тестов node: на странице module нет
+  if (typeof module !== 'undefined') module.exports = {createTalk, pathOf, selectionOf};
+  return createTalk;
+})();

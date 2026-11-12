@@ -25,7 +25,7 @@ _ALIVE = "agent.alive"
 _URL = "server.url"
 _LOG = "server.log"
 
-_NOTE_FIELDS = ("kind", "path", "side", "start", "end", "code", "text", "thread", "snapshot")
+_NOTE_FIELDS = ("kind", "path", "side", "start", "end", "code", "text", "thread", "snapshot", "client_id")
 
 # Номер фрагмента — следующая строка файла: потоки сервера берут его по одному
 _notes_lock = threading.Lock()
@@ -236,17 +236,10 @@ def mark_delivered(path, note_id):
 
 @contextlib.contextmanager
 def next_lock(path):
-    """Замок доставки между процессами: под ним --next читает и отмечает доставленное, а страница чистит Переписку."""
+    """Замок доставки между процессами: под ним --next читает и отмечает доставленное."""
     with open(_file(path, _LOCK), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
-
-
-def clear_feedback(path):
-    """Удаляет Переписку: фрагменты, ответы и счётчик доставленного."""
-    with _notes_lock, contextlib.suppress(OSError), next_lock(path):
-        for name in (_NOTES, _REPLIES, _DELIVERED):
-            _remove(path, name)
 
 
 def take_wait(path):

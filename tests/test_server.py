@@ -243,20 +243,6 @@ class ExchangeTest(unittest.TestCase):
         self.assertIn("◆ agent-diff #2 · a.py new:7–9\n", out)
         self.assertEqual(self.post("alive", {"tab": "t1"})["delivered"], 2)
 
-    def test_clear_feedback(self):
-        self.queue({"id": 1, **self.NOTE})
-        with open(os.path.join(self.dir, "delivered"), "w") as f:
-            f.write("1")
-        with open(os.path.join(self.dir, "replies.jsonl"), "w") as f:
-            f.write(json.dumps({"id": 1, "text": "ответ"}) + "\n")
-        self.assertEqual(self.post("alive", {"tab": "t1"})["delivered"], 1)
-        res = self.post("clear_feedback", {})
-        self.assertEqual(res, {})
-        self.assertEqual(self.post("alive", {"tab": "t1"})["delivered"], 0)
-        self.assertFalse(os.path.exists(os.path.join(self.dir, "feedback.jsonl")))
-        self.assertFalse(os.path.exists(os.path.join(self.dir, "replies.jsonl")))
-        self.assertFalse(os.path.exists(os.path.join(self.dir, "delivered")))
-
     def test_next_without_fragments_times_out(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):

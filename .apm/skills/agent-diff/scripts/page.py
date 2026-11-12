@@ -12,6 +12,7 @@ from patch import side_lines
 
 PAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "assets", "page.html")
 HUNKS = os.path.join(os.path.dirname(PAGE), "hunks.js")
+TALK = os.path.join(os.path.dirname(PAGE), "talk.js")
 # Свой профиль — свой процесс Chrome: окно уже запущенного Chrome флаги размера пропускает
 CHROME_PROFILE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "agent-diff", "chrome")
 # Окну страницы из Chrome нужен только показ страницы и микрофон, которого флаги не касаются.
@@ -149,8 +150,10 @@ def build_page(path):
         template = f.read()
     with open(HUNKS) as f:
         hunks = f.read()
-    # Логика встаёт раньше данных: дифф самой страницы несёт __HUNKS__ в тексте патча
-    page = template.replace("__HUNKS__", hunks)
+    with open(TALK) as f:
+        talk = f.read()
+    # Логика встаёт раньше данных: дифф самой страницы несёт __HUNKS__ и __TALK__ в тексте патча
+    page = template.replace("__HUNKS__", hunks).replace("__TALK__", talk)
     return page.replace("__TITLE__", html.escape(data["title"])).replace("__DATA__", payload), warnings
 
 

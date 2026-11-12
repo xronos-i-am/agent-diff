@@ -34,9 +34,9 @@ class CatalogCase(unittest.TestCase):
 
 class Notes(CatalogCase):
     def test_note_gets_next_id_and_only_known_fields(self):
-        first = catalog.add_note(self.dir, {"path": "a.py", "text": "почему?", "start": None, "tab": "t1"})
+        first = catalog.add_note(self.dir, {"path": "a.py", "text": "почему?", "client_id": "c1", "start": None, "tab": "t1"})
         second = catalog.add_note(self.dir, {"text": "и тут"})
-        self.assertEqual(first, {"id": 1, "path": "a.py", "text": "почему?"})
+        self.assertEqual(first, {"id": 1, "path": "a.py", "text": "почему?", "client_id": "c1"})
         self.assertEqual(second["id"], 2)
         self.assertEqual(catalog.read_notes(self.dir), [first, second])
         self.assertEqual(json.loads(self.read("feedback.jsonl").splitlines()[0])["text"], "почему?")
@@ -79,30 +79,6 @@ class Delivered(CatalogCase):
     def test_unreadable_counter_is_zero(self):
         self.write("delivered", "не число")
         self.assertEqual(catalog.read_delivered(self.dir), 0)
-
-
-class ClearFeedback(CatalogCase):
-    def test_removes_correspondence(self):
-        catalog.add_note(self.dir, {"text": "вопрос"})
-        catalog.add_reply(self.dir, 1, "ответ")
-        catalog.mark_delivered(self.dir, 1)
-        catalog.clear_feedback(self.dir)
-        for name in ("feedback.jsonl", "replies.jsonl", "delivered"):
-            self.assertFalse(os.path.exists(self.file(name)))
-
-    def test_idempotent_when_files_missing(self):
-        catalog.clear_feedback(self.dir)
-
-    def test_waits_for_next_lock(self):
-        catalog.add_note(self.dir, {"text": "вопрос"})
-        clearing = threading.Thread(target=catalog.clear_feedback, args=(self.dir,))
-        with catalog.next_lock(self.dir):
-            clearing.start()
-            clearing.join(0.2)
-            self.assertTrue(clearing.is_alive())
-            self.assertEqual(len(catalog.read_notes(self.dir)), 1)
-        clearing.join(5)
-        self.assertEqual(catalog.read_notes(self.dir), [])
 
 
 class Analysis(CatalogCase):

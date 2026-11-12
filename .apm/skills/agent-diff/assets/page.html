@@ -136,7 +136,6 @@ const ic = x => `<span class="ic">${x}</span>`;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const fmt = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 const label = f => f.old && f.new && f.old !== f.new ? `${f.old} → ${f.new}` : (f.new || f.old);
-const pathOf = (f, side) => (side === 'old' ? f.old || f.new : f.new || f.old);
 // Ключ блока меняется вместе с файлом или его частью аннотации: блок с прежним ключом перерисовка переносит как есть
 const blockKey = (i, role, note) => D.files[i].key + JSON.stringify([role, note,
   A.comments.filter(c => c.file === i).map(c => [c.side, c.line, c.text])]);
@@ -211,6 +210,7 @@ function movedTitle(side, path, n) {
 }
 
 __HUNKS__
+__TALK__
 
 const EXPAND_STEP = 20;
 
@@ -375,15 +375,14 @@ function decorate(i, el) {
   }
   // Отметки отправленных фрагментов: перерисовка после раскрытия строк иначе их сотрёт
   let lost = '';
-  sent.forEach((s, k) => {
-    if (s.file !== i || s.thread) return;
-    const rows = s.side === 'old' ? L : R;
-    const idx = s.line === null ? -1 : rows.findIndex(tr => num(tr) === s.line);
-    if (idx >= 0) drawThread(k, below(rows[idx]), below((s.side === 'old' ? R : L)[idx]));
+  for (const t of talk.fileThreads(i)) {
+    const rows = t.side === 'old' ? L : R;
+    const idx = t.line === null ? -1 : rows.findIndex(tr => num(tr) === t.line);
+    if (idx >= 0) drawThread(t, below(rows[idx]), below((t.side === 'old' ? R : L)[idx]));
     // Строку из раскрытого контекста после перезагрузки не видно, а удалённой правкой строки нет вовсе:
     // ветка встаёт над диффом файла
-    else lost += lostThread(k, `${s.side}${s.line === null ? '' : ':' + s.line}`);
-  });
+    else lost += lostThread(t, `${t.side}${t.line === null ? '' : ':' + t.line}`);
+  }
   if (lost) el.insertAdjacentHTML('afterbegin', lost);
 }
 
@@ -401,10 +400,7 @@ const askBtn = document.getElementById('ask-btn');
 const ask = document.getElementById('ask');
 const toast = document.getElementById('toast');
 let picked = null;
-const sent = [];
-// Ответы агента по номеру фрагмента: ответ может прийти раньше, чем страница узнала номер своего фрагмента
-const replies = {};
-let cursor = 0;
+const talk = createTalk(D);
 let version = D.version;
 let pendingData = null;
 // Просьба о повторном анализе: такой же фрагмент для агента, только без строк, с тем же значком ожидания
@@ -442,44 +438,38 @@ function markEntry(s) {
 
 // Ветка — первый фрагмент, ответы человека в ней и ответы агента по порядку, все под одной строкой диффа.
 // Для человека ответ агента — то же, что комментарий аннотации, поэтому и выглядит так же
-function threadItems(s) {
-  const items = [];
-  for (const x of [s, ...(s.id ? sent.filter(y => y.thread === s.id) : [])]) {
-    items.push(['sent-row', markEntry(x)]);
-    (replies[x.id] || []).forEach(t => items.push(['agent', `<div class="reply">${ic('🤖')} ${fmt(t)}</div>`]));
-    // Агент получил фрагмент и ещё не ответил: человек смотрит сюда, а не на панель
-    if (x.id && x.state === 'ok' && !replies[x.id])
-      items.push(['agent-wait', `${ic('🤖')} <span class="st spin"></span> <span class="muted">думает…</span>`]);
-  }
+function threadItems(t) {
+  const items = t.items.map(x => {
+    if (x.type === 'sent') return ['sent-row', markEntry(x)];
+    if (x.type === 'agent') return ['agent', `<div class="reply">${ic('🤖')} ${fmt(x.text)}</div>`];
+    return ['agent-wait', `${ic('🤖')} <span class="st spin"></span> <span class="muted">думает…</span>`];
+  });
   // Отвечают на ответ агента: пока его нет, продолжать разговор не на что
-  if (SERVED && items[items.length - 1][0] === 'agent')
-    items[items.length - 1][1] += `<div><button class="reply-btn" data-thread="${s.id}">↩ ответить</button></div>`;
+  if (SERVED && t.canReply)
+    items[items.length - 1][1] += `<div><button class="reply-btn" data-thread="${t.key}">↩ ответить</button></div>`;
   return items;
 }
 
 // С конца: каждая строка встаёт сразу под строкой диффа
-function drawThread(k, tr, other) {
-  threadItems(sent[k]).reverse().forEach(([cls, inner]) => {
-    addRow(tr, other, inner, cls).forEach(row => { row.dataset.sent = k; });
+function drawThread(t, tr, other) {
+  threadItems(t).reverse().forEach(([cls, inner]) => {
+    addRow(tr, other, inner, cls).forEach(row => { row.dataset.sent = t.key; });
   });
 }
 
-const fileThread = k => threadItems(sent[k]).map(([cls, inner]) =>
+const fileThread = t => threadItems(t).map(([cls, inner]) =>
   `<div class="cmt-file${cls === 'sent-row' ? ' sent-file' : ''}">${inner}</div>`).join('');
 
 // Ветка без своей строки диффа: подпись говорит, где фрагмент был
-const lostThread = (k, label) =>
-  `<div class="muted sent-file-where">${esc(label)}</div><div data-sent-file="${k}">${fileThread(k)}</div>`;
-
-// Ответ в ветке рисуется под строкой её первого фрагмента: свою строку диффа ему выделять не из чего
-const rootOf = k => (sent[k].thread ? sent.findIndex(x => x.id === sent[k].thread) : k);
+const lostThread = (t, label) =>
+  `<div class="muted sent-file-where">${esc(label)}</div><div data-sent-file="${t.key}">${fileThread(t)}</div>`;
 
 // Агент получил фрагмент и ещё не ответил или получил просьбу о повторном анализе: человек ждёт его,
 // и панель показывает, что ответ готовится, — иначе после ✓ на странице ничего не происходит
 function drawThinking() {
   const el = document.getElementById('thinking');
   if (!el) return;
-  const ids = sent.filter(s => s.id && s.state === 'ok' && !replies[s.id]).map(s => `#${s.id}`);
+  const ids = talk.thinking().map(id => `#${id}`);
   const parts = [];
   if (ids.length) parts.push(`думает над ${ids.join(', ')}`);
   if (reask && reask.state === 'ok') parts.push('разбирает заново');
@@ -488,18 +478,18 @@ function drawThinking() {
 }
 
 // Ветка перерисовывается целиком и в невидимой копии на другой стороне: высоты строк совпадают
-function refresh(k) {
+function refresh(key) {
   drawThinking();
-  const r = rootOf(k);
-  if (r < 0) return;
-  document.querySelectorAll(`[data-sent-file="${r}"]`).forEach(el => { el.innerHTML = fileThread(r); });
-  const rows = [...document.querySelectorAll(`tr[data-sent="${r}"]`)];
+  const t = talk.thread(key);
+  if (!t) return;
+  document.querySelectorAll(`[data-sent-file="${t.key}"]`).forEach(el => { el.innerHTML = fileThread(t); });
+  const rows = [...document.querySelectorAll(`tr[data-sent="${t.key}"]`)];
   const mine = rows.find(x => !x.classList.contains('ghost'));
   const ghost = rows.find(x => x.classList.contains('ghost'));
   if (!mine || !ghost) return;
   const [tr, other] = [mine.previousElementSibling, ghost.previousElementSibling];
   rows.forEach(x => x.remove());
-  drawThread(r, tr, other);
+  drawThread(t, tr, other);
 }
 
 function setAgent(msg) {
@@ -522,12 +512,12 @@ async function heartbeat() {
   try {
     const st = await post('alive', {tab: TAB});
     setAgent(st.listening ? null : AGENT_OFF);
-    sent.forEach((s, k) => { if (s.state === 'late' && s.id <= st.delivered) { s.state = 'ok'; refresh(k); } });
+    talk.deliver(st.delivered).forEach(refresh);
     if (reask && reask.state === 'late' && reask.id <= st.delivered) { reask.state = 'ok'; drawRe(); }
   } catch (err) {
     setAgent('Сервер страницы не отвечает: комментарии не дойдут');
   }
-  const queued = sent.some(s => s.state === 'late') || (reask && reask.state === 'late');
+  const queued = talk.hasLate() || (reask && reask.state === 'late');
   heartbeat.t = setTimeout(heartbeat, agentOff || queued ? 5000 : 60000);
 }
 
@@ -610,8 +600,9 @@ function rebuild(data) {
   data.files = data.files.map(f => known.get(f.key) || f);
   D = data;
   A = data.ann;
-  placeNotes(data.notes);
+  const changed = talk.place(data);
   build({blocks, files});
+  changed.forEach(refresh);
   setAgent(agentOff);
   // Открытые файлы рисуются в requestAnimationFrame из build: прокрутка правится после них
   if (anchor) requestAnimationFrame(() => {
@@ -620,29 +611,14 @@ function rebuild(data) {
   });
 }
 
-// Фрагменты на строках показанного снимка: сервер переносит их строки вслед за правками рабочего дерева
-function placeNotes(notes) {
-  const fileFor = x => D.files.findIndex(f => pathOf(f, x.side) === x.path);
-  for (const n of notes || []) {
-    if (n.kind) continue;
-    // Путь тоже: после переименования ответ в ветке иначе ушёл бы агенту со старым путём
-    const at = {file: fileFor(n), path: n.path, start: n.start, end: n.end, line: n.end};
-    const s = sent.find(x => x.id === n.id);
-    if (s) Object.assign(s, at);
-    else sent.push({...at, side: n.side, code: n.code, text: n.text, id: n.id,
-                    thread: n.thread || null, state: n.id <= D.delivered ? 'ok' : 'late'});
-  }
-  sent.forEach(s => { if (!s.id) s.file = fileFor(s); });
-}
-
 // Фрагменты файлов, ушедших из диффа: строки под ветку нет, а вопрос человека и ответ агента остаются на странице.
 // Блок рисуется заново с каждой перерисовкой страницы: файл вернулся — ветка уходит к своей строке, ушёл — встаёт сюда
 function drawOut() {
   const el = document.getElementById('out');
   if (!el) return;
-  const ks = sent.map((s, k) => k).filter(k => sent[k].file < 0 && !sent[k].thread);
-  el.hidden = !ks.length;
-  el.innerHTML = `<h3>Вне диффа (${ks.length})</h3>` + ks.map(k => lostThread(k, where(sent[k]))).join('');
+  const ts = talk.outOfDiff();
+  el.hidden = !ts.length;
+  el.innerHTML = `<h3>Вне диффа (${ts.length})</h3>` + ts.map(t => lostThread(t, where(t))).join('');
 }
 
 async function reanalyze() {
@@ -661,37 +637,6 @@ async function reanalyze() {
   drawRe();
 }
 
-let feedbackEpoch = 0;
-
-async function clearFeedback() {
-  if (!confirm('Очистить все комментарии и ответы?')) return;
-  if (SERVED) {
-    try {
-      await post('clear_feedback', {});
-    } catch (err) {
-      showToast(`Комментарии не очищены: ${err.message}`);
-      return;
-    }
-  }
-  ++feedbackEpoch;
-  sent.length = 0;
-  for (const k in replies) delete replies[k];
-  cursor = 0;
-  reask = null;
-  drawRe();
-  drawThinking();
-  closeAsk();
-  document.querySelectorAll('tr[data-sent], [data-sent-file], .sent-file-where').forEach(el => el.remove());
-  document.querySelectorAll('details.file[open] .diff').forEach(alignRows);
-  drawOut();
-  if (D) {
-    D.notes = [];
-    D.replies = [];
-    D.delivered = 0;
-  }
-  showToast('Комментарии очищены');
-}
-
 function drawRe() {
   // Пришёл новый разбор: просьба выполнена
   if (reask && reask.analyzed !== D.analyzed) reask = null;
@@ -700,21 +645,14 @@ function drawRe() {
   drawThinking();
 }
 
-const keepReply = r => (replies[r.id] = replies[r.id] || []).push(r.text);
-
-function addReply(r) {
-  keepReply(r);
-  sent.forEach((s, k) => { if (s.id === r.id) refresh(k); });
-}
-
 // Long-poll: сервер отвечает, как только агент ответил на фрагмент или переписал аннотацию
 async function listen() {
-  const epoch = feedbackEpoch;
   try {
-    const ev = await post('events', {cursor, version, keys: D.files.map(f => f.key)});
-    if (epoch !== feedbackEpoch) { listen(); return; }
-    (ev.replies || []).forEach(addReply);
-    if (ev.cursor !== undefined) cursor = ev.cursor;
+    const ev = await post('events', {cursor: talk.cursor(), version, keys: D.files.map(f => f.key)});
+    (ev.replies || []).forEach(r => {
+      const key = talk.reply(r, ev.cursor);
+      if (key) refresh(key);
+    });
     if (ev.data) { version = ev.data.version; rebuild(ev.data); }
     listen();
   } catch (err) {
@@ -782,31 +720,30 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button.reply-btn');
   if (!b || ask.style.display === 'block') return;
   if (agentOff) { showToast(agentOff); return; }
-  const s = sent.find(x => x.id === +b.dataset.thread);
-  picked = {file: s.file, path: s.path, side: s.side, start: s.start, end: s.end, code: s.code, thread: s.id, rows: []};
-  openAsk(e.pageX, e.pageY + 8, `ответ в ветке #${s.id} · ${where(picked)}`);
+  const t = talk.thread(+b.dataset.thread);
+  picked = {file: t.file, path: t.path, side: t.side, start: t.start, end: t.end, code: t.code, thread: t.id, rows: []};
+  openAsk(e.pageX, e.pageY + 8, `ответ в ветке #${t.id} · ${where(picked)}`);
 });
 
 async function send() {
   const text = ask.querySelector('textarea').value.trim();
   if (!picked || !text || (SERVED && agentOff)) return;
   const p = picked;
-  const note = {path: p.path, side: p.side, start: p.start, end: p.end, code: p.code, text, thread: p.thread || null,
-                snapshot: D.head};
-  const s = {file: p.file, path: p.path, side: p.side, start: p.start, end: p.end, code: p.code, line: p.end, text,
-             thread: p.thread || null, state: SERVED ? 'sending' : 'copied'};
+  const note = {
+    path: p.path, side: p.side, start: p.start, end: p.end, code: p.code, text,
+    thread: p.thread || null,
+  };
   if (!SERVED) {
     const lang = (p.path.split('.').pop() || '');
     const md = `${where(p)}\n\`\`\`${lang}\n${p.code}\n\`\`\`\n${text}`;
     if (!await copyText(md)) showToast('Буфер обмена недоступен: фрагмент не скопирован');
     else showToast('Фрагмент с комментарием в буфере обмена');
   }
-  sent.push(s);
-  const k = sent.length - 1;
-  if (s.thread) refresh(k);
+  const {key, rootKey, client_id} = talk.send(note, {copied: !SERVED});
+  if (p.thread) refresh(rootKey);
   else {
     const last = p.rows[p.rows.length - 1];
-    drawThread(k, below(last), below([...p.other.querySelectorAll('tbody tr')][p.all.indexOf(last)]));
+    drawThread(talk.thread(rootKey), below(last), below([...p.other.querySelectorAll('tbody tr')][p.all.indexOf(last)]));
   }
   closeAsk();
   window.getSelection().removeAllRanges();
@@ -814,16 +751,13 @@ async function send() {
   // Сервер отвечает, когда --next напечатал фрагмент агенту, но не позже чем через 10 с: агент, занятый
   // ответом на прошлую пачку, получит фрагмент следующим вызовом, а слушает ли он, скажет alive
   try {
-    const res = await post('note', note);
-    s.id = res.id;
-    s.state = res.delivered ? 'ok' : 'late';
+    const res = await post('note', {...note, snapshot: D.head, client_id});
+    refresh(talk.sent(key, res));
     if (!res.delivered) pollSoon();
   } catch (err) {
-    s.state = 'fail';
-    s.err = err.message;
+    refresh(talk.fail(key, err.message));
     showToast(`Комментарий не отправлен: ${err.message}`);
   }
-  refresh(k);
 }
 
 ask.addEventListener('click', e => {
@@ -866,7 +800,6 @@ function build(prev) {
     // Разбор ссылки не меняется, а рабочее дерево — да: заново разбирать есть что только его
     + (SERVED && D.live ? `<button data-a="reanalyze" title="Агент разберёт текущее рабочее дерево заново">🔄 Повторный анализ</button>`
                           + `<span id="re-state"></span>` : '')
-    + `<button data-a="clear-feedback" title="Очистить все комментарии и ответы">🗑️ Очистить комментарии</button>`
     + `<span class="legend muted"><span style="background:var(--mine)">выделите строки — 💬 агенту</span>`
     + (D.files.some(f => f.fresh && f.fresh.length) ? `<span style="background:var(--fresh)">изменено</span>` : '')
     + `</span><span id="agent-state" hidden></span>`
@@ -874,7 +807,6 @@ function build(prev) {
   bar.addEventListener('click', e => {
     const a = e.target.dataset.a;
     if (a === 'reanalyze') reanalyze();
-    else if (a === 'clear-feedback') clearFeedback();
     else if (a) document.querySelectorAll('details.file').forEach(d => { d.open = a === 'open'; });
   });
   app.appendChild(bar);
@@ -906,10 +838,6 @@ function build(prev) {
   app.appendChild(mech);
 }
 
-// Переписка из прошлых загрузок страницы: фрагменты встают на свои строки вместе с ответами
-placeNotes(D.notes);
-(D.replies || []).forEach(keepReply);
-cursor = (D.replies || []).length;
 build();
 if (SERVED) {
   heartbeat();

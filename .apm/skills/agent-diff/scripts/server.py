@@ -193,7 +193,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
         def do_POST(self):
             # application/json с чужого сайта браузер шлёт только после preflight, а на него сервер не отвечает
             action = self.path.removeprefix(f"/{token}/")
-            if action not in ("note", "alive", "bye", "events", "open", "stop", "clear_feedback") or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            if action not in ("note", "alive", "bye", "events", "open", "stop") or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self.reply_error(404, "нет такого адреса",
                                         "обновите страницу или откройте её заново через --open")
             try:
@@ -204,10 +204,6 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 getattr(self, f"post_{action}")(body)
             except Exception as e:
                 self.reply_error(500, str(e), "закройте окно и откройте страницу заново через --open")
-
-        def post_clear_feedback(self, body):
-            catalog.clear_feedback(path)
-            self.reply(200, "{}", "application/json")
 
         def post_alive(self, body):
             with lock:

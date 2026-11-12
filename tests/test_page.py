@@ -33,17 +33,19 @@ class BuildPage(unittest.TestCase):
                                                 "patch": patch, "key": "k"}]}, f)
         return page.build_page(tmp)[0]
 
-    def test_hunks_logic_is_embedded_once(self):
+    def test_hunks_and_talk_logic_are_embedded_once(self):
         html = self.build("")
-        self.assertEqual(html.count(asset("hunks.js")), 1)
-        self.assertNotIn("<script src=\"hunks", html)
+        for name in ("hunks.js", "talk.js"):
+            self.assertEqual(html.count(asset(name)), 1, name)
+            self.assertNotIn(f'<script src="{name}', html)
 
     def test_data_keeps_placeholder_text(self):
         """Дифф самой страницы несёт заглушку в данных: замена её не трогает."""
-        html = self.build("+__HUNKS__\n")
+        html = self.build("+__HUNKS__\n+__TALK__\n")
         data = json.loads(re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S).group(1))
-        self.assertEqual(data["files"][0]["patch"], "+__HUNKS__\n")
-        self.assertEqual(html.count(asset("hunks.js")), 1)
+        self.assertEqual(data["files"][0]["patch"], "+__HUNKS__\n+__TALK__\n")
+        for name in ("hunks.js", "talk.js"):
+            self.assertEqual(html.count(asset(name)), 1, name)
 
 
 class Categories(unittest.TestCase):

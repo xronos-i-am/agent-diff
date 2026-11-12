@@ -46,6 +46,9 @@ def card_text(target, items, moved, pairs, groups, has_difft, min_lines):
             rows.append(f"  {a}:{a1}–{a2} → {where}  ({n} стр.)")
 
     section("binary", "БИНАРНЫЕ", lambda e: e.label())
+    section(
+        "generated", "LOCK-ФАЙЛЫ И СГЕНЕРИРОВАННЫЕ — смотреть не нужно", lambda e: f"{e.label()}  +{e.add} −{e.dele}"
+    )
     section("deleted", "УДАЛЕНЫ", lambda e: f"{e.label()}  {stat(e, moved)}")
 
     def read(e):

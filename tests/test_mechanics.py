@@ -325,6 +325,38 @@ class Classify(Base):
             mechanics.classify(self.repo, [e], mechanics.Moved([], []), self.base, self.head, False)["read"], [e]
         )
 
+    def test_lock_logs_and_generated_files_are_generated(self):
+        paths = [
+            "yarn.lock",
+            "sub/Cargo.lock",
+            "Pipfile.lock",
+            "package-lock.json",
+            "pnpm-lock.yaml",
+            "go.sum",
+            "apm.lock.yaml",
+            "bun.lockb",
+            "run.log",
+            "app.min.js",
+            "app.js.map",
+            "app.min.css",
+            "app.css.map",
+            "npm-shrinkwrap.json",
+            "poetry.lock",
+            "api.pb.go",
+            "api_pb2.py",
+        ]
+        items = []
+        for path in paths:
+            e = mechanics.Entry("M", path, path, None)
+            e.add = e.dele = 2
+            items.append(e)
+        groups = mechanics.classify(self.repo, items, mechanics.Moved([], []), self.base, self.head, False)
+        self.assertEqual(groups["generated"], items)
+
+    def test_similar_names_are_not_generated(self):
+        for path in ["lock.py", "locksmith.md", "app.js", "go.mod", "sum.go", "blog.txt", "log/a.py"]:
+            self.assertFalse(mechanics.is_generated(path), path)
+
 
 if __name__ == "__main__":
     unittest.main()

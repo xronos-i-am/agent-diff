@@ -1,5 +1,6 @@
 """Механика диффа: файлы MR, перенесённые строки и блоки, файлы без смысловых правок."""
 
+import fnmatch
 import os
 import re
 import subprocess
@@ -12,7 +13,7 @@ from patch import parse_diff
 LEAD = re.compile(r"^\x1b\[([0-9;]*)m")
 OLD_MOVED, NEW_MOVED = "35", "36"
 # Заголовок каждой категории — в CATEGORY страницы: файл с ключом не оттуда пропал бы со страницы молча
-CATEGORIES = ("renamed", "copied", "whitespace", "formatting", "moved", "deleted", "binary", "read")
+CATEGORIES = ("renamed", "copied", "whitespace", "formatting", "moved", "deleted", "binary", "generated", "read")
 MOVED_COLORS = [
     "color.diff.oldMoved=magenta",
     "color.diff.oldMovedAlternative=magenta",
@@ -25,6 +26,30 @@ MOVED_COLORS = [
     "color.diff.func=normal",
     "color.diff.context=normal",
 ]
+# Lock-файлы, логи и сгенерированные артефакты: при обновлении версий дают тысячи строк, читать их незачем.
+# Маска проверяется по имени файла. Большинство lock-файлов (yarn.lock, poetry.lock, uv.lock, Cargo.lock,
+# Gemfile.lock, Pipfile.lock и др.) закрывает *.lock, а в списке остальные
+GENERATED_PATTERNS = (
+    "*.lock",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "pnpm-lock.yaml",
+    "bun.lockb",
+    "go.sum",
+    "apm.lock.yaml",
+    "*.log",
+    "*.min.js",
+    "*.min.css",
+    "*.js.map",
+    "*.css.map",
+    "*.pb.go",
+    "*_pb2.py",
+)
+
+
+def is_generated(path):
+    name = os.path.basename(path)
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in GENERATED_PATTERNS)
 
 
 class Entry:
@@ -199,7 +224,9 @@ def classify(root, items, moved, old, head, has_difft):
         for e in items:
             changed = e.add + e.dele
             fully_moved = changed > 0 and moved.counts(e) == (e.add, e.dele)
-            if e.binary:
+            if is_generated(e.path):
+                groups["generated"].append(e)
+            elif e.binary:
                 groups["binary"].append(e)
             elif e.status in "RC" and changed == 0:
                 groups["renamed" if e.status == "R" else "copied"].append(e)

@@ -133,6 +133,54 @@ class ProjectRules(unittest.TestCase):
         self.assertIsNone(data["rules"])
 
 
+class GeneratedFiles(unittest.TestCase):
+    """Lock-файлы не попадают в дифф для агента: они в other.diff, а в карте — только числом строк."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="agent-diff-test-")
+        self.addCleanup(shutil.rmtree, self.tmp)
+        env = mock.patch.dict(
+            os.environ,
+            {
+                "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+            },
+        )
+        env.start()
+        self.addCleanup(env.stop)
+        self.repo = os.path.realpath(os.path.join(self.tmp, "repo"))
+        sh("git", "init", "-q", "-b", "main", self.repo)
+        self.commit(b"one\n", b"v1\n")
+        self.commit(b"two\n", b"v2\nhash\n")
+
+    def commit(self, code, lock):
+        for name, content in (("a.txt", code), ("uv.lock", lock)):
+            with open(os.path.join(self.repo, name), "wb") as f:
+                f.write(content)
+        sh("git", "add", "-A", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "c", cwd=self.repo)
+
+    def test_lock_file_goes_to_other_diff_and_card_shows_counts(self):
+        target = analysis.Analysis(self.repo, resolve(self.repo, "HEAD~..HEAD", None, None), 30, 3)
+        data = target.data()
+        self.assertEqual({f["new"]: f["category"] for f in data["files"]}, {"a.txt": "read", "uv.lock": "generated"})
+        self.assertIn("LOCK-ФАЙЛЫ И СГЕНЕРИРОВАННЫЕ", data["card"])
+        self.assertIn("uv.lock  +2 −1\n", data["card"])
+        out = os.path.join(self.tmp, "out")
+        prepare.prepare(self.repo, out, data)
+        with open(os.path.join(out, "read.diff")) as f:
+            read = f.read()
+        with open(os.path.join(out, "other.diff")) as f:
+            other = f.read()
+        self.assertIn("a.txt", read)
+        self.assertNotIn("uv.lock", read)
+        self.assertIn("uv.lock", other)
+
+
 class RepoCase(unittest.TestCase):
     """Настоящий git во временном репозитории; текущий каталог теста — чужой для него."""
 

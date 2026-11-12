@@ -30,6 +30,7 @@ const CATEGORY = {
   moved: 'Только перенос кода',
   deleted: 'Удалены',
   binary: 'Бинарные',
+  generated: 'Lock-файлы и сгенерированные',
   read: 'Остальное',
 };
 

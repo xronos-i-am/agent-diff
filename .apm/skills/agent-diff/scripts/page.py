@@ -16,7 +16,13 @@ PAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "assets",
 # Код страницы лежит отдельными файлами, чтобы его видели линтеры, и встаёт в шаблон вместо заглушки
 EMBEDDED = {
     name: os.path.join(os.path.dirname(PAGE), file)
-    for name, file in (("HUNKS", "hunks.js"), ("TALK", "talk.js"), ("PAGE_JS", "page.js"), ("PAGE_CSS", "page.css"))
+    for name, file in (
+        ("HUNKS", "hunks.js"),
+        ("TALK", "talk.js"),
+        ("TOC", "toc.js"),
+        ("PAGE_JS", "page.js"),
+        ("PAGE_CSS", "page.css"),
+    )
 }
 # Свой профиль — свой процесс Chrome: окно уже запущенного Chrome флаги размера пропускает
 CHROME_PROFILE = os.path.join(

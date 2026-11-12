@@ -17,8 +17,11 @@ __PAGE_CSS__
 <body>
 <div id="barhost"></div>
 <div id="layout">
-<aside id="panel" hidden aria-label="Обсуждения">
-<div class="ptabs" role="tablist"><button class="ptab" role="tab" aria-selected="true">Обсуждения</button>
+<aside id="panel" hidden aria-label="Панель">
+<div class="ptabs" role="tablist">
+<button class="ptab" role="tab" data-tab="talk" aria-selected="true" title="Обсуждения" aria-label="Обсуждения">💬</button>
+<button class="ptab" role="tab" data-tab="order" aria-selected="false" title="Порядок чтения" aria-label="Порядок чтения">☰</button>
+<button class="ptab" role="tab" data-tab="tree" aria-selected="false" title="Дерево" aria-label="Дерево">🗀</button>
 <button class="pclose" data-a="close-panel" title="Закрыть (Esc)" aria-label="закрыть панель">✕</button></div>
 <div class="plist"></div>
 </aside>
@@ -34,6 +37,7 @@ __PAGE_CSS__
 <script>
 __HUNKS__
 __TALK__
+__TOC__
 __PAGE_JS__
 </script>
 </body>

@@ -140,7 +140,9 @@ details.file {
 /* Переход к файлу и блокам не прячет их под закреплённым тулбаром */
 details.file,
 #out,
-#general {
+#general,
+#app > section,
+h3[id^="mech-"] {
   scroll-margin-top: calc(var(--bar-h, 48px) + 8px);
 }
 details.file > summary {
@@ -597,6 +599,63 @@ button:disabled {
 }
 .pempty {
   padding: 12px;
+}
+/* Оглавление: строка файла — одна строка пути, обрезанная слева; заголовок группы и каталог — кнопки той же ширины */
+.ptab[aria-selected="false"] {
+  border-bottom-color: transparent;
+  font-weight: 400;
+}
+.tfile,
+.tdir,
+.thead {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.tdir,
+.thead {
+  border: 0;
+}
+.tdir {
+  display: flex;
+  gap: 4px;
+  padding: 3px 12px;
+}
+.tdir:hover {
+  background: var(--panel);
+}
+.tarrow {
+  flex: none;
+  width: 1em;
+  color: var(--muted);
+}
+.tpath {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+  font-family: ui-monospace, monospace;
+}
+.thead {
+  padding: 0;
+  font:
+    600 13px / 1.4 ui-monospace,
+    monospace;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
 }
 /* Вспышка блока обсуждения вне строки диффа: у строки диффа своя — tr.jump */
 .flash {

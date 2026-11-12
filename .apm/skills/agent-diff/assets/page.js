@@ -1,4 +1,4 @@
-// Код страницы с DOM: build_page встраивает файл в page.html вместо заглушки после hunks.js и talk.js,
+// Код страницы с DOM: build_page встраивает файл в page.html вместо заглушки после hunks.js, talk.js и toc.js,
 // в один <script>, поэтому их имена здесь — общие глобальные. Отдельным файлом он лежит ради линтера
 let D = JSON.parse(document.getElementById('data').textContent);
 let A = D.ann;
@@ -322,11 +322,17 @@ function below(tr) {
   return tr;
 }
 
-// Панель обсуждений: список из talk.js, переход к строке, счётчик в тулбаре.
-// Открытие не запоминается: страница всегда загружается со свёрнутой панелью
+// Панель: вкладки «Обсуждения», «Порядок чтения» и «Дерево»; список обсуждений строит talk.js, оглавление — toc.js.
+// Открытие, вкладка и свёрнутость дерева в памяти страницы, а не в localStorage: после загрузки панель закрыта на обсуждениях
 const panelEl = document.getElementById('panel');
 const wide = () => matchMedia('(min-width: 1280px)').matches;
 let panelOpen = false;
+let panelTab = 'talk';
+// Свёрнутые каталоги дерева по пути: новый каталог раскрыт; прокрутка списка у каждой вкладки своя
+const folded = new Set();
+const tabScroll = {};
+// Файл, к которому перешли последним: помечен в списке по пути
+let curPath = null;
 // Ветка, к которой перешли последней: помечена в списке
 let lastOpened = null;
 
@@ -339,11 +345,22 @@ function setBarHeight() {
 function setPanel(open) {
   panelOpen = open;
   panelEl.hidden = !open;
+  panelEl.setAttribute('aria-label', TABS[panelTab]);
   const btn = document.getElementById('count-btn');
   if (btn) btn.setAttribute('aria-expanded', String(open));
   drawPanel();
   // Ширина колонок диффа изменилась: строки выравниваются заново
   requestAnimationFrame(() => document.querySelectorAll('details.file[open] .diff').forEach(alignRows));
+}
+
+const TABS = {talk: 'Обсуждения', order: 'Порядок чтения', tree: 'Дерево'};
+
+function setTab(tab) {
+  const list = panelEl.querySelector('.plist');
+  tabScroll[panelTab] = list.scrollTop;
+  panelTab = tab;
+  panelEl.setAttribute('aria-label', TABS[tab]);
+  drawPanel();
 }
 
 // Файлы в порядке чтения: группы аннотации, потом механика
@@ -404,7 +421,18 @@ function drawPanel() {
   }
   if (!panelOpen) return;
   const list = panelEl.querySelector('.plist');
+  for (const b of panelEl.querySelectorAll('.ptab'))
+    b.setAttribute('aria-selected', String(b.dataset.tab === panelTab));
+  // Живое обновление перерисовывает список целиком, а читающий остаётся на своём месте
   const top = list.scrollTop;
+  if (panelTab === 'talk') drawTalkList(list);
+  else if (panelTab === 'order') drawOrderList(list);
+  else drawTreeList(list);
+  list.scrollTop = panelTab === drawPanel.shown ? top : tabScroll[panelTab] || 0;
+  drawPanel.shown = panelTab;
+}
+
+function drawTalkList(list) {
   const groups = talk.listing(readingOrder());
   const title = g => (g.kind === 'general' ? 'Общие' : g.kind === 'out' ? 'Вне диффа' : label(D.files[g.file]));
   list.innerHTML = groups.length
@@ -417,8 +445,68 @@ function drawPanel() {
         )
         .join('')
     : '<div class="muted pempty">Обсуждений пока нет</div>';
-  // Живое обновление перерисовывает список целиком, а читающий остаётся на своём месте
-  list.scrollTop = top;
+}
+
+// Строка файла в оглавлении: только путь; длинный обрезается слева, полный — в title
+function tocFile(i, text, depth) {
+  const f = D.files[i];
+  const cur = curPath !== null && (f.new === curPath || f.old === curPath);
+  const full = label(f);
+  return (
+    `<button class="pitem tfile${cur ? ' cur' : ''}" data-file="${i}" title="${esc(full)}" style="padding-left:${12 + depth * 14}px">` +
+    `<span class="tpath"><bdi>${esc(text)}</bdi></span></button>`
+  );
+}
+
+function drawOrderList(list) {
+  const sections = fileToc.reading(D.files, A.groups, Object.keys(CATEGORY));
+  list.innerHTML = sections.length
+    ? sections
+        .map(sec => {
+          const title = sec.title || CATEGORY[sec.key];
+          return (
+            `<section class="pgroup"><h4><button class="thead" data-target="${sec.target}" title="${esc(title)}"><bdi>${esc(title)}</bdi></button></h4>` +
+            sec.files.map(i => tocFile(i, label(D.files[i]), 0)).join('') +
+            `</section>`
+          );
+        })
+        .join('')
+    : '<div class="muted pempty">Файлов нет</div>';
+}
+
+function drawTreeList(list) {
+  const rows = (nodes, depth) =>
+    nodes
+      .map(n => {
+        if (n.type === 'file') return tocFile(n.file, n.label, depth);
+        const shut = folded.has(n.path);
+        return (
+          `<button class="tdir" data-dir="${esc(n.path)}" aria-expanded="${!shut}" title="${esc(n.path)}" style="padding-left:${12 + depth * 14}px">` +
+          `<span class="tarrow">${shut ? '▸' : '▾'}</span><span class="tpath"><bdi>${esc(n.name)}/</bdi></span></button>` +
+          (shut ? '' : rows(n.children, depth + 1))
+        );
+      })
+      .join('');
+  list.innerHTML = D.files.length ? rows(fileToc.tree(D.files), 0) : '<div class="muted pempty">Файлов нет</div>';
+}
+
+// Подсветка цели перехода на 1,5 с: у файла — его шапка, у раздела — заголовок, у строки диффа — jump
+function flash(el) {
+  const cls = el.tagName === 'TR' ? 'jump' : 'flash';
+  el.classList.add(cls);
+  setTimeout(() => el.classList.remove(cls), 1500);
+}
+
+// Переход из оглавления: прокрутка к шапке файла или заголовку раздела без раскрытия файла
+function openToc(target, file) {
+  const el = file !== undefined ? document.getElementById(`f${file}`) : document.getElementById(target);
+  if (file !== undefined) curPath = D.files[file].new || D.files[file].old;
+  if (el) {
+    el.scrollIntoView({block: 'start'});
+    flash(file !== undefined ? el.querySelector('summary') : el.querySelector('h2, h3') || el);
+  }
+  if (!wide()) setPanel(false);
+  else drawPanel();
 }
 
 // Файл раскрывается, блок обсуждения встаёт на экран и 1,5 с подсвечивается вместе со строкой кода
@@ -456,10 +544,7 @@ function openDiscussion(key) {
     at = 'start';
   }
   if (target) target.scrollIntoView({block: at});
-  for (const el of lit) el.classList.add(el.tagName === 'TR' ? 'jump' : 'flash');
-  setTimeout(() => {
-    for (const el of lit) el.classList.remove('jump', 'flash');
-  }, 1500);
+  for (const el of lit) flash(el);
   // На узком экране панель закрывает диффа: после перехода она уходит сама
   if (!wide()) setPanel(false);
   else drawPanel();
@@ -474,6 +559,28 @@ panelEl.addEventListener('click', e => {
   if (act) {
     const t = talk.thread(+act.dataset.key);
     if (t) changeStatus(t.key, t.resolved ? 'open' : 'resolved');
+    return;
+  }
+  const tab = e.target.closest('.ptab');
+  if (tab) {
+    setTab(tab.dataset.tab);
+    return;
+  }
+  const dir = e.target.closest('.tdir');
+  if (dir) {
+    const path = dir.dataset.dir;
+    if (!folded.delete(path)) folded.add(path);
+    drawPanel();
+    return;
+  }
+  const head = e.target.closest('.thead');
+  if (head) {
+    openToc(head.dataset.target);
+    return;
+  }
+  const file = e.target.closest('.tfile');
+  if (file) {
+    openToc(null, +file.dataset.file);
     return;
   }
   const item = e.target.closest('.pitem');
@@ -1026,7 +1133,7 @@ function build(prev) {
   const placed = new Set(A.groups.flatMap(g => g.files.map(x => x.file)));
   const unplaced = D.files.map((_f, i) => i).filter(i => !placed.has(i) && D.files[i].category in CATEGORY);
   h +=
-    `<div class="box"><h3>Порядок чтения</h3><ol>${A.groups
+    `<div class="box"><h3>${ic('☰')} Порядок чтения</h3><ol>${A.groups
       .map((g, k) => `<li><a href="#g${k}">${esc(g.title)}</a> <span class="muted">(${g.files.length})</span></li>`)
       .join('')}` +
     (unplaced.length ? `<li><a href="#mech">Механика</a></li>` : '') +
@@ -1050,8 +1157,11 @@ function build(prev) {
   bar.addEventListener('click', e => {
     const a = e.target.dataset.a;
     if (a === 'reanalyze') reanalyze();
-    else if (a === 'panel') setPanel(!panelOpen);
-    else if (a)
+    else if (a === 'panel') {
+      // Кнопка с счётчиком обсуждений открывает панель на «Обсуждениях»
+      if (!panelOpen) panelTab = 'talk';
+      setPanel(!panelOpen);
+    } else if (a)
       document.querySelectorAll('details.file').forEach(d => {
         d.open = a === 'open';
       });
@@ -1085,6 +1195,7 @@ function build(prev) {
     const ids = unplaced.filter(i => D.files[i].category === key);
     if (!ids.length) continue;
     const h3 = document.createElement('h3');
+    h3.id = `mech-${key}`;
     h3.textContent = `${title} (${ids.length})`;
     mech.appendChild(h3);
     for (const i of ids) mech.appendChild(take(i, null, null, false));

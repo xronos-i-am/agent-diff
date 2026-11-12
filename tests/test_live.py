@@ -167,6 +167,7 @@ class LiveTest(unittest.TestCase):
         live.refresh(self.dir)
         data, _ = page_data(self.dir)
         self.assertEqual([(n["path"], n["start"], n["end"]) for n in data["notes"]], [("a.py", None, None)])
+        self.assertTrue(data["discussions"][0]["anchor"]["lost"])
 
     def test_note_of_missing_snapshot_stays_in_place(self):
         self.write("a.py", self.lines("line1 FIX line3"))
@@ -196,6 +197,20 @@ class LiveTest(unittest.TestCase):
         self.assertEqual([g["title"] for g in data["ann"]["groups"]], ["g"])
         self.assertIn(m, [x["file"] for x in data["ann"]["groups"][0]["files"]])
 
+
+    def test_discussion_anchors_follow_edit_and_keep_ids(self):
+        self.write("a.py", self.lines("line1 FIX line3 FIX2"))
+        self.note(self.prepare()["head"], "a.py", 3, 3)
+        self.annotate([{"path": "a.py", "side": "new", "line": 2, "text": "о FIX"},
+                       {"id": "fix2", "path": "a.py", "side": "new", "line": 4, "text": "о FIX2"}])
+        before = [d["id"] for d in page_data(self.dir)[0]["discussions"]]
+        # Строку FIX2 удалили, а выше вставили строку: FIX и фрагмент едут вниз, у FIX2 строки больше нет
+        self.write("a.py", self.lines("NEW line1 FIX line3"))
+        self.assertTrue(live.refresh(self.dir))
+        found = page_data(self.dir)[0]["discussions"]
+        self.assertEqual([d["id"] for d in found], before)
+        self.assertEqual([(d["anchor"]["start"], d["anchor"]["lost"]) for d in found],
+                         [(3, False), (None, True), (4, False)])
 
     def test_comment_of_file_deleted_after_review_goes_to_file_header(self):
         self.write("a.py", self.lines("line1 FIX"))

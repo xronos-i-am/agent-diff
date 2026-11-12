@@ -14,7 +14,9 @@ def note(n, d):
     if n.get("start") is None:
         return moved
     start, end = d.line(was, n["start"]), d.line(was, n["end"])
-    return {**moved, "start": start if start is not None else end, "end": end if end is not None else start}
+    start, end = (start if start is not None else end), (end if end is not None else start)
+    # Выделенных строк на снимке нет — фрагмент остаётся у файла и помечен потерявшим строки
+    return {**moved, "start": start, "end": end, "lost": start is None}
 
 
 def annotation(ann, was, files, d):
@@ -56,5 +58,7 @@ def annotation(ann, was, files, d):
             line = d.line(was[c["file"]]["new"], line)
         if line is not None and line not in lines.setdefault(i, side_lines(files[i]["patch"]))[c["side"]]:
             line = None
-        comments.append({**c, "file": i, "line": line})
+        # Строка, которой на новом снимке нет, уводит комментарий в шапку файла, и он помечен потерявшим её
+        lost = c.get("lost", False) or (c["line"] is not None and line is None)
+        comments.append({**c, "file": i, "line": line, "lost": lost})
     return {**ann, "groups": groups, "comments": comments}

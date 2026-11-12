@@ -1,0 +1,64 @@
+"""Обсуждения: комментарии агента из аннотации и ветки фрагментов человека в одной структуре.
+Устройство модели, стабильность id и якоря описаны в docs/discussions.md репозитория скилла."""
+
+import hashlib
+import json
+
+# 12 знаков hex — 48 бит: совпадение ключей двух комментариев одного разбора невероятно, а ключ короток
+_HASH_LEN = 12
+
+
+def comment_id(c):
+    """id комментария аннотации: явный от агента, а у старой аннотации без id — хеш пути, стороны,
+    строки и текста. Хеш берётся по записи annotations.json, а не по перенесённой строке: живая
+    правка двигает строку, а id остаётся."""
+    if c.get("id") is not None:
+        return c["id"]
+    key = json.dumps([c.get("path"), c.get("side"), c.get("line"), c.get("text")], ensure_ascii=False)
+    return "~" + hashlib.sha1(key.encode()).hexdigest()[:_HASH_LEN]
+
+
+def _path(f, side):
+    return (f["old"] or f["new"]) if side == "old" else (f["new"] or f["old"])
+
+
+def _anchor(path, side, start, end, lost):
+    return {"path": path, "side": side, "start": start, "end": end, "lost": lost}
+
+
+def collect(ann, files, notes, replies):
+    """Обсуждения страницы: ann — аннотация на показанных файлах files, notes — фрагменты на тех же
+    файлах, replies — ответы агента из Переписки."""
+    answers = {}
+    for r in replies:
+        answers.setdefault(r["id"], []).append({"author": "agent", "text": r["text"]})
+    # Фрагмент с thread — ответ человека в ветке: номер корневого фрагмента или id обсуждения агента
+    threads = {}
+    for n in notes:
+        if n.get("thread") and not n.get("kind"):
+            threads.setdefault(n["thread"], []).append(n)
+
+    def thread(key, first=()):
+        out = list(first)
+        for n in threads.get(key, []):
+            out.append({"author": "human", "text": n.get("text", ""), "note": n["id"]})
+            out += answers.get(n["id"], [])
+        return out
+
+    found = []
+    for c in ann["comments"]:
+        key = f"a:{c['id']}"
+        found.append({"id": key, "author": "agent", "origin": "annotation",
+                      "anchor": _anchor(_path(files[c["file"]], c["side"]), c["side"], c["line"], c["line"],
+                                        c.get("lost", False)),
+                      "text": c["text"], "replies": thread(key), "status": "open"})
+    for n in notes:
+        # Просьба о повторном анализе — не обсуждение, а фрагмент с thread — ответ в чужой ветке
+        if n.get("kind") or n.get("thread"):
+            continue
+        found.append({"id": f"h:{n['id']}", "author": "human", "origin": "human_question",
+                      "anchor": _anchor(n.get("path"), n.get("side"), n.get("start"), n.get("end"),
+                                        n.get("lost", False)),
+                      "text": n.get("text", ""), "replies": thread(n["id"], answers.get(n["id"], [])),
+                      "status": "open"})
+    return found

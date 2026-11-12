@@ -7,6 +7,7 @@ import shutil
 import subprocess
 
 import catalog
+import discussions
 import live
 from patch import side_lines
 
@@ -56,6 +57,10 @@ def check_annotations(path, ann):
         if (not isinstance(c, dict) or not isinstance(c.get("path"), (str, type(None)))
                 or not isinstance(c.get("line"), (int, type(None))) or isinstance(c.get("line"), bool)):
             raise ValueError(f"{name}: comments[{i}] (запись #{i + 1}) — не объект комментария; {hint}")
+        cid = c.get("id")
+        # С ~ начинается запасной ключ комментария без id: явный id с ним совпал бы
+        if cid is not None and (not isinstance(cid, str) or not cid or cid.startswith("~")):
+            raise ValueError(f"{name}: comments[{i}].id (запись #{i + 1}) — не непустая строка без ~ в начале; {hint}")
 
 
 def load_annotations(path, files):
@@ -103,6 +108,7 @@ def load_annotations(path, files):
 
     lines = {}
     comments = []
+    ids = set()
     for c in ann.get("comments", []):
         p = c.get("path")
         i = by_path.get(p)
@@ -112,11 +118,20 @@ def load_annotations(path, files):
         side = "old" if c.get("side") == "old" else "new"
         if i not in lines:
             lines[i] = side_lines(files[i]["patch"])
-        line = c.get("line")
+        line, lost = c.get("line"), False
         if line is not None and line not in lines[i][side]:
             warnings.append(f"{p}:{line} ({side}) нет в диффе — комментарий ушёл в шапку файла")
-            line = None
-        comments.append({"file": i, "side": side, "line": line, "text": c.get("text", "")})
+            line, lost = None, True
+        cid = discussions.comment_id(c)
+        if cid in ids and c.get("id") is not None:
+            warnings.append(f"два комментария с id {cid} — дай каждому свой id")
+        # Одинаковые комментарии старой аннотации без id различает номер повтора: предупреждать о них не о чем
+        base, n = cid, 1
+        while cid in ids:
+            n += 1
+            cid = f"{base}-{n}"
+        ids.add(cid)
+        comments.append({"id": cid, "file": i, "side": side, "line": line, "lost": lost, "text": c.get("text", "")})
 
     return {"summary": ann.get("summary", ""), "groups": groups, "comments": comments}, warnings
 
@@ -139,6 +154,7 @@ def page_data(path):
     data["rules"] = m.get("rules")
     data["version"] = version
     data["replies"] = catalog.read_replies(path)
+    data["discussions"] = discussions.collect(data["ann"], data["files"], data["notes"], data["replies"])
     data["delivered"] = catalog.read_delivered(path)
     return data, warnings
 

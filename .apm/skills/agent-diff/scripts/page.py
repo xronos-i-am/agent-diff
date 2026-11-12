@@ -3,9 +3,11 @@
 import html
 import json
 import os
+import pathlib
 import re
 import shutil
 import subprocess
+import sys
 
 import catalog
 import discussions
@@ -214,17 +216,29 @@ def build_page(path):
     return re.sub(r"__([A-Z_]+?)__", lambda m: parts.get(m.group(1), m.group(0)), template), warnings
 
 
+# Chrome на macOS не лежит в PATH: его бинарники — внутри приложений
+MAC_CHROMES = (
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+)
+# Команды, которые выходят, как только передали адрес браузеру: их выход не значит, что страницу закрыли
+LAUNCHERS = ("xdg-open", "open")
+
+
 def window_cmd(url):
     """Команда развёрнутого окна Chrome без вкладок и адресной строки, а без Chrome — браузера по умолчанию.
 
     Нет ни того, ни другого — печатает, что адрес открывать вручную, и возвращает None."""
-    chrome = next((b for b in ("google-chrome", "chromium", "chromium-browser") if shutil.which(b)), None)
+    mac = sys.platform == "darwin"
+    names = ("google-chrome", "chromium", "chromium-browser", *(MAC_CHROMES if mac else ()))
+    chrome = next((b for b in names if shutil.which(b)), None)
     if chrome:
         return [chrome, f"--user-data-dir={CHROME_PROFILE}", *CHROME_FLAGS, f"--app={url}"]
-    cmd = ["xdg-open", url] if shutil.which("xdg-open") else None
-    if cmd is None:
-        print("нет ни Chrome, ни xdg-open — откройте адрес вручную")
-    return cmd
+    opener = "open" if mac else "xdg-open"
+    if not shutil.which(opener):
+        print(f"нет ни Chrome, ни {opener} — откройте адрес вручную")
+        return None
+    return [opener, url]
 
 
 def open_window(cmd):
@@ -240,7 +254,7 @@ def render_page(path, open_browser, need_annotations=False):
     for w in warnings:
         print(f"!!! {w}")
     print(f"страница: {page}")
-    cmd = window_cmd(f"file://{os.path.abspath(page)}") if open_browser else None
+    cmd = window_cmd(pathlib.Path(os.path.abspath(page)).as_uri()) if open_browser else None
     if cmd:
         open_window(cmd)
     return warnings

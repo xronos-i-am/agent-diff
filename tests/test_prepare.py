@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import sys
@@ -213,6 +214,101 @@ class ProjectRules(unittest.TestCase):
         out, data = self.prepare()
         self.assertNotIn("правила проекта:", out)
         self.assertIsNone(data["rules"])
+
+
+class Platform(unittest.TestCase):
+    """Windows не поддерживается: сообщение при запуске, а не traceback на import fcntl."""
+
+    def test_windows_is_refused_before_fcntl_import(self):
+        tool = os.path.join(SCRIPTS, "agent-diff")
+        err = io.StringIO()
+        with (
+            mock.patch.object(sys, "platform", "win32"),
+            mock.patch.dict(sys.modules, {"fcntl": None, "catalog": None}),
+            contextlib.redirect_stderr(err),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            runpy.run_path(tool, run_name="agent_diff_on_windows")
+        self.assertEqual(raised.exception.code, 3)
+        self.assertIn("Linux и macOS", err.getvalue())
+
+
+class AwkwardNames(unittest.TestCase):
+    """Пробелы и кавычки в именах файлов, в том числе у переименованных и перенесённых: разбор, map.json и страница."""
+
+    NAMES = ("с пробелом.txt", '"кавычки".txt', "и 'одинарные'.txt")
+    BODY = "".join(f"строка {i}\n" for i in range(12))
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="agent-diff-test-")
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.env = dict(
+            os.environ,
+            GIT_CONFIG_GLOBAL=os.path.join(self.tmp, "gitconfig"),
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_AUTHOR_NAME="t",
+            GIT_AUTHOR_EMAIL="t@t",
+            GIT_COMMITTER_NAME="t",
+            GIT_COMMITTER_EMAIL="t@t",
+        )
+        self.repo = os.path.join(self.tmp, "repo")
+        self.git("init", "-q", "-b", "main", self.repo)
+        for name in self.NAMES:
+            self.write(name, self.BODY)
+        self.write("с пробелом.txt", self.BODY + "хвост\n")
+        self.git("-C", self.repo, "add", "-A")
+        self.git("-C", self.repo, "commit", "-qm", "base")
+        # Переименование с правкой содержимого, перенос в каталог с пробелом, правка на месте и новый файл
+        self.git("-C", self.repo, "mv", self.NAMES[1], 'новое "имя".txt')
+        self.write('новое "имя".txt', self.BODY + "правка\n")
+        os.makedirs(os.path.join(self.repo, "каталог с пробелом"))
+        self.git("-C", self.repo, "mv", self.NAMES[2], "каталог с пробелом/и 'одинарные'.txt")
+        self.write("с пробелом.txt", self.BODY + "хвост изменён\n")
+        self.write("новый файл.txt", "новый\n")
+        self.git("-C", self.repo, "add", "-A")
+        self.git("-C", self.repo, "commit", "-qm", "head")
+
+    def git(self, *args):
+        subprocess.run(["git", *args], check=True, capture_output=True, env=self.env)
+
+    def write(self, name, text):
+        with open(os.path.join(self.repo, name), "w") as f:
+            f.write(text)
+
+    def tool(self, *args):
+        return subprocess.run(
+            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), *args],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            env=self.env,
+            check=False,
+        )
+
+    def test_map_json_and_page_carry_every_name(self):
+        out = os.path.join(self.tmp, "out")
+        r = self.tool("HEAD~..HEAD", "--prepare", out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(out, "map.json")) as f:
+            files = {(e["status"][0], e["old"], e["new"]) for e in json.load(f)["files"]}
+        self.assertEqual(
+            files,
+            {
+                ("M", "с пробелом.txt", "с пробелом.txt"),
+                ("R", self.NAMES[1], 'новое "имя".txt'),
+                ("R", self.NAMES[2], "каталог с пробелом/и 'одинарные'.txt"),
+                ("A", None, "новый файл.txt"),
+            },
+        )
+        r = self.tool("--render", out)
+        # 1 — предупреждение «нет annotations.json», страница при этом собрана
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        with open(os.path.join(out, "index.html")) as f:
+            page_html = f.read()
+        for name in ("с пробелом.txt", "новый файл.txt", "каталог с пробелом"):
+            self.assertIn(name, page_html)
+        # Кавычки в данных страницы экранированы: JSON не рвётся
+        self.assertIn('новое \\"имя\\".txt', page_html)
 
 
 class GeneratedFiles(unittest.TestCase):

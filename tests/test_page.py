@@ -111,5 +111,61 @@ class AnnotationsShape(unittest.TestCase):
         self.check_fails({"groups": [{"files": [1]}]}, "groups[0].files[0]")
 
 
+class WindowCmd(unittest.TestCase):
+    """Окно страницы на каждой платформе: sys.platform и shutil.which подменены, и тест идёт на любой машине."""
+
+    CHROME_APP = page.MAC_CHROMES[0]
+
+    def cmd(self, platform, found):
+        with (
+            mock.patch.object(sys, "platform", platform),
+            mock.patch.object(shutil, "which", lambda name: name if name in found else None),
+        ):
+            return page.window_cmd("http://x/")
+
+    def test_linux_prefers_chrome_from_path(self):
+        cmd = self.cmd("linux", {"chromium", "xdg-open"})
+        self.assertEqual(cmd[0], "chromium")
+        self.assertEqual(cmd[-1], "--app=http://x/")
+
+    def test_linux_without_chrome_uses_xdg_open(self):
+        self.assertEqual(self.cmd("linux", {"xdg-open"}), ["xdg-open", "http://x/"])
+
+    def test_linux_never_uses_open(self):
+        with mock.patch("builtins.print"):
+            self.assertIsNone(self.cmd("linux", {"open", self.CHROME_APP}))
+
+    def test_macos_finds_chrome_app(self):
+        cmd = self.cmd("darwin", {self.CHROME_APP, "open"})
+        self.assertEqual(cmd[0], self.CHROME_APP)
+        self.assertEqual(cmd[-1], "--app=http://x/")
+
+    def test_macos_finds_chromium_app(self):
+        self.assertEqual(self.cmd("darwin", {page.MAC_CHROMES[1], "open"})[0], page.MAC_CHROMES[1])
+
+    def test_macos_without_chrome_uses_open(self):
+        self.assertEqual(self.cmd("darwin", {"open"}), ["open", "http://x/"])
+
+    def test_macos_ignores_xdg_open(self):
+        with mock.patch("builtins.print") as out:
+            self.assertIsNone(self.cmd("darwin", {"xdg-open"}))
+        self.assertIn("open", out.call_args.args[0])
+
+    def test_page_address_encodes_spaces_in_path(self):
+        tmp = tempfile.mkdtemp(prefix="agent diff ")
+        self.addCleanup(shutil.rmtree, tmp)
+        with open(os.path.join(tmp, "map.json"), "w") as f:
+            json.dump({"title": "t", "files": []}, f)
+        with (
+            mock.patch.object(page, "window_cmd", return_value=None) as cmd,
+            mock.patch("builtins.print"),
+        ):
+            page.render_page(tmp, True)
+        url = cmd.call_args.args[0]
+        self.assertTrue(url.startswith("file:///"), url)
+        self.assertIn("agent%20diff%20", url)
+        self.assertNotIn(" ", url)
+
+
 if __name__ == "__main__":
     unittest.main()

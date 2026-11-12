@@ -21,7 +21,7 @@ import catalog
 import discussions
 import live
 from gitcmd import DATA, ENV, OK, USAGE
-from page import build_page, open_window, page_data, window_cmd
+from page import LAUNCHERS, build_page, open_window, page_data, window_cmd
 
 SERVER_GONE = "сервер страницы погас"
 
@@ -291,8 +291,8 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
         proc = open_window(cmd)
         with lock:
             state["opened_at"] = time.time()
-            # xdg-open выходит, как только передал адрес браузеру: его выход не значит, что страницу закрыли
-            if cmd[0] != "xdg-open":
+            # Команда-открыватель выходит, как только передала адрес браузеру: её выход не значит, что страницу закрыли
+            if cmd[0] not in LAUNCHERS:
                 windows.append(proc)
 
     def open_after_agent():
@@ -637,5 +637,5 @@ def open_page(path):
         if code == OK:
             print(f"{SERVER_GONE} и запущен заново: --next вышел вместе с ним — ждать фрагментов: {TOOL} --next {path}")
         return code
-    print(f"страница: {url}" if opened else f"нет ни Chrome, ни xdg-open — откройте адрес вручную: {url}")
+    print(f"страница: {url}" if opened else f"нет ни Chrome, ни xdg-open или open — откройте адрес вручную: {url}")
     return OK

@@ -59,6 +59,10 @@ import tempfile
 
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
+# До import catalog: он тянет fcntl, и на Windows импорт упал бы traceback, а не этим сообщением
+if sys.platform.startswith("win"):
+    print("agent-diff: Windows не поддерживается — только Linux и macOS", file=sys.stderr)
+    sys.exit(3)
 import catalog
 from analysis import Analysis
 from ask import ask, withdraw

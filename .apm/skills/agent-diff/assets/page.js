@@ -506,7 +506,7 @@ function lineLabel(t) {
 function panelItem(t, withPath) {
   const mark = t.failed
     ? '<span class="st bad" title="не отправлено">✗</span>'
-    : t.waiting
+    : t.waiting && !VIEW
       ? '<span title="ждёт ответа">⏳</span>'
       : '';
   const meta = [
@@ -518,7 +518,7 @@ function panelItem(t, withPath) {
   const where = (withPath && t.path !== null ? t.path : '') + lineLabel(t);
   // Кнопка статуса рядом с пунктом, а не в нём: кнопка в кнопке не бывает
   const act =
-    t.discussion === undefined
+    t.discussion === undefined || VIEW
       ? ''
       : `<button class="pact" data-a="status" data-key="${t.key}">${t.resolved ? 'вернуть' : '✓'}</button>`;
   return (
@@ -535,8 +535,9 @@ function drawPanel() {
   const c = talk.counts();
   const btn = document.getElementById('count-btn');
   if (btn) {
-    btn.textContent = `💬 ${c.total} · ⏳ ${c.waiting}`;
-    btn.title = `Обсуждений: ${c.total}; ждут ответа: ${c.waiting}`;
+    // В копии ответа ждать не от кого: только число обсуждений
+    btn.textContent = VIEW ? `💬 ${c.total}` : `💬 ${c.total} · ⏳ ${c.waiting}`;
+    btn.title = VIEW ? `Обсуждений: ${c.total}` : `Обсуждений: ${c.total}; ждут ответа: ${c.waiting}`;
   }
   if (!panelOpen) return;
   const list = panelEl.querySelector('.plist');
@@ -713,6 +714,9 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && panelOpen && !wide() && !ask.contains(e.target)) setPanel(false);
 });
 
+// Сохранённая копия страницы (D.exported): только чтение, без сервера, обсуждения — на момент сохранения
+const VIEW = !!D.exported;
+
 // Выделение в панели диффа → фрагмент с привязкой к файлу, стороне и строкам
 const askBtn = document.getElementById('ask-btn');
 const ask = document.getElementById('ask');
@@ -747,12 +751,15 @@ async function post(action, body, extra) {
 // Реплика человека начинается иконкой, она меняется на месте: отправляется → ✓ получил или ⏳ в очереди
 // rich: ответ человека в ветке рендерится как Markdown, а короткий вопрос в строке ветки остаётся текстом
 function markEntry(s, rich) {
-  const icon = {
-    sending: '<span class="st spin" title="отправляется"></span>',
-    ok: '<span class="st ok" title="агент получил">✓</span>',
-    late: '<span class="st queued" title="агент пока не получил — дойдёт, когда он снова начнёт ждать фрагментов">⏳</span>',
-    fail: `<span class="st bad" title="сервер не принял комментарий (${esc(s.err)})">✗</span>`,
-  }[s.state];
+  const icon =
+    VIEW && s.state !== 'fail'
+      ? '<span class="st ok" title="отправлено">✓</span>'
+      : {
+          sending: '<span class="st spin" title="отправляется"></span>',
+          ok: '<span class="st ok" title="агент получил">✓</span>',
+          late: '<span class="st queued" title="агент пока не получил — дойдёт, когда он снова начнёт ждать фрагментов">⏳</span>',
+          fail: `<span class="st bad" title="сервер не принял комментарий (${esc(s.err)})">✗</span>`,
+        }[s.state];
   const err = s.state === 'fail' ? ` <span class="err">(${esc(s.err)})</span>` : '';
   const id = s.id ? `#${s.id} ` : '';
   if (rich) return `<div class="reply">${ic(icon)} <div>${id}${md(s.text)}${err}</div></div>`;
@@ -780,9 +787,10 @@ function threadItems(t) {
   }
   // Отвечают на ответ агента: пока его нет, продолжать разговор не на что
   const acts = [];
-  if (t.canReply) acts.push(`<button class="reply-btn" data-thread="${t.key}">↩ ответить</button>`);
+  if (!VIEW && t.canReply) acts.push(`<button class="reply-btn" data-thread="${t.key}">↩ ответить</button>`);
   // Обсуждению без id сервер ещё не знает: отметить его решённым можно, когда он ответит
-  if (t.discussion !== undefined) acts.push(`<button class="resolve-btn" data-thread="${t.key}">✓ решено</button>`);
+  if (!VIEW && t.discussion !== undefined)
+    acts.push(`<button class="resolve-btn" data-thread="${t.key}">✓ решено</button>`);
   if (acts.length) items[items.length - 1][1] += `<div>${acts.join(' ')}</div>`;
   return items;
 }
@@ -1053,7 +1061,7 @@ async function listen() {
 }
 
 document.addEventListener('mouseup', e => {
-  if (ask.contains(e.target) || e.target === askBtn) return;
+  if (VIEW || ask.contains(e.target) || e.target === askBtn) return;
   setTimeout(() => {
     const p = pick();
     if (!p) {
@@ -1134,6 +1142,7 @@ async function changeStatus(key, status) {
 
 // Клик по свёрнутой ветке раскрывает её и снимает «решено»: раскрыть без смены статуса нельзя
 document.addEventListener('click', e => {
+  if (VIEW) return;
   const b = e.target.closest('button.resolve-btn');
   if (b) {
     changeStatus(+b.dataset.thread, 'resolved');
@@ -1208,6 +1217,24 @@ ask.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeAsk();
 });
 
+// Сохранение страницы в HTML-файл для чтения: D.exported включает VIEW, и копия не ходит к серверу
+function exportHtml() {
+  const data = {...D, exported: true, discussions: talk.snapshot()};
+  data.files = D.files.map((f, i) => ({...f, open: document.getElementById(`f${i}`)?.open}));
+  // Отрисованное build и drawPanel нарисуют заново при открытии копии: в файл идёт только каркас
+  const doc = document.documentElement.cloneNode(true);
+  for (const sel of ['#barhost', '#app', '.plist', '#toast']) doc.querySelector(sel).replaceChildren();
+  doc.querySelector('#panel').hidden = true;
+  for (const sel of ['#ask', '#ask-btn']) doc.querySelector(sel).removeAttribute('style');
+  doc.querySelector('#data').textContent = JSON.stringify(data).replace(/<\//g, '<\\/');
+  const url = URL.createObjectURL(new Blob([`<!doctype html>\n${doc.outerHTML}`], {type: 'text/html'}));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `agent-diff-${D.repo.replace(/^.*[\\/]/, '')}-${D.head.slice(0, 10)}.html`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 // prev — блоки прежней отрисовки по ключу и раскрытость файлов по пути; без него раскрыто то, что велит аннотация
 function build(prev) {
   const take = (i, role, note, open) => {
@@ -1221,6 +1248,8 @@ function build(prev) {
     if (prev) {
       const was = prev.files.get(D.files[i].new || D.files[i].old);
       open = was && was.patch === D.files[i].patch ? was.open : true;
+    } else if (D.files[i].open !== undefined) {
+      open = D.files[i].open;
     }
     return fileBlock(i, role, note, open);
   };
@@ -1249,17 +1278,22 @@ function build(prev) {
     `<button data-a="panel" id="count-btn" aria-controls="panel" aria-expanded="${panelOpen}"></button>` +
     `<button data-a="open">🔽 Развернуть всё</button><button data-a="close">🔼 Свернуть всё</button>` +
     // Разбор ссылки не меняется, а рабочее дерево — да: заново разбирать есть что только его
-    (D.live
+    (D.live && !VIEW
       ? `<button data-a="reanalyze" title="Агент разберёт текущее рабочее дерево заново">🔄 Повторный анализ</button>` +
         `<span id="re-state"></span>`
       : '') +
-    `<span class="legend muted"><span style="background:var(--mine)">выделите строки — 💬 агенту</span>` +
+    (VIEW
+      ? ''
+      : `<button data-a="save-html" title="Сохранить страницу в HTML-файл для чтения">💾 Сохранить HTML</button>`) +
+    `<span class="legend muted">` +
+    (VIEW ? '' : `<span style="background:var(--mine)">выделите строки — 💬 агенту</span>`) +
     (D.files.some(f => f.fresh?.length) ? `<span style="background:var(--fresh)">изменено</span>` : '') +
     `</span><span id="agent-state" hidden></span>` +
-    `<span id="thinking" hidden></span>`;
+    (VIEW ? '' : `<span id="thinking" hidden></span>`);
   bar.addEventListener('click', e => {
     const a = e.target.dataset.a;
     if (a === 'reanalyze') reanalyze();
+    else if (a === 'save-html') exportHtml();
     else if (a === 'panel') {
       // Кнопка с счётчиком обсуждений открывает панель на «Обсуждениях»
       if (!panelOpen) panelTab = 'talk';
@@ -1322,10 +1356,12 @@ new MutationObserver(() => {
 }).observe(document.body, {childList: true, subtree: true});
 
 build();
-heartbeat();
-listen();
-// Закрытая вкладка прощается сразу; обновлённая снова шлёт alive при загрузке
-addEventListener('pagehide', () => post('bye', {tab: TAB}, {keepalive: true}).catch(() => {}));
-addEventListener('pageshow', e => {
-  if (e.persisted) heartbeat();
-});
+if (!VIEW) {
+  heartbeat();
+  listen();
+  // Закрытая вкладка прощается сразу; обновлённая снова шлёт alive при загрузке
+  addEventListener('pagehide', () => post('bye', {tab: TAB}, {keepalive: true}).catch(() => {}));
+  addEventListener('pageshow', e => {
+    if (e.persisted) heartbeat();
+  });
+}

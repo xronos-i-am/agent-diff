@@ -38,7 +38,7 @@ lint:
 
 # Замер масштаба: синтетический MR из цели issue #61 — цифры разбора, страницы, refresh и браузера. Нужен
 # Playwright из dev-группы pyproject.toml; браузер: uv run --group dev playwright install chromium.
-# В CI не гоняется: цифры на раннере шумные
+# Цифры шумные, порогов нет
 bench:
 	@command -v uv >/dev/null || { echo "make bench: нет uv — поставьте его: make setup" >&2; exit 1; }
 	uv run --only-group dev python bench/bench.py $(BENCH_ARGS)

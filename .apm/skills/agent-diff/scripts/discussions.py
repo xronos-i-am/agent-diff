@@ -81,24 +81,46 @@ def collect(ann, files, notes, replies, resolved=None, questions=()):
     found = []
     for c in ann["comments"]:
         key = f"a:{c['id']}"
-        found.append({"id": key, "author": "agent", "origin": "annotation",
-                      "anchor": _anchor(_path(files[c["file"]], c["side"]), c["side"], c["line"], c["line"],
-                                        c.get("lost", False)),
-                      "text": c["text"], "replies": thread(key), "status": resolved.get(key, "open")})
+        found.append(
+            {
+                "id": key,
+                "author": "agent",
+                "origin": "annotation",
+                "anchor": _anchor(
+                    _path(files[c["file"]], c["side"]), c["side"], c["line"], c["line"], c.get("lost", False)
+                ),
+                "text": c["text"],
+                "replies": thread(key),
+                "status": resolved.get(key, "open"),
+            }
+        )
     for q in questions:
         key = question_id(q["id"])
-        found.append({"id": key, "author": "agent", "origin": "agent_question",
-                      "anchor": _anchor(q.get("path"), q.get("side"), q.get("start"), q.get("end"),
-                                        q.get("lost", False)),
-                      "text": q["text"], "replies": thread(key), "status": resolved.get(key, "open")})
+        found.append(
+            {
+                "id": key,
+                "author": "agent",
+                "origin": "agent_question",
+                "anchor": _anchor(q.get("path"), q.get("side"), q.get("start"), q.get("end"), q.get("lost", False)),
+                "text": q["text"],
+                "replies": thread(key),
+                "status": resolved.get(key, "open"),
+            }
+        )
     for n in notes:
         # Просьба о повторном анализе — не обсуждение, а фрагмент с thread — ответ в чужой ветке
         if n.get("kind") or n.get("thread"):
             continue
-        found.append({"id": human_id(n["id"]), "author": "human", "origin": "human_question",
-                      "anchor": _anchor(n.get("path"), n.get("side"), n.get("start"), n.get("end"),
-                                        n.get("lost", False)),
-                      "text": n.get("text", ""), **_extra(n, "code", "client_id"),
-                      "replies": thread(n["id"], answers.get(n["id"], [])),
-                      "status": resolved.get(human_id(n["id"]), "open")})
+        found.append(
+            {
+                "id": human_id(n["id"]),
+                "author": "human",
+                "origin": "human_question",
+                "anchor": _anchor(n.get("path"), n.get("side"), n.get("start"), n.get("end"), n.get("lost", False)),
+                "text": n.get("text", ""),
+                **_extra(n, "code", "client_id"),
+                "replies": thread(n["id"], answers.get(n["id"], [])),
+                "status": resolved.get(human_id(n["id"]), "open"),
+            }
+        )
     return found

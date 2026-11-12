@@ -47,8 +47,9 @@ def carry_notes(notes, m, cur):
     if not cfg:
         return notes
     head = (cur or m)["head"]
-    return [onto.note(n, delta(cfg["root"], n["snapshot"], head, cfg["renames"])) if n.get("snapshot") else n
-            for n in notes]
+    return [
+        onto.note(n, delta(cfg["root"], n["snapshot"], head, cfg["renames"])) if n.get("snapshot") else n for n in notes
+    ]
 
 
 def carry(ann, notes, m, cur):

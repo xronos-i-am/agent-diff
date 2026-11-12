@@ -59,14 +59,14 @@ import tempfile
 
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
-import catalog  # noqa: E402
-from analysis import Analysis  # noqa: E402
-from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, repo_root  # noqa: E402
-from ask import ask, withdraw  # noqa: E402
-from page import render_page  # noqa: E402
-from prepare import prepare  # noqa: E402
-from resolve import resolve, short_target  # noqa: E402
-from server import NEXT_WAIT, next_notes, open_page, send_reply, serve, start, stop  # noqa: E402
+import catalog
+from analysis import Analysis
+from ask import ask, withdraw
+from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, repo_root
+from page import render_page
+from prepare import prepare
+from resolve import resolve, short_target
+from server import NEXT_WAIT, next_notes, open_page, send_reply, serve, start, stop
 
 
 def die(msg, code):
@@ -83,17 +83,29 @@ def os_error(e):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("target", nargs="?", help="ссылка на MR, PR или коммит или диапазон A...B / A..B; без цели — рабочее дерево")
+    p.add_argument(
+        "target", nargs="?", help="ссылка на MR, PR или коммит или диапазон A...B / A..B; без цели — рабочее дерево"
+    )
     p.add_argument("--remote", help="remote MR (по умолчанию тот, на чей репозиторий указывает ссылка, иначе origin)")
-    p.add_argument("--base", help="база вместо ветки по умолчанию remote или ветки основного чекаута; без цели — "
-                   "разбор от общего предка с базой до рабочего дерева, и в основном чекауте")
-    p.add_argument("-M", "--renames", type=int, default=30,
-                   help="порог сходства для переименований, %% (по умолчанию 30)")
-    p.add_argument("--min-lines", type=int, default=3,
-                   help="перенесённые блоки короче этого не выводятся (по умолчанию 3)")
+    p.add_argument(
+        "--base",
+        help="база вместо ветки по умолчанию remote или ветки основного чекаута; без цели — "
+        "разбор от общего предка с базой до рабочего дерева, и в основном чекауте",
+    )
+    p.add_argument(
+        "-M", "--renames", type=int, default=30, help="порог сходства для переименований, %% (по умолчанию 30)"
+    )
+    p.add_argument(
+        "--min-lines", type=int, default=3, help="перенесённые блоки короче этого не выводятся (по умолчанию 3)"
+    )
     p.add_argument("--html", action="store_true", help="собрать страницу без комментариев и открыть")
-    p.add_argument("--prepare", metavar="DIR", nargs="?", const="",
-                   help="сложить в DIR данные для страницы и дифф для агента; без DIR — во временный каталог по цели")
+    p.add_argument(
+        "--prepare",
+        metavar="DIR",
+        nargs="?",
+        const="",
+        help="сложить в DIR данные для страницы и дифф для агента; без DIR — во временный каталог по цели",
+    )
     p.add_argument("--render", metavar="DIR", help="собрать страницу из DIR (с annotations.json, если есть)")
     p.add_argument("--serve", metavar="DIR", help="отдавать страницу из DIR и принимать фрагменты для агента")
     p.add_argument("--foreground", action="store_true", help="--serve без фона: отдавать страницу из этого процесса")
@@ -101,20 +113,38 @@ def main():
     p.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
     p.add_argument("--stop", metavar="DIR", help="остановить сервер страницы из DIR")
     p.add_argument("--port", type=int, default=0, help="порт для --serve (по умолчанию свободный)")
-    p.add_argument("--idle-minutes", type=int, default=30,
-                   help="через сколько минут без открытой страницы --serve гаснет (по умолчанию 30)")
+    p.add_argument(
+        "--idle-minutes",
+        type=int,
+        default=30,
+        help="через сколько минут без открытой страницы --serve гаснет (по умолчанию 30)",
+    )
     p.add_argument("--open", metavar="DIR", help="снова открыть окно страницы, которую отдаёт --serve из DIR")
-    p.add_argument("--next", metavar="DIR", help="ждать фрагменты из DIR, которые агент ещё не получил, и напечатать их")
-    p.add_argument("--reply", nargs=2, metavar=("DIR", "N"),
-                   help="показать на странице ответ из stdin на фрагмент #N; последний ответ дальше ждёт, как --next")
-    p.add_argument("--ask", nargs="+", metavar=("DIR", "ТЕКСТ"),
-                   help="вопрос агента человеку на странице: текст — слова после DIR или stdin")
+    p.add_argument(
+        "--next", metavar="DIR", help="ждать фрагменты из DIR, которые агент ещё не получил, и напечатать их"
+    )
+    p.add_argument(
+        "--reply",
+        nargs=2,
+        metavar=("DIR", "N"),
+        help="показать на странице ответ из stdin на фрагмент #N; последний ответ дальше ждёт, как --next",
+    )
+    p.add_argument(
+        "--ask",
+        nargs="+",
+        metavar=("DIR", "ТЕКСТ"),
+        help="вопрос агента человеку на странице: текст — слова после DIR или stdin",
+    )
     p.add_argument("--withdraw", nargs=2, metavar=("DIR", "q:N"), help="снять вопрос агента, на который ответ найден")
     p.add_argument("--path", help="файл, к которому относится --ask")
     p.add_argument("--side", choices=("old", "new"), help="сторона файла для --ask с --path")
     p.add_argument("--line", type=int, metavar="N", help="строка стороны --side для --ask с --path")
-    p.add_argument("--wait", type=int, metavar="S",
-                   help=f"сколько секунд --next и --reply ждут фрагментов, прежде чем выйти пустыми (по умолчанию {NEXT_WAIT})")
+    p.add_argument(
+        "--wait",
+        type=int,
+        metavar="S",
+        help=f"сколько секунд --next и --reply ждут фрагментов, прежде чем выйти пустыми (по умолчанию {NEXT_WAIT})",
+    )
     p.add_argument("--no-open", action="store_true", help="не открывать страницу в браузере")
     args = p.parse_args()
     if args.wait is not None and not (args.next or args.reply):
@@ -134,8 +164,10 @@ def main():
             text = " ".join(args.ask[1:]).strip() or ("" if sys.stdin.isatty() else sys.stdin.read().strip())
             if not text:
                 die("нужен текст вопроса; передайте его словами после DIR или в stdin", USAGE)
-            print(f"вопрос {ask(os.path.abspath(args.ask[0]), text, args.path, args.side, args.line)} записан: "
-                  f"человек увидит его на странице, ответ придёт в --next")
+            print(
+                f"вопрос {ask(os.path.abspath(args.ask[0]), text, args.path, args.side, args.line)} записан: "
+                f"человек увидит его на странице, ответ придёт в --next"
+            )
             return
         if args.withdraw:
             withdraw(os.path.abspath(args.withdraw[0]), args.withdraw[1])
@@ -165,7 +197,9 @@ def main():
         if args.reply:
             text = sys.stdin.read().strip()
             if not args.reply[1].isdigit() or not text:
-                die("нужны номер фрагмента и текст ответа в stdin; передайте положительное число и текст в stdin", USAGE)
+                die(
+                    "нужны номер фрагмента и текст ответа в stdin; передайте положительное число и текст в stdin", USAGE
+                )
             send_reply(os.path.abspath(args.reply[0]), int(args.reply[1]), text, args.wait)
             return
         analysis(args)
@@ -196,12 +230,23 @@ def analysis(args):
     if path:
         path = os.path.abspath(path)
         # Рабочее дерево меняется и после разбора: сервер страницы снимает его заново теми же параметрами
-        live = None if args.target else {"root": root, "remote": args.remote, "base": args.base,
-                                         "renames": args.renames, "min_lines": args.min_lines}
+        live = (
+            None
+            if args.target
+            else {
+                "root": root,
+                "remote": args.remote,
+                "base": args.base,
+                "renames": args.renames,
+                "min_lines": args.min_lines,
+            }
+        )
         rules = prepare(root, path, result.data(), live)
-        print(f"\nкаталог: {path}\nревизия MR: {target.head}\nданные: {catalog.analysis_file(path)}\n"
-              f"дифф для агента: {catalog.read_diff_file(path)}, строк: {catalog.read_diff_lines(path)}\n"
-              f"дифф механики и удалённых: {catalog.other_diff_file(path)}")
+        print(
+            f"\nкаталог: {path}\nревизия MR: {target.head}\nданные: {catalog.analysis_file(path)}\n"
+            f"дифф для агента: {catalog.read_diff_file(path)}, строк: {catalog.read_diff_lines(path)}\n"
+            f"дифф механики и удалённых: {catalog.other_diff_file(path)}"
+        )
         if rules:
             print(f"правила проекта: {os.path.join(root, rules)}")
     if args.html:

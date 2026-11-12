@@ -1,0 +1,38 @@
+// make lint и pre-commit: biome check — линтер и формат JS и CSS страницы. Код страницы лежит отдельными
+// файлами, а не в page.html, потому что встроенный в HTML код Biome разбирает только в экспериментальном режиме
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.6/schema.json",
+  "files": {
+    "includes": [".apm/skills/agent-diff/assets/*.js", ".apm/skills/agent-diff/assets/*.css", "tests/*.js"]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 120
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "bracketSpacing": false,
+      "arrowParentheses": "asNeeded"
+    }
+  },
+  "linter": {
+    "rules": {
+      "preset": "recommended"
+    }
+  },
+  "overrides": [
+    {
+      // Подсветка переносов, свежих и выбранных строк перебивает фон строк diff2html: его селекторы
+      // приходят из чужого CSS, поэтому нужны !important и порядок правил по смыслу, а не по специфичности
+      "includes": [".apm/skills/agent-diff/assets/page.css"],
+      "linter": {
+        "rules": {
+          "complexity": { "noImportantStyles": "off" },
+          "style": { "noDescendingSpecificity": "off" }
+        }
+      }
+    }
+  ]
+}

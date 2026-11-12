@@ -61,8 +61,10 @@ def remote_repos(root, remote):
     """Репозитории (host, путь), на которые указывает remote: адрес после insteadOf и записанный
     в конфиге — короткий псевдоним вроде gh:owner/repo узнаётся по первому, локальное зеркало
     под адресом GitHub — по второму. Локальный путь репозиторием не считается."""
-    urls = [git(root, "remote", "get-url", remote, check=False).stdout.strip(),
-            git(root, "config", f"remote.{remote}.url", check=False).stdout.strip()]
+    urls = [
+        git(root, "remote", "get-url", remote, check=False).stdout.strip(),
+        git(root, "config", f"remote.{remote}.url", check=False).stdout.strip(),
+    ]
     repos = []
     for url in urls:
         m = REMOTE_URL.match(url)
@@ -76,8 +78,7 @@ def remote_for(root, host, path):
         # GitHub и GitLab не различают регистр в пути репозитория
         if any(h == host.lower() and p.lower() == path.lower() for h, p in remote_repos(root, remote)):
             return remote
-    raise GitError(f"в репозитории нет remote для {host}/{path}; "
-                   f"запустите в клоне {host}/{path} или укажите --remote")
+    raise GitError(f"в репозитории нет remote для {host}/{path}; запустите в клоне {host}/{path} или укажите --remote")
 
 
 def mr_info(root, kind, host, path, n):
@@ -90,7 +91,7 @@ def mr_info(root, kind, host, path, n):
         key = "target_branch"
     if not shutil.which(cmd[0]):
         return None
-    r = subprocess.run(cmd, capture_output=True, text=True, cwd=root)
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=root, check=False)
     if r.returncode != 0:
         return None
     return json.loads(r.stdout).get(key)
@@ -108,7 +109,7 @@ def resolve_mr(root, kind, host, path, n, remote, base):
     refspecs = [f"+{head_ref}:{ref}"]
     # Устаревшая база дала бы чужие коммиты из неё в карте MR
     if b.startswith(f"{remote}/"):
-        branch = b[len(remote) + 1:]
+        branch = b[len(remote) + 1 :]
         refspecs.append(f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}")
     git(root, "fetch", "-q", remote, *refspecs)
     label = f"PR #{n}" if kind == "pr" else f"MR !{n}"
@@ -160,8 +161,20 @@ def snapshot(root):
     # узнаёт, что рабочее дерево изменилось
     date = out(root, "log", "-1", "--format=@%ct +0000", "HEAD")
     env = {**os.environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
-    return git(root, "-c", "user.name=agent-diff", "-c", "user.email=agent-diff@localhost",
-               "commit-tree", tree, "-p", head, "-m", "незакоммиченные правки", env=env).stdout.strip()
+    return git(
+        root,
+        "-c",
+        "user.name=agent-diff",
+        "-c",
+        "user.email=agent-diff@localhost",
+        "commit-tree",
+        tree,
+        "-p",
+        head,
+        "-m",
+        "незакоммиченные правки",
+        env=env,
+    ).stdout.strip()
 
 
 def main_checkout_branch(root):
@@ -170,7 +183,7 @@ def main_checkout_branch(root):
         if not line:
             return None
         if line.startswith("branch refs/heads/"):
-            return line[len("branch refs/heads/"):]
+            return line[len("branch refs/heads/") :]
     return None
 
 
@@ -184,18 +197,21 @@ def resolve_worktree(root, base):
     base = base or git(root, "config", "agent-diff.base", check=False).stdout.strip() or None
     if base:
         b = base
-        label = f"worktree {branch or 'HEAD'}" if git_dir != common_dir else (f"ветка {branch}" if branch else "рабочее дерево")
+        label = (
+            f"worktree {branch or 'HEAD'}"
+            if git_dir != common_dir
+            else (f"ветка {branch}" if branch else "рабочее дерево")
+        )
         return Target(out(root, "merge-base", b, "HEAD"), head, f"{label}: {b}...{head[:10]}")
     if git_dir != common_dir:
         b = main_checkout_branch(root)
         if not b:
-            raise GitError("основной чекаут не на ветке — не знаю, куда вольётся worktree; "
-                           "укажите --base")
+            raise GitError("основной чекаут не на ветке — не знаю, куда вольётся worktree; укажите --base")
         branch = branch or "HEAD"
         return Target(out(root, "merge-base", b, "HEAD"), head, f"worktree {branch}: {b}...{head[:10]}")
     def_b = default_branch(root)
     rem = def_b.split("/", 1)[0] if def_b and "/" in def_b else ""
-    def_name = def_b[len(rem) + 1:] if rem and def_b.startswith(f"{rem}/") else def_b
+    def_name = def_b[len(rem) + 1 :] if rem and def_b.startswith(f"{rem}/") else def_b
     if not branch or not def_b or branch == def_name:
         return Target(out(root, "rev-parse", "HEAD"), head, f"рабочее дерево: HEAD..{head[:10]}")
     b = def_b
@@ -233,5 +249,7 @@ def resolve(root, target, remote, base):
         b, h = target.split("..", 1)
         return Target(out(root, "rev-parse", b or "HEAD"), out(root, "rev-parse", h or "HEAD"), target)
     # Свою ветку показывает запуск без цели из её worktree, а чужую — ссылка на её MR
-    raise GitError(f"{target} — не ссылка и не диапазон; дайте ссылку на MR, PR или коммит, "
-                   f"диапазон A...B или запустите без цели", USAGE)
+    raise GitError(
+        f"{target} — не ссылка и не диапазон; дайте ссылку на MR, PR или коммит, диапазон A...B или запустите без цели",
+        USAGE,
+    )

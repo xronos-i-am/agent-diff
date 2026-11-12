@@ -14,9 +14,9 @@ from unittest import mock
 sys.dont_write_bytecode = True
 SKILL = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff")
 sys.path.insert(0, os.path.join(SKILL, "scripts"))
-import catalog  # noqa: E402
-import mechanics  # noqa: E402
-import page  # noqa: E402
+import catalog
+import mechanics
+import page
 
 
 def asset(name):
@@ -24,33 +24,54 @@ def asset(name):
         return f.read()
 
 
+# Код страницы лежит отдельными файлами, чтобы его видели линтеры, а build_page встраивает их в шаблон
+ASSETS = [os.path.basename(f) for f in page.EMBEDDED.values()]
+
+
 class BuildPage(unittest.TestCase):
-    def build(self, patch):
+    def build(self, patch, title="t"):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
         with open(os.path.join(tmp, "map.json"), "w") as f:
-            json.dump({"title": "t", "files": [{"status": "M", "old": "a", "new": "a", "category": "read",
-                                                "patch": patch, "key": "k"}]}, f)
+            json.dump(
+                {
+                    "title": title,
+                    "files": [{"status": "M", "old": "a", "new": "a", "category": "read", "patch": patch, "key": "k"}],
+                },
+                f,
+            )
         return page.build_page(tmp)[0]
 
-    def test_hunks_and_talk_logic_are_embedded_once(self):
+    def test_page_code_is_embedded_once(self):
         html = self.build("")
-        for name in ("hunks.js", "talk.js"):
+        for name in ASSETS:
             self.assertEqual(html.count(asset(name)), 1, name)
-            self.assertNotIn(f'<script src="{name}', html)
+            self.assertNotIn(f'src="{name}', html)
+            self.assertNotIn(f'href="{name}', html)
 
     def test_data_keeps_placeholder_text(self):
-        """Дифф самой страницы несёт заглушку в данных: замена её не трогает."""
-        html = self.build("+__HUNKS__\n+__TALK__\n")
-        data = json.loads(re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S).group(1))
-        self.assertEqual(data["files"][0]["patch"], "+__HUNKS__\n+__TALK__\n")
-        for name in ("hunks.js", "talk.js"):
+        """Дифф самой страницы несёт заглушки в данных: замена их не трогает."""
+        patch = "".join(
+            f"+{p}\n" for p in ("__HUNKS__", "__TALK__", "__PAGE_JS__", "__PAGE_CSS__", "__TITLE__", "__DATA__")
+        )
+        html = self.build(patch)
+        data = json.loads(
+            re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.DOTALL).group(1)
+        )
+        self.assertEqual(data["files"][0]["patch"], patch)
+        for name in ASSETS:
             self.assertEqual(html.count(asset(name)), 1, name)
+
+    def test_title_keeps_placeholder_text(self):
+        """Заглушка в заголовке MR остаётся текстом: вставленный заголовок повторно не разбирается."""
+        html = self.build("", title="__DATA__ и __PAGE_JS__")
+        self.assertIn("<title>__DATA__ и __PAGE_JS__</title>", html)
+        self.assertEqual(html.count(asset("page.js")), 1)
 
 
 class Categories(unittest.TestCase):
     def test_page_titles_every_category(self):
-        table = re.search(r"const CATEGORY = \{(.*?)\};", asset("page.html"), re.S).group(1)
+        table = re.search(r"const CATEGORY = \{(.*?)\};", asset("page.js"), re.DOTALL).group(1)
         self.assertEqual(sorted(re.findall(r"(\w+): '", table)), sorted(mechanics.CATEGORIES))
 
     def test_classify_refuses_unknown_category(self):

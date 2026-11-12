@@ -15,10 +15,10 @@ from unittest import mock
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
-import live  # noqa: E402
-import prepare  # noqa: E402
-from page import page_data  # noqa: E402
-from server import EVENTS_WAIT  # noqa: E402
+import live
+import prepare
+from page import page_data
+from server import EVENTS_WAIT
 
 
 def sh(*args, cwd=None, env=None):
@@ -30,11 +30,17 @@ class LiveTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="agent-diff-live-")
-        self.env = mock.patch.dict(os.environ, {
-            "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@t",
-        })
+        self.env = mock.patch.dict(
+            os.environ,
+            {
+                "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+            },
+        )
         self.env.start()
         self.repo = os.path.join(self.tmp, "repo")
         sh("git", "init", "-q", "-b", "main", self.repo)
@@ -59,8 +65,14 @@ class LiveTest(unittest.TestCase):
 
     def annotate(self, comments):
         with open(os.path.join(self.dir, "annotations.json"), "w") as f:
-            json.dump({"summary": "", "groups": [{"title": "g", "files": [{"path": "a.py", "role": "read"}]}],
-                       "comments": comments}, f)
+            json.dump(
+                {
+                    "summary": "",
+                    "groups": [{"title": "g", "files": [{"path": "a.py", "role": "read"}]}],
+                    "comments": comments,
+                },
+                f,
+            )
 
     def lines(self, text):
         return "".join(f"{t}\n" for t in text.split())
@@ -147,8 +159,20 @@ class LiveTest(unittest.TestCase):
 
     def note(self, snapshot, path, start, end):
         with open(os.path.join(self.dir, "feedback.jsonl"), "w") as f:
-            f.write(json.dumps({"id": 1, "path": path, "side": "new", "start": start, "end": end,
-                                "text": "?", "snapshot": snapshot}) + "\n")
+            f.write(
+                json.dumps(
+                    {
+                        "id": 1,
+                        "path": path,
+                        "side": "new",
+                        "start": start,
+                        "end": end,
+                        "text": "?",
+                        "snapshot": snapshot,
+                    }
+                )
+                + "\n"
+            )
 
     def test_note_follows_renamed_file(self):
         body = "".join(f"line{n}\n" for n in range(1, 11))
@@ -184,9 +208,16 @@ class LiveTest(unittest.TestCase):
         self.write("n.py", body)
         self.prepare()
         with open(os.path.join(self.dir, "annotations.json"), "w") as f:
-            json.dump({"summary": "", "groups": [
-                {"title": "g", "files": [{"path": "a.py", "role": "read"}, {"path": "n.py", "role": "read"}]}],
-                "comments": [{"path": "n.py", "side": "new", "line": 4, "text": "о новом файле"}]}, f)
+            json.dump(
+                {
+                    "summary": "",
+                    "groups": [
+                        {"title": "g", "files": [{"path": "a.py", "role": "read"}, {"path": "n.py", "role": "read"}]}
+                    ],
+                    "comments": [{"path": "n.py", "side": "new", "line": 4, "text": "о новом файле"}],
+                },
+                f,
+            )
         os.remove(os.path.join(self.repo, "n.py"))
         self.write("m.py", "TOP\n" + body)
         self.assertTrue(live.refresh(self.dir))
@@ -197,20 +228,24 @@ class LiveTest(unittest.TestCase):
         self.assertEqual([g["title"] for g in data["ann"]["groups"]], ["g"])
         self.assertIn(m, [x["file"] for x in data["ann"]["groups"][0]["files"]])
 
-
     def test_discussion_anchors_follow_edit_and_keep_ids(self):
         self.write("a.py", self.lines("line1 FIX line3 FIX2"))
         self.note(self.prepare()["head"], "a.py", 3, 3)
-        self.annotate([{"path": "a.py", "side": "new", "line": 2, "text": "о FIX"},
-                       {"id": "fix2", "path": "a.py", "side": "new", "line": 4, "text": "о FIX2"}])
+        self.annotate(
+            [
+                {"path": "a.py", "side": "new", "line": 2, "text": "о FIX"},
+                {"id": "fix2", "path": "a.py", "side": "new", "line": 4, "text": "о FIX2"},
+            ]
+        )
         before = [d["id"] for d in page_data(self.dir)[0]["discussions"]]
         # Строку FIX2 удалили, а выше вставили строку: FIX и фрагмент едут вниз, у FIX2 строки больше нет
         self.write("a.py", self.lines("NEW line1 FIX line3"))
         self.assertTrue(live.refresh(self.dir))
         found = page_data(self.dir)[0]["discussions"]
         self.assertEqual([d["id"] for d in found], before)
-        self.assertEqual([(d["anchor"]["start"], d["anchor"]["lost"]) for d in found],
-                         [(3, False), (None, True), (4, False)])
+        self.assertEqual(
+            [(d["anchor"]["start"], d["anchor"]["lost"]) for d in found], [(3, False), (None, True), (4, False)]
+        )
 
     def test_comment_of_file_deleted_after_review_goes_to_file_header(self):
         self.write("a.py", self.lines("line1 FIX"))
@@ -226,15 +261,22 @@ class LiveTest(unittest.TestCase):
     def test_waiting_page_gets_edit_after_review(self):
         self.write("a.py", self.lines("line1 FIX"))
         analyzed = self.prepare()["head"]
-        server = subprocess.Popen([sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--serve", self.dir,
-                                   "--no-open"], stdout=subprocess.PIPE, text=True)
+        server = subprocess.Popen(
+            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--serve", self.dir, "--no-open"],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
         try:
             url = server.stdout.readline().split(" ", 1)[1].strip()
             data, _ = page_data(self.dir)
             self.write("a.py", self.lines("line1 FIX2"))
-            req = urllib.request.Request(url + "events", json.dumps({
-                "cursor": 0, "version": data["version"], "keys": [f["key"] for f in data["files"]]}).encode(),
-                {"Content-Type": "application/json"})
+            req = urllib.request.Request(
+                url + "events",
+                json.dumps(
+                    {"cursor": 0, "version": data["version"], "keys": [f["key"] for f in data["files"]]}
+                ).encode(),
+                {"Content-Type": "application/json"},
+            )
             with urllib.request.urlopen(req, timeout=EVENTS_WAIT + 5) as r:
                 ev = json.load(r)
         finally:
@@ -260,8 +302,15 @@ class LiveTest(unittest.TestCase):
     def test_link_review_is_not_live(self):
         self.write("a.py", self.lines("line1 FIX"))
         sh("git", "commit", "-qam", "fix", cwd=self.repo)
-        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "HEAD~1..HEAD", "--prepare", self.dir,
-           cwd=self.repo)
+        sh(
+            sys.executable,
+            "-B",
+            os.path.join(SCRIPTS, "agent-diff"),
+            "HEAD~1..HEAD",
+            "--prepare",
+            self.dir,
+            cwd=self.repo,
+        )
         self.write("a.py", self.lines("line1 FIX2"))
         self.assertFalse(live.refresh(self.dir))
 

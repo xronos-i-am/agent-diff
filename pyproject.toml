@@ -32,3 +32,16 @@ bypass-selection = true
 "cli/agent_diff.py" = "agent_diff/__init__.py"
 ".apm/skills/agent-diff/scripts" = "agent_diff/scripts"
 ".apm/skills/agent-diff/assets" = "agent_diff/assets"
+
+# make lint и pre-commit: ruff check и ruff format. Длинные строки — русские комментарии, их не переносят:
+# формат держит код в 120 знаках, а E501 вне набора правил по умолчанию
+[tool.ruff]
+target-version = "py39"
+line-length = 120
+# Точка входа скилла — скрипт без .py: ruff сам его не берёт
+extend-include = [".apm/skills/agent-diff/scripts/agent-diff"]
+
+[tool.ruff.lint]
+# Набор по умолчанию. Не та форма annotations.json и map.json — ValueError: по нему вызывающие
+# отличают битые данные от сбоя
+ignore = ["TRY004"]

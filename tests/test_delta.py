@@ -13,7 +13,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
-import delta  # noqa: E402
+import delta
 
 
 def sh(*args, cwd=None, env=None):
@@ -52,11 +52,17 @@ class DeltaTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="agent-diff-delta-")
-        self.env = mock.patch.dict(os.environ, {
-            "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@t",
-        })
+        self.env = mock.patch.dict(
+            os.environ,
+            {
+                "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+            },
+        )
         self.env.start()
         self.repo = os.path.join(self.tmp, "repo")
         sh("git", "init", "-q", "-b", "main", self.repo)
@@ -111,7 +117,7 @@ class DeltaTest(unittest.TestCase):
         self.assertEqual(self.delta({"my file.txt": "a\n"}, {"my file.txt": "b\n"}).fresh(), {"my file.txt": [1]})
 
     def test_quoted_path(self):
-        name = 'tab\tname.txt'
+        name = "tab\tname.txt"
         d = self.delta({name: "a\nb\n"}, {name: "NEW\na\nb\n"})
         self.assertEqual((d.line(name, 2), d.fresh()), (3, {name: [1]}))
 

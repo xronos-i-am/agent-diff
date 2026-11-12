@@ -11,7 +11,7 @@ from unittest import mock
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts"))
-import mechanics  # noqa: E402
+import mechanics
 
 BLOCK = [
     "def moved_function_alpha(value):",
@@ -54,29 +54,38 @@ class Base(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp(prefix="agent-diff-test-")
-        cls.env = mock.patch.dict(os.environ, {
-            "GIT_CONFIG_GLOBAL": os.path.join(cls.tmp, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@t",
-        })
+        cls.env = mock.patch.dict(
+            os.environ,
+            {
+                "GIT_CONFIG_GLOBAL": os.path.join(cls.tmp, "gitconfig"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+            },
+        )
         cls.env.start()
         cls.repo = os.path.join(cls.tmp, "repo")
         sh("git", "init", "-q", "-b", "main", cls.repo)
 
-        Base.write(cls.repo, {
-            "same.txt": lines("неизменное содержимое", "вторая строка файла", "третья строка файла"),
-            "old_name.py": lines(*[f"line_number_{i} = {i}" for i in range(10)]),
-            "removed.txt": lines("этот файл удаляют целиком", "без замены"),
-            "logic.py": lines("LIMIT = 10", "def check(x):", "    return x < LIMIT"),
-            "spaces.txt": lines("первая", "вторая"),
-            "fmt.py": lines("def f(a,b):", "    return [a,b]"),
-            "image.bin": b"\x00\x01\x02 binary",
-            "src.py": lines("header_of_source = 1", "", *BLOCK, "footer_of_source = 2"),
-            "dst.py": lines("header_of_destination = 1"),
-            "host.py": lines("host_start = 0", *INDENTED, "host_end = 1"),
-            "nest.py": lines("def wrapper():", "    pass"),
-            "заметки.txt": lines("было"),
-        })
+        Base.write(
+            cls.repo,
+            {
+                "same.txt": lines("неизменное содержимое", "вторая строка файла", "третья строка файла"),
+                "old_name.py": lines(*[f"line_number_{i} = {i}" for i in range(10)]),
+                "removed.txt": lines("этот файл удаляют целиком", "без замены"),
+                "logic.py": lines("LIMIT = 10", "def check(x):", "    return x < LIMIT"),
+                "spaces.txt": lines("первая", "вторая"),
+                "fmt.py": lines("def f(a,b):", "    return [a,b]"),
+                "image.bin": b"\x00\x01\x02 binary",
+                "src.py": lines("header_of_source = 1", "", *BLOCK, "footer_of_source = 2"),
+                "dst.py": lines("header_of_destination = 1"),
+                "host.py": lines("host_start = 0", *INDENTED, "host_end = 1"),
+                "nest.py": lines("def wrapper():", "    pass"),
+                "заметки.txt": lines("было"),
+            },
+        )
         sh("git", "add", "-A", cwd=cls.repo)
         sh("git", "commit", "-q", "-m", "base", cwd=cls.repo)
         cls.base = sh("git", "rev-parse", "HEAD", cwd=cls.repo)
@@ -84,19 +93,22 @@ class Base(unittest.TestCase):
         os.rename(os.path.join(cls.repo, "same.txt"), os.path.join(cls.repo, "renamed.txt"))
         os.rename(os.path.join(cls.repo, "old_name.py"), os.path.join(cls.repo, "new_name.py"))
         os.remove(os.path.join(cls.repo, "removed.txt"))
-        Base.write(cls.repo, {
-            "new_name.py": lines(*[f"line_number_{i} = {i}" for i in range(9)], "line_number_9 = 99"),
-            "added.txt": lines("совсем новый файл"),
-            "logic.py": lines("LIMIT = 20", "def check(x):", "    return x <= LIMIT"),
-            "spaces.txt": lines("первая   ", "", "", "вторая"),
-            "fmt.py": lines("def f(a, b):", "    return [", "        a,", "        b,", "    ]"),
-            "image.bin": b"\x00\x01\x02 binary, changed",
-            "src.py": lines("header_of_source = 1", "", "footer_of_source = 2"),
-            "dst.py": lines("header_of_destination = 1", *BLOCK),
-            "host.py": lines("host_start = 0", "host_end = 1"),
-            "nest.py": lines("def wrapper():", *[f"    {x}" for x in INDENTED]),
-            "заметки.txt": lines("стало"),
-        })
+        Base.write(
+            cls.repo,
+            {
+                "new_name.py": lines(*[f"line_number_{i} = {i}" for i in range(9)], "line_number_9 = 99"),
+                "added.txt": lines("совсем новый файл"),
+                "logic.py": lines("LIMIT = 20", "def check(x):", "    return x <= LIMIT"),
+                "spaces.txt": lines("первая   ", "", "", "вторая"),
+                "fmt.py": lines("def f(a, b):", "    return [", "        a,", "        b,", "    ]"),
+                "image.bin": b"\x00\x01\x02 binary, changed",
+                "src.py": lines("header_of_source = 1", "", "footer_of_source = 2"),
+                "dst.py": lines("header_of_destination = 1", *BLOCK),
+                "host.py": lines("host_start = 0", "host_end = 1"),
+                "nest.py": lines("def wrapper():", *[f"    {x}" for x in INDENTED]),
+                "заметки.txt": lines("стало"),
+            },
+        )
         sh("git", "add", "-A", cwd=cls.repo)
         sh("git", "commit", "-q", "-m", "head", cwd=cls.repo)
         cls.head = sh("git", "rev-parse", "HEAD", cwd=cls.repo)
@@ -121,13 +133,24 @@ class Base(unittest.TestCase):
 class Entries(Base):
     def test_statuses_and_paths(self):
         got = {(e.status, e.old, e.new) for e in self.items}
-        self.assertEqual(got, {
-            ("R", "same.txt", "renamed.txt"), ("R", "old_name.py", "new_name.py"),
-            ("D", "removed.txt", None), ("A", None, "added.txt"),
-            ("M", "logic.py", "logic.py"), ("M", "spaces.txt", "spaces.txt"), ("M", "fmt.py", "fmt.py"),
-            ("M", "image.bin", "image.bin"), ("M", "src.py", "src.py"), ("M", "dst.py", "dst.py"),
-            ("M", "host.py", "host.py"), ("M", "nest.py", "nest.py"), ("M", "заметки.txt", "заметки.txt"),
-        })
+        self.assertEqual(
+            got,
+            {
+                ("R", "same.txt", "renamed.txt"),
+                ("R", "old_name.py", "new_name.py"),
+                ("D", "removed.txt", None),
+                ("A", None, "added.txt"),
+                ("M", "logic.py", "logic.py"),
+                ("M", "spaces.txt", "spaces.txt"),
+                ("M", "fmt.py", "fmt.py"),
+                ("M", "image.bin", "image.bin"),
+                ("M", "src.py", "src.py"),
+                ("M", "dst.py", "dst.py"),
+                ("M", "host.py", "host.py"),
+                ("M", "nest.py", "nest.py"),
+                ("M", "заметки.txt", "заметки.txt"),
+            },
+        )
 
     def test_rename_similarity_and_label(self):
         exact, edited = self.by_path["renamed.txt"], self.by_path["new_name.py"]
@@ -179,11 +202,17 @@ class MovedAwkwardLines(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="agent-diff-test-")
-        self.env = mock.patch.dict(os.environ, {
-            "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@t",
-        })
+        self.env = mock.patch.dict(
+            os.environ,
+            {
+                "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+            },
+        )
         self.env.start()
         self.repo = os.path.join(self.tmp, "repo")
         sh("git", "init", "-q", "-b", "main", self.repo)
@@ -200,10 +229,12 @@ class MovedAwkwardLines(unittest.TestCase):
 
     def moved(self, source, target):
         """Блок BLOCK едет из файла source в файл target: файлы по путям и группы механики."""
-        base = self.commit({source: lines("start_of_source_file", *BLOCK, "end_of_source_file"),
-                            target: lines("only_line_of_target")})
-        head = self.commit({source: lines("start_of_source_file", "end_of_source_file"),
-                            target: lines("only_line_of_target", *BLOCK)})
+        base = self.commit(
+            {source: lines("start_of_source_file", *BLOCK, "end_of_source_file"), target: lines("only_line_of_target")}
+        )
+        head = self.commit(
+            {source: lines("start_of_source_file", "end_of_source_file"), target: lines("only_line_of_target", *BLOCK)}
+        )
         items = mechanics.entries(self.repo, base, head, 30)
         moved = mechanics.moved_lines(self.repo, base, head, 30)
         return {e.path: e for e in items}, moved, mechanics.classify(self.repo, items, moved, base, head, False)
@@ -245,31 +276,35 @@ class Blocks(unittest.TestCase):
     def test_gap_in_line_numbers_splits_run(self):
         olds = [("a", 1, "x"), ("a", 2, "y"), ("a", 4, "z")]
         news = [("b", 1, "x"), ("b", 2, "y"), ("b", 3, "z")]
-        self.assertEqual(mechanics.blocks(olds, news, 1),
-                         [("a", 1, 2, "b", 1, 2, 2), ("a", 4, 4, "b", 3, 3, 1)])
+        self.assertEqual(mechanics.blocks(olds, news, 1), [("a", 1, 2, "b", 1, 2, 2), ("a", 4, 4, "b", 3, 3, 1)])
 
     def test_one_new_run_from_two_sources(self):
         olds = [("a", 1, "x"), ("a", 2, "y"), ("b", 7, "p"), ("b", 8, "q")]
         news = [("c", 1, "x"), ("c", 2, "y"), ("c", 3, "p"), ("c", 4, "q")]
-        self.assertEqual(mechanics.blocks(olds, news, 2),
-                         [("a", 1, 2, "c", 1, 2, 2), ("b", 7, 8, "c", 3, 4, 2)])
+        self.assertEqual(mechanics.blocks(olds, news, 2), [("a", 1, 2, "c", 1, 2, 2), ("b", 7, 8, "c", 3, 4, 2)])
 
 
 class Classify(Base):
     def groups(self, has_difft):
-        return {k: sorted(e.path for e in es) for k, es in
-                mechanics.classify(self.repo, self.items, self.moved, self.base, self.head, has_difft).items() if es}
+        return {
+            k: sorted(e.path for e in es)
+            for k, es in mechanics.classify(self.repo, self.items, self.moved, self.base, self.head, has_difft).items()
+            if es
+        }
 
     def test_without_difft(self):
-        self.assertEqual(self.groups(False), {
-            "renamed": ["renamed.txt"],
-            "deleted": ["removed.txt"],
-            "binary": ["image.bin"],
-            "whitespace": ["spaces.txt"],
-            "moved": ["dst.py", "host.py", "src.py"],
-            # В nest.py кроме перенесённого блока своя правка — удалён pass
-            "read": ["added.txt", "fmt.py", "logic.py", "nest.py", "new_name.py", "заметки.txt"],
-        })
+        self.assertEqual(
+            self.groups(False),
+            {
+                "renamed": ["renamed.txt"],
+                "deleted": ["removed.txt"],
+                "binary": ["image.bin"],
+                "whitespace": ["spaces.txt"],
+                "moved": ["dst.py", "host.py", "src.py"],
+                # В nest.py кроме перенесённого блока своя правка — удалён pass
+                "read": ["added.txt", "fmt.py", "logic.py", "nest.py", "new_name.py", "заметки.txt"],
+            },
+        )
 
     @unittest.skipUnless(shutil.which("difft"), "нет difft")
     def test_with_difft_formatting_is_separate(self):
@@ -286,7 +321,9 @@ class Classify(Base):
 
     def test_added_empty_file_is_read(self):
         e = mechanics.Entry("A", None, "empty.txt", None)
-        self.assertEqual(mechanics.classify(self.repo, [e], mechanics.Moved([], []), self.base, self.head, False)["read"], [e])
+        self.assertEqual(
+            mechanics.classify(self.repo, [e], mechanics.Moved([], []), self.base, self.head, False)["read"], [e]
+        )
 
 
 if __name__ == "__main__":

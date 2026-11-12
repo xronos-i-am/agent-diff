@@ -174,8 +174,9 @@ def read_annotations(path):
     except FileNotFoundError:
         return None
     except json.JSONDecodeError as e:
-        raise ValueError(f"{file}: невалидный JSON (строка {e.lineno}, столбец {e.colno}); "
-                         f"исправьте синтаксис JSON") from None
+        raise ValueError(
+            f"{file}: невалидный JSON (строка {e.lineno}, столбец {e.colno}); исправьте синтаксис JSON"
+        ) from None
 
 
 def data_version(path):
@@ -275,8 +276,11 @@ def add_question(path, text, anchor=None):
     # Номера пишет только --ask, но два --ask подряд из разных процессов не должны взять один номер
     with open(_file(path, _QUESTIONS_LOCK), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        record = {"id": len(read_questions(path)) + 1, "text": text,
-                  **{k: v for k, v in (anchor or {}).items() if v is not None}}
+        record = {
+            "id": len(read_questions(path)) + 1,
+            "text": text,
+            **{k: v for k, v in (anchor or {}).items() if v is not None},
+        }
         _append_jsonl(path, _QUESTIONS, record)
     return record
 

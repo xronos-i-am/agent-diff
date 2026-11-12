@@ -11,8 +11,26 @@ from gitcmd import DIFF, git
 from mechanics import blocks, classify, entries, moved_lines
 
 # Файлы, где отступ — синтаксис: смена отступа в них — правка, и дифф её показывает
-INDENT_SYNTAX = {".py", ".pyi", ".yml", ".yaml", ".slim", ".haml", ".pug", ".jade", ".sass", ".styl",
-                 ".coffee", ".nim", ".fs", ".fsx", ".elm", ".hs", ".nix", ".mk"}
+INDENT_SYNTAX = {
+    ".py",
+    ".pyi",
+    ".yml",
+    ".yaml",
+    ".slim",
+    ".haml",
+    ".pug",
+    ".jade",
+    ".sass",
+    ".styl",
+    ".coffee",
+    ".nim",
+    ".fs",
+    ".fsx",
+    ".elm",
+    ".hs",
+    ".nix",
+    ".mk",
+}
 INDENT_SYNTAX_NAMES = {"Makefile", "GNUmakefile", "makefile"}
 
 
@@ -62,11 +80,20 @@ class Analysis:
         patch = "" if e.binary else patch_for(self.root, e, old, head, self.renames)
         moved_add, moved_del = self.moved.counts(e)
         f = {
-            "status": e.status, "old": e.old, "new": e.new, "sim": e.sim,
-            "add": e.add, "del": e.dele, "binary": e.binary,
-            "moved_add": moved_add, "moved_del": moved_del,
-            "category": category, "patch": patch, "lines": head_lines(self.root, e, head, patch),
-            "moved_old": self.moved.old_lines(e), "moved_new": self.moved.new_lines(e),
+            "status": e.status,
+            "old": e.old,
+            "new": e.new,
+            "sim": e.sim,
+            "add": e.add,
+            "del": e.dele,
+            "binary": e.binary,
+            "moved_add": moved_add,
+            "moved_del": moved_del,
+            "category": category,
+            "patch": patch,
+            "lines": head_lines(self.root, e, head, patch),
+            "moved_old": self.moved.old_lines(e),
+            "moved_new": self.moved.new_lines(e),
             "fresh": fresh,
         }
         f["key"] = file_key(f)
@@ -77,10 +104,14 @@ class Analysis:
         их называет живой разбор."""
         category = {id(e): k for k, es in self.groups.items() for e in es}
         return {
-            "title": self.target.title, "repo": os.path.basename(self.root),
-            "old": self.target.old, "head": self.target.head,
+            "title": self.target.title,
+            "repo": os.path.basename(self.root),
+            "old": self.target.old,
+            "head": self.target.head,
             "files": [self.file(e, category[id(e)], (fresh or {}).get(e.new, [])) for e in self.items],
             "card": self.card,
-            "pairs": [{"from": a, "from_start": a1, "from_end": a2, "to": b, "to_start": b1, "to_end": b2}
-                      for a, a1, a2, b, b1, b2, _ in self.pairs],
+            "pairs": [
+                {"from": a, "from_start": a1, "from_end": a2, "to": b, "to_start": b1, "to_end": b2}
+                for a, a1, a2, b, b1, b2, _ in self.pairs
+            ],
         }

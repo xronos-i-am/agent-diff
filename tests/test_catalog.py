@@ -12,7 +12,7 @@ import unittest
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts"))
-import catalog  # noqa: E402
+import catalog
 
 
 class CatalogCase(unittest.TestCase):
@@ -34,7 +34,9 @@ class CatalogCase(unittest.TestCase):
 
 class Notes(CatalogCase):
     def test_note_gets_next_id_and_only_known_fields(self):
-        first = catalog.add_note(self.dir, {"path": "a.py", "text": "почему?", "client_id": "c1", "start": None, "tab": "t1"})
+        first = catalog.add_note(
+            self.dir, {"path": "a.py", "text": "почему?", "client_id": "c1", "start": None, "tab": "t1"}
+        )
         second = catalog.add_note(self.dir, {"text": "и тут"})
         self.assertEqual(first, {"id": 1, "path": "a.py", "text": "почему?", "client_id": "c1"})
         self.assertEqual(second["id"], 2)
@@ -218,7 +220,13 @@ class DataVersion(CatalogCase):
         self.assertEqual(catalog.data_version(self.dir), "0:0:0:0:0")
 
     def test_follows_analysis_live_data_annotations_and_statuses(self):
-        for mtime, name in ((1, "map.json"), (2, "live.json"), (3, "annotations.json"), (4, "resolved.json"), (5, "questions.jsonl")):
+        for mtime, name in (
+            (1, "map.json"),
+            (2, "live.json"),
+            (3, "annotations.json"),
+            (4, "resolved.json"),
+            (5, "questions.jsonl"),
+        ):
             self.write(name, "{}")
             os.utime(self.file(name), (mtime, mtime))
         self.assertEqual(catalog.data_version(self.dir), "1000000000:2000000000:3000000000:4000000000:5000000000")

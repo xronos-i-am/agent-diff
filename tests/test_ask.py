@@ -11,9 +11,9 @@ import unittest
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
-import catalog  # noqa: E402
-from ask import ask, withdraw  # noqa: E402
-from page import page_data  # noqa: E402
+import catalog
+from ask import ask, withdraw
+from page import page_data
 
 PATCH = "@@ -1,2 +1,3 @@\n a\n-b\n+B\n+C\n"
 TOOL = os.path.join(SCRIPTS, "agent-diff")
@@ -23,37 +23,67 @@ class AskCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
-        catalog.write_analysis(self.dir, {"title": "t", "head": "h", "files": [
-            {"status": "M", "old": "a.py", "new": "a.py", "category": "read", "patch": PATCH, "key": "k"},
-            {"status": "D", "old": "gone.py", "new": None, "category": "read", "patch": "@@ -1 +0,0 @@\n-x\n",
-             "key": "g"},
-        ]}, "", "")
+        catalog.write_analysis(
+            self.dir,
+            {
+                "title": "t",
+                "head": "h",
+                "files": [
+                    {"status": "M", "old": "a.py", "new": "a.py", "category": "read", "patch": PATCH, "key": "k"},
+                    {
+                        "status": "D",
+                        "old": "gone.py",
+                        "new": None,
+                        "category": "read",
+                        "patch": "@@ -1 +0,0 @@\n-x\n",
+                        "key": "g",
+                    },
+                ],
+            },
+            "",
+            "",
+        )
 
     def discussions(self):
         data, _ = page_data(self.dir)
         return data["discussions"]
 
     def tool(self, *args, stdin=""):
-        return subprocess.run([sys.executable, "-B", TOOL, *args], input=stdin, capture_output=True, text=True)
+        return subprocess.run(
+            [sys.executable, "-B", TOOL, *args], input=stdin, capture_output=True, text=True, check=False
+        )
 
 
 class Ask(AskCase):
     def test_general_question_is_agent_discussion_without_anchor(self):
         self.assertEqual(ask(self.dir, "это намеренно?"), "q:1")
         (d,) = self.discussions()
-        self.assertEqual(d, {"id": "q:1", "author": "agent", "origin": "agent_question",
-                             "anchor": {"path": None, "side": None, "start": None, "end": None, "lost": False},
-                             "text": "это намеренно?", "replies": [], "status": "open"})
+        self.assertEqual(
+            d,
+            {
+                "id": "q:1",
+                "author": "agent",
+                "origin": "agent_question",
+                "anchor": {"path": None, "side": None, "start": None, "end": None, "lost": False},
+                "text": "это намеренно?",
+                "replies": [],
+                "status": "open",
+            },
+        )
 
     def test_question_to_file_and_to_line(self):
         ask(self.dir, "файл?", "a.py")
         ask(self.dir, "строка?", "a.py", None, 3)
         ask(self.dir, "старая?", "a.py", "old", 2)
         anchors = [d["anchor"] for d in self.discussions()]
-        self.assertEqual(anchors, [
-            {"path": "a.py", "side": "new", "start": None, "end": None, "lost": False},
-            {"path": "a.py", "side": "new", "start": 3, "end": 3, "lost": False},
-            {"path": "a.py", "side": "old", "start": 2, "end": 2, "lost": False}])
+        self.assertEqual(
+            anchors,
+            [
+                {"path": "a.py", "side": "new", "start": None, "end": None, "lost": False},
+                {"path": "a.py", "side": "new", "start": 3, "end": 3, "lost": False},
+                {"path": "a.py", "side": "old", "start": 2, "end": 2, "lost": False},
+            ],
+        )
 
     def test_deleted_file_defaults_to_old_side(self):
         ask(self.dir, "зачем удалён?", "gone.py", None, 1)
@@ -74,8 +104,10 @@ class Ask(AskCase):
         catalog.add_reply(self.dir, 1, "понял")
         first, second = self.discussions()
         self.assertEqual(first["replies"], [])
-        self.assertEqual(second["replies"], [{"author": "human", "text": "ответ на второй", "note": 1},
-                                             {"author": "agent", "text": "понял"}])
+        self.assertEqual(
+            second["replies"],
+            [{"author": "human", "text": "ответ на второй", "note": 1}, {"author": "agent", "text": "понял"}],
+        )
 
     def test_human_reply_is_not_a_discussion_of_its_own(self):
         ask(self.dir, "раз?")
@@ -148,9 +180,19 @@ class Lost(AskCase):
         from unittest import mock
 
         import live
+
         ask(self.dir, "строка?", "a.py", None, 3)
-        catalog.write_analysis(self.dir, {"title": "t", "head": "h", "live": {"root": ".", "renames": 30},
-                                          "files": catalog.read_analysis(self.dir)["files"]}, "", "")
+        catalog.write_analysis(
+            self.dir,
+            {
+                "title": "t",
+                "head": "h",
+                "live": {"root": ".", "renames": 30},
+                "files": catalog.read_analysis(self.dir)["files"],
+            },
+            "",
+            "",
+        )
         # Дельта: путь тот же, строки 3 в новом снимке нет
         gone = mock.Mock(path=lambda p: p, line=lambda p, n: None)
         questions = [{**q, "snapshot": "s"} for q in catalog.read_questions(self.dir)]

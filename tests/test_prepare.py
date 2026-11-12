@@ -16,12 +16,12 @@ from unittest import mock
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
-import analysis  # noqa: E402
-import catalog  # noqa: E402
-import mechanics  # noqa: E402
-import prepare  # noqa: E402
-from patch import side_lines  # noqa: E402
-from resolve import resolve  # noqa: E402
+import analysis
+import catalog
+import mechanics
+import prepare
+from patch import side_lines
+from resolve import resolve
 
 BEFORE = ["def run", "  if ready", "    first_step", "    second_step", "  end", "end"]
 AFTER = ["def run", "  first_step", "  second_step_changed", "end"]
@@ -35,11 +35,17 @@ class PatchFor(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp(prefix="agent-diff-test-")
-        cls.env = mock.patch.dict(os.environ, {
-            "GIT_CONFIG_GLOBAL": os.path.join(cls.tmp, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@t",
-        })
+        cls.env = mock.patch.dict(
+            os.environ,
+            {
+                "GIT_CONFIG_GLOBAL": os.path.join(cls.tmp, "gitconfig"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+            },
+        )
         cls.env.start()
         cls.repo = cls.tmp + "/repo"
         sh("git", "init", "-q", "-b", "main", cls.repo)
@@ -61,8 +67,9 @@ class PatchFor(unittest.TestCase):
         return [line for line in patch.split("\n")[4:] if line.startswith(("+", "-"))]
 
     def test_reindented_lines_are_context(self):
-        self.assertEqual(self.changed("run.rb"),
-                         ["-  if ready", "-    second_step", "-  end", "+  second_step_changed"])
+        self.assertEqual(
+            self.changed("run.rb"), ["-  if ready", "-    second_step", "-  end", "+  second_step_changed"]
+        )
 
     def test_indent_is_change_where_it_is_syntax(self):
         self.assertIn("+  first_step", self.changed("run.py"))
@@ -74,8 +81,15 @@ class ProjectRules(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="agent-diff-test-")
         self.addCleanup(shutil.rmtree, self.tmp)
-        self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.path.join(self.tmp, "gitconfig"), GIT_CONFIG_NOSYSTEM="1",
-                        GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        self.env = dict(
+            os.environ,
+            GIT_CONFIG_GLOBAL=os.path.join(self.tmp, "gitconfig"),
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_AUTHOR_NAME="t",
+            GIT_AUTHOR_EMAIL="t@t",
+            GIT_COMMITTER_NAME="t",
+            GIT_COMMITTER_EMAIL="t@t",
+        )
         self.repo = os.path.join(self.tmp, "repo")
         self.run_git("init", "-q", "-b", "main", self.repo)
         self.write("a.txt", "один\n")
@@ -95,8 +109,14 @@ class ProjectRules(unittest.TestCase):
         """Вывод --prepare и map.json разбора; запуск из подкаталога — правила ищутся от корня репозитория."""
         sub = os.path.join(self.repo, "docs")
         os.makedirs(sub, exist_ok=True)
-        out = subprocess.run([sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", os.path.join(self.tmp, "out")], cwd=sub,
-                             check=True, capture_output=True, text=True, env=self.env).stdout
+        out = subprocess.run(
+            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", os.path.join(self.tmp, "out")],
+            cwd=sub,
+            check=True,
+            capture_output=True,
+            text=True,
+            env=self.env,
+        ).stdout
         with open(os.path.join(self.tmp, "out", "map.json")) as f:
             return out, json.load(f)
 
@@ -119,11 +139,17 @@ class RepoCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="agent-diff-test-")
         self.addCleanup(shutil.rmtree, self.tmp)
-        patcher = mock.patch.dict(os.environ, {
-            "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@t",
-        })
+        patcher = mock.patch.dict(
+            os.environ,
+            {
+                "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+            },
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
         self.repo = os.path.realpath(os.path.join(self.tmp, "repo"))
@@ -216,8 +242,13 @@ class Command(RepoCase):
     """Запуск команды: где разрешается каталог разметки и как выглядит отказ."""
 
     def tool(self, *args, cwd):
-        return subprocess.run([sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), *args], cwd=cwd,
-                              capture_output=True, text=True)
+        return subprocess.run(
+            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), *args],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
     def test_relative_prepare_dir_is_from_current_directory(self):
         self.change()
@@ -383,9 +414,11 @@ class Command(RepoCase):
         self.commit("a.txt", b"one\n")
         r = self.tool("https://github.com/other/repo/pull/1", cwd=self.repo)
         self.assertEqual(r.returncode, 4)
-        self.assertEqual(r.stderr.strip(),
-                         "agent-diff: в репозитории нет remote для github.com/other/repo; "
-                         "запустите в клоне github.com/other/repo или укажите --remote")
+        self.assertEqual(
+            r.stderr.strip(),
+            "agent-diff: в репозитории нет remote для github.com/other/repo; "
+            "запустите в клоне github.com/other/repo или укажите --remote",
+        )
 
     def test_permission_denied(self):
         self.change()

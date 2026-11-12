@@ -6,29 +6,39 @@
 const HUNK_HEAD = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/s;
 
 function parsePatch(patch) {
-  const head = [], hunks = [];
+  const head = [],
+    hunks = [];
   for (const l of patch.split('\n')) {
     const m = l.match(HUNK_HEAD);
     if (m) hunks.push({o: +m[1], n: +m[3], tail: m[5], body: []});
-    else if (hunks.length) { if (l) hunks[hunks.length - 1].body.push(l); }
-    else head.push(l);
+    else if (hunks.length) {
+      if (l) hunks[hunks.length - 1].body.push(l);
+    } else head.push(l);
   }
   return {head, hunks};
 }
 
-const counts = h => h.body.reduce((c, l) => [c[0] + (l[0] !== '+' && l[0] !== '\\'), c[1] + (l[0] !== '-' && l[0] !== '\\')], [0, 0]);
+const counts = h =>
+  h.body.reduce((c, l) => [c[0] + (l[0] !== '+' && l[0] !== '\\'), c[1] + (l[0] !== '-' && l[0] !== '\\')], [0, 0]);
 
 function printPatch(p) {
-  return p.head.concat(p.hunks.flatMap(h => {
-    const [co, cn] = counts(h);
-    return [`@@ -${h.o},${co} +${h.n},${cn} @@${h.tail}`, ...h.body];
-  })).join('\n') + '\n';
+  return `${p.head
+    .concat(
+      p.hunks.flatMap(h => {
+        const [co, cn] = counts(h);
+        return [`@@ -${h.o},${co} +${h.n},${cn} @@${h.tail}`, ...h.body];
+      }),
+    )
+    .join('\n')}\n`;
 }
 
 // Новый файл, удалённый и патч из двух diff --git целиком видны или не сводятся к одной паре версий
 function expandable(f, p) {
-  return f.lines.length && p.head.filter(l => l.startsWith('diff --git ')).length === 1
-    && p.hunks.every(h => counts(h).every(c => c > 0));
+  return (
+    f.lines.length &&
+    p.head.filter(l => l.startsWith('diff --git ')).length === 1 &&
+    p.hunks.every(h => counts(h).every(c => c > 0))
+  );
 }
 
 // Промежуток k — строки новой версии перед ханком k, а k = hunks.length — после последнего: [from, to]
@@ -43,7 +53,7 @@ function expand(f, k, dir, size) {
   const p = parsePatch(f.view);
   const [from, to] = gap(p, f.lines.length, k);
   const n = Math.min(size, to - from + 1);
-  const ctx = (a, b) => f.lines.slice(a - 1, b).map(l => ' ' + l);
+  const ctx = (a, b) => f.lines.slice(a - 1, b).map(l => ` ${l}`);
   if (dir === 'down') p.hunks[k - 1].body.push(...ctx(from, from + n - 1));
   else {
     const h = p.hunks[k];

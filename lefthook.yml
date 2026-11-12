@@ -6,3 +6,13 @@ remotes:
     ref: v0.2.7
     configs:
       - lefthook-remote.yml
+
+# Линтеры по застейдженным файлам: проверяют, а не правят коммит молча. Исправить — команды из make lint
+pre-commit:
+  jobs:
+    - name: ruff
+      glob: ["*.py", ".apm/skills/agent-diff/scripts/agent-diff"]
+      run: ruff check --force-exclude {staged_files} && ruff format --check --force-exclude {staged_files}
+    - name: biome
+      glob: "*.{js,css}"
+      run: biome check --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}

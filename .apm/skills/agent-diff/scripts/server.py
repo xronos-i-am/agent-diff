@@ -23,7 +23,6 @@ import live
 from gitcmd import DATA, ENV, OK, USAGE
 from page import build_page, open_window, page_data, window_cmd
 
-
 SERVER_GONE = "сервер страницы погас"
 
 
@@ -138,7 +137,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
         try:
             live.refresh(path)
             state["refresh_error"] = None
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — любой сбой обновления агент видит текстом, а сервер живёт дальше
             # Ошибка повторяется на каждом снимке: агенту хватает её первого раза
             if str(e) != state["refresh_error"]:
                 state["refresh_error"] = str(e)
@@ -171,13 +170,15 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 self.wfile.write(data)
 
         def reply_error(self, code, error, hint=None):
-            self.reply(code, json.dumps({"error": error, "hint": hint}, ensure_ascii=False),
-                       "application/json; charset=utf-8")
+            self.reply(
+                code, json.dumps({"error": error, "hint": hint}, ensure_ascii=False), "application/json; charset=utf-8"
+            )
 
         def do_GET(self):
             if self.path != f"/{token}/":
-                return self.reply_error(404, "нет такой страницы",
-                                        "откройте адрес из вывода --serve или позовите --open")
+                return self.reply_error(
+                    404, "нет такой страницы", "откройте адрес из вывода --serve или позовите --open"
+                )
             # Страница собирается заново на каждый запрос: в ней последний снимок, аннотация и вся переписка
             refresh(force=True)
             last_err = None
@@ -188,36 +189,48 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 except ValueError as e:
                     last_err = str(e)
                 time.sleep(EVENTS_POLL)
-            self.reply_error(503, last_err or "не удалось собрать страницу",
-                             "агент дописывает или исправляет annotations.json — обновите страницу через пару секунд")
+            self.reply_error(
+                503,
+                last_err or "не удалось собрать страницу",
+                "агент дописывает или исправляет annotations.json — обновите страницу через пару секунд",
+            )
 
         def do_POST(self):
             # application/json с чужого сайта браузер шлёт только после preflight, а на него сервер не отвечает
             action = self.path.removeprefix(f"/{token}/")
-            if action not in ("note", "alive", "bye", "events", "open", "stop", "resolve") or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
-                return self.reply_error(404, "нет такого адреса",
-                                        "обновите страницу или откройте её заново через --open")
+            if (
+                action not in ("note", "alive", "bye", "events", "open", "stop", "resolve")
+                or self.headers.get("Content-Type", "").split(";")[0] != "application/json"
+            ):
+                return self.reply_error(
+                    404, "нет такого адреса", "обновите страницу или откройте её заново через --open"
+                )
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             except ValueError as e:
                 return self.reply_error(400, f"битый JSON запроса: {e}", "обновите страницу")
             try:
                 getattr(self, f"post_{action}")(body)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — страница получает ответ на запрос при любом сбое
                 self.reply_error(500, str(e), "закройте окно и откройте страницу заново через --open")
 
         def post_alive(self, body):
             with lock:
                 tabs[str(body.get("tab"))] = time.time()
-            self.reply(200, json.dumps({"listening": agent_listening(), "delivered": catalog.read_delivered(path)}),
-                       "application/json")
+            self.reply(
+                200,
+                json.dumps({"listening": agent_listening(), "delivered": catalog.read_delivered(path)}),
+                "application/json",
+            )
 
         def post_events(self, body):
             # Long-poll: запрос висит, пока не появится новое, и страница получает ответ агента сразу
             deadline = time.time() + EVENTS_WAIT
             while True:
                 refresh()
-                events = pending_events(path, int(body.get("cursor") or 0), str(body.get("version")), body.get("keys") or ())
+                events = pending_events(
+                    path, int(body.get("cursor") or 0), str(body.get("version")), body.get("keys") or ()
+                )
                 if events or time.time() >= deadline:
                     break
                 time.sleep(EVENTS_POLL)
@@ -254,8 +267,11 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
             deadline = time.time() + DELIVER_WAIT
             while catalog.read_delivered(path) < record["id"] and time.time() < deadline:
                 time.sleep(0.2)
-            self.reply(200, json.dumps({"id": record["id"], "delivered": catalog.read_delivered(path) >= record["id"]}),
-                       "application/json")
+            self.reply(
+                200,
+                json.dumps({"id": record["id"], "delivered": catalog.read_delivered(path) >= record["id"]}),
+                "application/json",
+            )
 
     # Фоновый процесс пишет вывод в файл блоками: без построчного сброса агент не увидит строк, пока сервер жив
     sys.stdout.reconfigure(line_buffering=True)
@@ -265,7 +281,9 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError as e:
         if e.errno == errno.EADDRINUSE:
-            raise OSError(errno.EADDRINUSE, f"порт {port} занят; укажите другой --port или запустите без него") from None
+            raise OSError(
+                errno.EADDRINUSE, f"порт {port} занят; укажите другой --port или запустите без него"
+            ) from None
         raise
     url = f"http://127.0.0.1:{srv.server_port}/{token}/"
 
@@ -289,8 +307,9 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 # poll заодно забирает код выхода закрытого окна, и зомби Chrome не остаётся
                 window_closed = bool(windows) and all(w.poll() is not None for w in windows)
                 started = max(state["started"], state["opened_at"])
-            if should_stop(time.time(), started, tabs_, state["bye_at"], agent_listening(), idle_minutes * 60,
-                           window_closed):
+            if should_stop(
+                time.time(), started, tabs_, state["bye_at"], agent_listening(), idle_minutes * 60, window_closed
+            ):
                 print("сервер остановлен: страница закрыта", flush=True)
                 srv.shutdown()
                 return
@@ -323,11 +342,24 @@ def start(path, open_browser, port, idle_minutes=30):
     Готов сервер, когда прислал READY в канал готовности, а не по строке вывода: упавший сервер закрывает
     канал без READY. Вывод сервера после старта идёт в server.log."""
     r, w = os.pipe()
-    cmd = [sys.executable, "-B", TOOL, "--serve", path, "--foreground", "--ready-fd", str(w),
-           "--port", str(port), "--idle-minutes", str(idle_minutes)] + ([] if open_browser else ["--no-open"])
+    cmd = [
+        sys.executable,
+        "-B",
+        TOOL,
+        "--serve",
+        path,
+        "--foreground",
+        "--ready-fd",
+        str(w),
+        "--port",
+        str(port),
+        "--idle-minutes",
+        str(idle_minutes),
+    ] + ([] if open_browser else ["--no-open"])
     with catalog.open_log(path) as log:
-        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                pass_fds=(w,), start_new_session=True)
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, pass_fds=(w,), start_new_session=True
+        )
     os.close(w)
     chunks, deadline = [], time.time() + START_WAIT
     with os.fdopen(r, "rb") as f:
@@ -338,7 +370,7 @@ def start(path, open_browser, port, idle_minutes=30):
             chunks.append(chunk)
     shown = b"".join(chunks).decode(errors="replace")
     if shown.endswith(READY):
-        print(shown[:-len(READY)], end="")
+        print(shown[: -len(READY)], end="")
         return OK
     if time.time() >= deadline and proc.poll() is None:
         # Срок вышел, а READY нет: сервер завис на старте. Закрытый раньше срока канал — упавший сервер, он выходит сам
@@ -457,8 +489,7 @@ def note_block(path, r, records, wait=None):
     thread = r.get("thread")
     if r.get("kind") == "reanalyze":
         # Просьба без строк и комментария: агенту хватает её названия и команды разбора
-        out_ = [f"◆ agent-diff #{r['id']} · повторный анализ",
-                "  человек просит разобрать рабочее дерево заново"]
+        out_ = [f"◆ agent-diff #{r['id']} · повторный анализ", "  человек просит разобрать рабочее дерево заново"]
         cmd = prepare_cmd(path)
         if cmd:
             out_.append(f"  разобрать заново: {cmd}")
@@ -472,8 +503,10 @@ def note_block(path, r, records, wait=None):
         found = find_question(path, thread) if question else find_comment(path, thread)
         source = catalog.questions_file(path) if question else catalog.annotations_file(path)
         if found is None:
-            out_.append(f"  обсуждение {thread} не найдено в {source}: "
-                        + ("записи о вопросе нет" if question else "комментарий убран из аннотации или его id сменился"))
+            out_.append(
+                f"  обсуждение {thread} не найдено в {source}: "
+                + ("записи о вопросе нет" if question else "комментарий убран из аннотации или его id сменился")
+            )
         else:
             out_.append(f"  твой {kind}:")
             has_id = found.get("id") is not None
@@ -493,8 +526,7 @@ def note_block(path, r, records, wait=None):
             out_.append("  твой последний ответ в ветке:")
             out_ += [f"  🤖 {line}" for line in answer_lines[:NOTE_REPLY_LINES]]
             if len(answer_lines) > NOTE_REPLY_LINES:
-                out_.append(f"  🤖 … ещё {len(answer_lines) - NOTE_REPLY_LINES} строк — "
-                            f"в {catalog.replies_file(path)}")
+                out_.append(f"  🤖 … ещё {len(answer_lines) - NOTE_REPLY_LINES} строк — в {catalog.replies_file(path)}")
     else:
         out_ = [f"◆ agent-diff #{r['id']} · {r.get('path')} {where}"]
         out_ += [f"  │ {line}" for line in lines[:NOTE_CODE_LINES]]
@@ -520,16 +552,20 @@ def next_notes(path, wait=None):
         # Под замком: прежний вызов, ещё не заметивший нового, не напечатает тот же фрагмент второй раз
         with catalog.next_lock(path):
             if not catalog.owns_wait(path, me):
-                print("ожидание перешло к новому вызову --next или --reply: этот вышел, звать заново не нужно",
-                      flush=True)
+                print(
+                    "ожидание перешло к новому вызову --next или --reply: этот вышел, звать заново не нужно", flush=True
+                )
                 return
             seen = catalog.read_delivered(path)
             records = catalog.read_notes(path)
             fresh = [r for r in records if r["id"] > seen]
             if fresh:
                 print("\n".join(note_block(path, r, records, wait) for r in fresh))
-                print(f"ждать следующих: ответ на последний фрагмент ждёт сам, а без строки «ответ — текст в stdin» — "
-                      f"{TOOL} --next {path}{wait_arg(wait)}", flush=True)
+                print(
+                    f"ждать следующих: ответ на последний фрагмент ждёт сам, а без строки «ответ — текст в stdin» — "
+                    f"{TOOL} --next {path}{wait_arg(wait)}",
+                    flush=True,
+                )
                 catalog.mark_delivered(path, fresh[-1]["id"])
                 return
         # Фрагменты уже напечатаны: последний комментарий перед закрытием страницы не теряется
@@ -568,8 +604,7 @@ def send_reply(path, note_id, text, wait=None):
     catalog.add_reply(path, note_id, text)
     if not catalog.has_url(path):
         # Тем же началом, что у next: агент узнаёт конец разбора по одной строке
-        print(f"разбор окончен: {SERVER_GONE}, ответ на #{note_id} записан — его покажет страница "
-              f"от нового --serve")
+        print(f"разбор окончен: {SERVER_GONE}, ответ на #{note_id} записан — его покажет страница от нового --serve")
         return
     print(f"ответ на #{note_id} на странице", flush=True)
     waiting = unanswered(path)
@@ -583,8 +618,9 @@ def unanswered(path):
     """Номера фрагментов, которые агент получил и которые ждут его ответа, а он ещё не ответил."""
     delivered = catalog.read_delivered(path)
     answered = {r["id"] for r in catalog.read_replies(path)}
-    return [r["id"] for r in catalog.read_notes(path)
-            if r["id"] <= delivered and wants_reply(r) and r["id"] not in answered]
+    return [
+        r["id"] for r in catalog.read_notes(path) if r["id"] <= delivered and wants_reply(r) and r["id"] not in answered
+    ]
 
 
 def open_page(path):
@@ -600,10 +636,7 @@ def open_page(path):
         # server.url от сервера, которого убили без finally, новый сервер перепишет
         code = start(path, True, 0)
         if code == OK:
-            print(f"{SERVER_GONE} и запущен заново: --next вышел вместе с ним — ждать фрагментов: "
-                  f"{TOOL} --next {path}")
+            print(f"{SERVER_GONE} и запущен заново: --next вышел вместе с ним — ждать фрагментов: {TOOL} --next {path}")
         return code
     print(f"страница: {url}" if opened else f"нет ни Chrome, ни xdg-open — откройте адрес вручную: {url}")
     return OK
-
-

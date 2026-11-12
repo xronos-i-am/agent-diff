@@ -32,10 +32,10 @@ def anchor(path, m, file, side, line):
     if f is None:
         raise ValueError(f"в диффе показанного снимка нет файла {file}; назовите путь из диффа в --path")
     if line is not None and line not in side_lines(f.get("patch") or "")[side_]:
-        raise ValueError(f"{file}:{line} ({side_}) нет в диффе показанного снимка; укажите строку из диффа "
-                         f"и сторону в --side")
-    return {"path": _name(f, side_), "side": side_,
-            "start": line, "end": line, "snapshot": shown["head"]}
+        raise ValueError(
+            f"{file}:{line} ({side_}) нет в диффе показанного снимка; укажите строку из диффа и сторону в --side"
+        )
+    return {"path": _name(f, side_), "side": side_, "start": line, "end": line, "snapshot": shown["head"]}
 
 
 def ask(path, text, file=None, side=None, line=None):
@@ -50,6 +50,8 @@ def withdraw(path, question):
     """Снимает вопрос `q:<n>`, как кнопка «✓ решено»; такого вопроса нет — ValueError."""
     known = {discussions.question_id(q["id"]) for q in catalog.read_questions(path)}
     if question not in known:
-        raise ValueError(f"нет вопроса {question} в {catalog.questions_file(path)}; номер — в выводе --ask"
-                         + (f", есть: {', '.join(sorted(known))}" if known else ""))
+        raise ValueError(
+            f"нет вопроса {question} в {catalog.questions_file(path)}; номер — в выводе --ask"
+            + (f", есть: {', '.join(sorted(known))}" if known else "")
+        )
     catalog.set_status(path, question, "resolved")

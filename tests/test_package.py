@@ -41,8 +41,12 @@ class InstalledCommand(unittest.TestCase):
         return src
 
     def test_installed_command_builds_page(self):
-        env = dict(os.environ, UV_TOOL_DIR=os.path.join(self.tmp, "tools"),
-                   UV_TOOL_BIN_DIR=os.path.join(self.tmp, "bin"), TMPDIR=os.path.join(self.tmp, "t"))
+        env = dict(
+            os.environ,
+            UV_TOOL_DIR=os.path.join(self.tmp, "tools"),
+            UV_TOOL_BIN_DIR=os.path.join(self.tmp, "bin"),
+            TMPDIR=os.path.join(self.tmp, "t"),
+        )
         os.makedirs(env["TMPDIR"])
         sh("uv", "tool", "install", "--quiet", f"git+file://{self.git_source()}", env=env)
         tool = os.path.join(env["UV_TOOL_BIN_DIR"], "agent-diff")
@@ -56,7 +60,7 @@ class InstalledCommand(unittest.TestCase):
             f.write("два\n")
 
         out = sh(tool, "--html", "--no-open", cwd=repo, env=env)
-        page = os.path.join(re.search(r"^каталог: (.+)$", out, re.M).group(1), "index.html")
+        page = os.path.join(re.search(r"^каталог: (.+)$", out, re.MULTILINE).group(1), "index.html")
         with open(page) as f:
             self.assertIn("два", f.read())
 

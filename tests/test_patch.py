@@ -11,8 +11,8 @@ from unittest import mock
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts"))
-from gitcmd import DIFF, GitError, git  # noqa: E402
-from patch import hunk_lines, numbered, parse_diff  # noqa: E402
+from gitcmd import DIFF, GitError, git
+from patch import hunk_lines, numbered, parse_diff
 
 PATCH = """diff --git a/a.py b/a.py
 index 1111111..2222222 100644
@@ -35,16 +35,27 @@ index 1111111..2222222 100644
 class HunkLines(unittest.TestCase):
     def test_numbers_follow_hunk_headers(self):
         rows = [(s, o, n) for s, o, n, _ in hunk_lines(PATCH) if s in "-+ "]
-        self.assertEqual(rows, [
-            (" ", 3, 3), ("-", 4, None), ("+", None, 4), ("+", None, 5), (" ", 5, 6), (" ", 6, 7),
-            ("-", 20, None), ("+", None, 21), ("+", None, 22),
-        ])
+        self.assertEqual(
+            rows,
+            [
+                (" ", 3, 3),
+                ("-", 4, None),
+                ("+", None, 4),
+                ("+", None, 5),
+                (" ", 5, 6),
+                (" ", 6, 7),
+                ("-", 20, None),
+                ("+", None, 21),
+                ("+", None, 22),
+            ],
+        )
 
     def test_file_header_lines_are_not_changes(self):
         # --- a/… и +++ b/… начинаются с - и +, но стоят до первого @@
         header = [t for s, _, _, t in hunk_lines(PATCH) if s == "h"]
-        self.assertEqual(header[:4], ["diff --git a/a.py b/a.py", "index 1111111..2222222 100644",
-                                      "--- a/a.py", "+++ b/a.py"])
+        self.assertEqual(
+            header[:4], ["diff --git a/a.py b/a.py", "index 1111111..2222222 100644", "--- a/a.py", "+++ b/a.py"]
+        )
 
     def test_hunk_header_without_count(self):
         # @@ -20 +21,2 @@ — одна строка в старой версии, счётчик опущен
@@ -72,12 +83,15 @@ class Numbered(unittest.TestCase):
         lines = numbered(PATCH).split("\n")
         self.assertEqual(lines[2], "--- a/a.py")
         self.assertEqual(lines[4], "@@ -3,4 +3,5 @@ def f():")
-        self.assertEqual(lines[5:9], [
-            "    3     3  keep",
-            "    4       -old",
-            "          4 +new",
-            "          5 +added",
-        ])
+        self.assertEqual(
+            lines[5:9],
+            [
+                "    3     3  keep",
+                "    4       -old",
+                "          4 +new",
+                "          5 +added",
+            ],
+        )
 
 
 class ParseDiff(unittest.TestCase):
@@ -85,11 +99,17 @@ class ParseDiff(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="agent-diff-patch-")
-        self.env = mock.patch.dict(os.environ, {
-            "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@t",
-        })
+        self.env = mock.patch.dict(
+            os.environ,
+            {
+                "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+            },
+        )
         self.env.start()
         self.repo = os.path.join(self.tmp, "repo")
         subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True)
@@ -123,10 +143,10 @@ class ParseDiff(unittest.TestCase):
         body = [f"line{n}\n" for n in range(1, 8)]
         before = "".join(["-- x\n", *body, "last\n"])
         (f,) = self.diff({"a.txt": before}, {"a.txt": "".join([*body, "LAST\n"])}, "-U0")
-        self.assertEqual([(h.old_start, h.old_count, h.new_start, h.new_count) for h in f.hunks],
-                         [(1, 1, 0, 0), (9, 1, 8, 1)])
-        self.assertEqual([(s.sign, s.old_no, s.new_no, s.text) for s in f.hunks[0].lines],
-                         [("-", 1, None, "--- x")])
+        self.assertEqual(
+            [(h.old_start, h.old_count, h.new_start, h.new_count) for h in f.hunks], [(1, 1, 0, 0), (9, 1, 8, 1)]
+        )
+        self.assertEqual([(s.sign, s.old_no, s.new_no, s.text) for s in f.hunks[0].lines], [("-", 1, None, "--- x")])
 
     def test_suppressed_blank_context_keeps_next_hunk(self):
         body = ["a\n", "\n", "b\n", *[f"line{n}\n" for n in range(9)], "c\n", "d\n", "\n", "e\n"]
@@ -135,8 +155,7 @@ class ParseDiff(unittest.TestCase):
         text = git(self.repo, "-c", "diff.suppressBlankEmpty=true", *DIFF, old, new).stdout
         (f,) = parse_diff(text)
         self.assertEqual([h.old_start for h in f.hunks], [1, 13])
-        self.assertEqual([(s.sign, s.old_no, s.new_no) for s in f.hunks[0].lines if not s.text],
-                         [(" ", 2, 2)])
+        self.assertEqual([(s.sign, s.old_no, s.new_no) for s in f.hunks[0].lines if not s.text], [(" ", 2, 2)])
 
     def test_path_with_space_has_no_tab(self):
         (f,) = self.diff({"my file.txt": "a\n"}, {"my file.txt": "b\n"})
@@ -150,8 +169,9 @@ class ParseDiff(unittest.TestCase):
     def test_octal_escapes_are_bytes_of_one_name(self):
         name = "tab\tфайл.txt"
         old, new = self.commit({name: "a\n"}), self.commit({name: "b\n"})
-        text = subprocess.run(["git", "-C", self.repo, *DIFF, old, new], capture_output=True, text=True,
-                              check=True).stdout
+        text = subprocess.run(
+            ["git", "-C", self.repo, *DIFF, old, new], capture_output=True, text=True, check=True
+        ).stdout
         self.assertIn("\\321\\204", text)
         self.assertEqual(parse_diff(text)[0].new, name)
 
@@ -172,10 +192,16 @@ class ParseDiff(unittest.TestCase):
 
     def test_no_newline_marker_does_not_end_hunk(self):
         (f,) = self.diff({"a.txt": "one\nlast"}, {"a.txt": "one\nLAST\nmore\n"})
-        self.assertEqual([(s.sign, s.old_no, s.new_no, s.text) for s in f.hunks[0].lines[:-1]], [
-            (" ", 1, 1, " one"), ("-", 2, None, "-last"), ("h", None, None, "\\ No newline at end of file"),
-            ("+", None, 2, "+LAST"), ("+", None, 3, "+more"),
-        ])
+        self.assertEqual(
+            [(s.sign, s.old_no, s.new_no, s.text) for s in f.hunks[0].lines[:-1]],
+            [
+                (" ", 1, 1, " one"),
+                ("-", 2, None, "-last"),
+                ("h", None, None, "\\ No newline at end of file"),
+                ("+", None, 2, "+LAST"),
+                ("+", None, 3, "+more"),
+            ],
+        )
 
     def test_color_is_kept_only_in_raw(self):
         old, new = self.commit({"a.txt": "a\n"}), self.commit({"a.txt": "b\n"})
@@ -192,8 +218,7 @@ class ParseDiff(unittest.TestCase):
 
     def test_two_files_stay_apart(self):
         files = self.diff({"a.txt": "a\n", "b.txt": "b\n"}, {"a.txt": "A\n", "b.txt": "B\n"})
-        self.assertEqual([(f.new, [h.old_start for h in f.hunks]) for f in files],
-                         [("a.txt", [1]), ("b.txt", [1])])
+        self.assertEqual([(f.new, [h.old_start for h in f.hunks]) for f in files], [("a.txt", [1]), ("b.txt", [1])])
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ from unittest import mock
 # __pycache__ рядом с resolve.py попал бы в установленный скилл
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts"))
-import resolve  # noqa: E402
+import resolve
 
 FAKE_CLI = """#!/bin/sh
 echo "$(basename "$0") $*" >> "$FAKE_LOG"
@@ -41,13 +41,20 @@ class Base(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp(prefix="agent-diff-test-")
-        cls.env = mock.patch.dict(os.environ, {
-            "GIT_CONFIG_GLOBAL": os.path.join(cls.tmp, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@t",
-            "FAKE_DIR": os.path.join(cls.tmp, "fake"), "FAKE_LOG": os.path.join(cls.tmp, "fake.log"),
-            "PATH": os.path.join(cls.tmp, "bin") + os.pathsep + os.environ["PATH"],
-        })
+        cls.env = mock.patch.dict(
+            os.environ,
+            {
+                "GIT_CONFIG_GLOBAL": os.path.join(cls.tmp, "gitconfig"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+                "FAKE_DIR": os.path.join(cls.tmp, "fake"),
+                "FAKE_LOG": os.path.join(cls.tmp, "fake.log"),
+                "PATH": os.path.join(cls.tmp, "bin") + os.pathsep + os.environ["PATH"],
+            },
+        )
         cls.env.start()
         os.makedirs(os.path.join(cls.tmp, "bin"))
         for name in ("gh", "glab"):
@@ -72,14 +79,20 @@ class Base(unittest.TestCase):
         cls.hub = os.path.join(cls.tmp, "hub.git")
         sh("git", "clone", "-q", "--bare", src, cls.hub)
         sh("git", "-C", cls.hub, "branch", "-D", "feature", "to-release")
-        for ref, sha in (("refs/pull/6/head", cls.feature), ("refs/merge-requests/7/head", cls.feature),
-                         ("refs/pull/8/head", cls.pr8)):
+        for ref, sha in (
+            ("refs/pull/6/head", cls.feature),
+            ("refs/merge-requests/7/head", cls.feature),
+            ("refs/pull/8/head", cls.pr8),
+        ):
             sh("git", "-C", cls.hub, "update-ref", ref, sha)
         cls.fork = os.path.join(cls.tmp, "fork.git")
         sh("git", "clone", "-q", "--bare", src, cls.fork)
         sh("git", "-C", cls.fork, "branch", "-D", "feature", "to-release")
-        for url, to in (("https://github.com/corp/app.git", cls.hub), ("git@gitlab.example.com:grp/sub/app.git", cls.hub),
-                        ("git@github.com:me/app.git", cls.fork)):
+        for url, to in (
+            ("https://github.com/corp/app.git", cls.hub),
+            ("git@gitlab.example.com:grp/sub/app.git", cls.hub),
+            ("git@github.com:me/app.git", cls.fork),
+        ):
             sh("git", "config", "--global", "--add", f"url.{to}.insteadOf", url)
 
     @classmethod
@@ -119,20 +132,34 @@ class ParseLink(unittest.TestCase):
         cases = {
             "https://github.com/corp/app/pull/6": ("pr", "github.com", "corp/app", "6"),
             "https://github.com/corp/app/pull/6/files#diff-1": ("pr", "github.com", "corp/app", "6"),
-            "https://gitlab.example.com/grp/sub/app/-/merge_requests/7/diffs?view=parallel":
-                ("mr", "gitlab.example.com", "grp/sub/app", "7"),
+            "https://gitlab.example.com/grp/sub/app/-/merge_requests/7/diffs?view=parallel": (
+                "mr",
+                "gitlab.example.com",
+                "grp/sub/app",
+                "7",
+            ),
             "https://github.com/corp/app/commit/abc1234": ("commit", "github.com", "corp/app", "abc1234"),
             "https://github.com/corp/app/pull/6/commits/abc1234def": ("commit", "github.com", "corp/app", "abc1234def"),
-            "https://gitlab.example.com/grp/sub/app/-/commit/abc1234?view=parallel":
-                ("commit", "gitlab.example.com", "grp/sub/app", "abc1234"),
+            "https://gitlab.example.com/grp/sub/app/-/commit/abc1234?view=parallel": (
+                "commit",
+                "gitlab.example.com",
+                "grp/sub/app",
+                "abc1234",
+            ),
         }
         for url, want in cases.items():
             with self.subTest(url=url):
                 self.assertEqual(resolve.parse_link(url), want)
 
     def test_not_links(self):
-        for target in ("https://github.com/corp/app/pull/6x", "https://github.com/corp/app/commit/xyz",
-                       "https://github.com/corp/app", "123", "main...feature", "origin/feature"):
+        for target in (
+            "https://github.com/corp/app/pull/6x",
+            "https://github.com/corp/app/commit/xyz",
+            "https://github.com/corp/app",
+            "123",
+            "main...feature",
+            "origin/feature",
+        ):
             with self.subTest(target=target):
                 self.assertIsNone(resolve.parse_link(target))
 
@@ -166,7 +193,7 @@ class PullRequest(Base):
         self.assertEqual(self.cli_calls(), ["gh pr view 6 -R github.com/corp/app --json baseRefName"])
 
     def test_path_case_does_not_matter(self):
-        old, head, *_ = resolve.resolve(self.work, "https://github.com/Corp/App/pull/6", None, None)
+        _old, head, *_ = resolve.resolve(self.work, "https://github.com/Corp/App/pull/6", None, None)
         self.assertEqual(head, self.feature)
 
     def test_base_comes_from_pr_target_branch(self):
@@ -204,13 +231,15 @@ class PullRequest(Base):
 
     def test_link_to_other_repository_names_it(self):
         msg = self.fails("https://github.com/other/repo/pull/1", None, None)
-        self.assertEqual(msg, "в репозитории нет remote для github.com/other/repo; "
-                              "запустите в клоне github.com/other/repo или укажите --remote")
+        self.assertEqual(
+            msg,
+            "в репозитории нет remote для github.com/other/repo; "
+            "запустите в клоне github.com/other/repo или укажите --remote",
+        )
 
     def test_number_asks_for_link(self):
         msg = self.fails("6", "upstream", None)
         self.assertEqual(msg, "номер 6 не называет репозиторий; дайте ссылку на MR или PR")
-
 
     def test_cli_runs_in_repository_not_in_current_directory(self):
         self.cli_answers("gh", {"baseRefName": "main"})
@@ -223,8 +252,8 @@ class MergeRequest(Base):
     def test_link_with_nested_groups(self):
         self.cli_answers("glab", {"target_branch": "main"})
         old, head, title = resolve.resolve(
-            self.work,
-            "https://gitlab.example.com/grp/sub/app/-/merge_requests/7/diffs", None, None)
+            self.work, "https://gitlab.example.com/grp/sub/app/-/merge_requests/7/diffs", None, None
+        )
         self.assertEqual((old, head), (self.main, self.feature))
         self.assertEqual(title, "MR !7 grp/sub/app: gl/main...refs/mr/7")
         self.assertEqual(self.cli_calls(), ["glab mr view 7 -R https://gitlab.example.com/grp/sub/app -F json"])
@@ -232,7 +261,8 @@ class MergeRequest(Base):
     def test_explicit_base_does_not_call_cli(self):
         self.cli_answers("glab", {"target_branch": "release"})
         old, *_ = resolve.resolve(
-            self.work, "https://gitlab.example.com/grp/sub/app/-/merge_requests/7", None, self.root)
+            self.work, "https://gitlab.example.com/grp/sub/app/-/merge_requests/7", None, self.root
+        )
         self.assertEqual(old, self.root)
         self.assertEqual(self.cli_calls(), [])
 
@@ -246,7 +276,9 @@ class Commit(Base):
     def test_missing_commit_is_fetched_from_remote_of_repository(self):
         # feature есть только в refs/pull/6/head хостинга: ни в ветках, ни в клоне его нет
         sh("git", "config", "uploadpack.allowAnySHA1InWant", "true", cwd=self.hub)
-        old, head, *_ = resolve.resolve(self.work, f"https://github.com/corp/app/pull/6/commits/{self.feature}", None, None)
+        old, head, *_ = resolve.resolve(
+            self.work, f"https://github.com/corp/app/pull/6/commits/{self.feature}", None, None
+        )
         self.assertEqual((old, head), (self.feature1, self.feature))
 
     def test_missing_short_hash_asks_for_full(self):
@@ -254,7 +286,9 @@ class Commit(Base):
         self.assertEqual(msg, f"нет коммита {self.feature[:7]} ни локально, ни в upstream; дайте полный хеш")
 
     def test_explicit_base(self):
-        old, head, title = resolve.resolve(self.work, f"https://github.com/corp/app/commit/{self.main}", None, self.root)
+        old, head, _title = resolve.resolve(
+            self.work, f"https://github.com/corp/app/commit/{self.main}", None, self.root
+        )
         self.assertEqual((old, head), (self.root, self.main))
 
     def test_root_commit_needs_base(self):
@@ -262,22 +296,31 @@ class Commit(Base):
         self.assertIn("нет родителя; укажите --base", msg)
 
     def test_gitlab_commit(self):
-        old, head, title = resolve.resolve(self.work, f"https://gitlab.example.com/grp/sub/app/-/commit/{self.main}", None, None)
+        old, head, title = resolve.resolve(
+            self.work, f"https://gitlab.example.com/grp/sub/app/-/commit/{self.main}", None, None
+        )
         self.assertEqual((old, head), (self.root, self.main))
         self.assertIn(" grp/sub/app: ", title)
 
 
 class Range(Base):
     def test_ranges(self):
-        self.assertEqual(resolve.resolve(self.work, f"{self.release}...{self.main}", None, None),
-                         (self.root, self.main, f"{self.release}...{self.main}"))
-        self.assertEqual(resolve.resolve(self.work, f"{self.root}..{self.main}", None, None),
-                         (self.root, self.main, f"{self.root}..{self.main}"))
+        self.assertEqual(
+            resolve.resolve(self.work, f"{self.release}...{self.main}", None, None),
+            (self.root, self.main, f"{self.release}...{self.main}"),
+        )
+        self.assertEqual(
+            resolve.resolve(self.work, f"{self.root}..{self.main}", None, None),
+            (self.root, self.main, f"{self.root}..{self.main}"),
+        )
 
     def test_branch_asks_for_link_or_range(self):
         msg = self.fails("origin/release", None, None)
-        self.assertEqual(msg, "origin/release — не ссылка и не диапазон; дайте ссылку на MR, PR или коммит, "
-                              "диапазон A...B или запустите без цели")
+        self.assertEqual(
+            msg,
+            "origin/release — не ссылка и не диапазон; дайте ссылку на MR, PR или коммит, "
+            "диапазон A...B или запустите без цели",
+        )
 
 
 def write(repo, name, text):
@@ -293,7 +336,7 @@ class WorkTree(Base):
     """Без цели: в основном чекауте клона work — незакоммиченные правки, в worktree — ещё и его коммиты."""
 
     def test_clean_checkout_has_no_changes(self):
-        old, head, title = resolve.resolve(self.work, None, None, None)
+        old, head, _title = resolve.resolve(self.work, None, None, None)
         self.assertEqual((old, head), (self.main, self.main))
 
     def test_snapshot_takes_index_unstaged_and_untracked_but_not_ignored(self):

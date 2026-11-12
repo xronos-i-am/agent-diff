@@ -45,8 +45,9 @@ def annotation(ann, was, files, d):
         groups.append({**g, "files": entries_})
     new = [i for i, f in enumerate(files) if f["category"] == "read" and i not in seen]
     if new:
-        groups.append({"title": "Без разбора", "description": "",
-                       "files": [{"file": i, "role": "read", "note": ""} for i in new]})
+        groups.append(
+            {"title": "Без разбора", "description": "", "files": [{"file": i, "role": "read", "note": ""} for i in new]}
+        )
 
     lines, comments = {}, []
     for c in ann["comments"]:

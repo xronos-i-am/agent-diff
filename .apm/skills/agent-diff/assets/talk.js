@@ -2,6 +2,7 @@
 // Источник — список обсуждений страницы (D.discussions, схема в docs/discussions.md): модуль сам добавляет в него
 // свежие фрагменты и ответы агента, и из его списка рисуются и панель, и обсуждения под строками.
 // На странице наружу виден один createTalk: путь стороны и форма выделения остаются внутри модуля
+// biome-ignore lint/correctness/noUnusedVariables: глобальное имя, его вызывает page.js в том же <script>
 const createTalk = (() => {
   const pathOf = (f, side) => (side === 'old' ? f.old || f.new : f.new || f.old);
 
@@ -33,8 +34,8 @@ const createTalk = (() => {
     const rootNote = disc => (disc.author === 'agent' || !disc.entries.length ? undefined : disc.entries[0].note);
     // Ссылка на ветку в запросе сервера: id обсуждения агента (комментарий `a:…` или вопрос `q:…`) или номер корневого фрагмента человека
     const refOf = disc => (disc.author === 'agent' ? disc.id : rootNote(disc));
-    const byRef = ref => (typeof ref === 'string' ? byId(ref)
-      : discs.find(disc => ref !== undefined && rootNote(disc) === ref));
+    const byRef = ref =>
+      typeof ref === 'string' ? byId(ref) : discs.find(disc => ref !== undefined && rootNote(disc) === ref);
     const entryByKey = key => {
       for (const disc of discs) {
         const entry = disc.entries.find(item => item.key === key);
@@ -52,15 +53,22 @@ const createTalk = (() => {
       for (const entry of disc.entries) {
         items.push({type: 'sent', state: entry.state, id: entry.note, text: entry.text, err: entry.err});
         const said = entry.note === undefined ? undefined : answers[entry.note];
-        (said || []).forEach(text => items.push({type: 'agent', text}));
+        for (const text of said || []) items.push({type: 'agent', text});
         if (entry.note !== undefined && entry.state === 'ok' && !said) items.push({type: 'wait'});
       }
       const last = items[items.length - 1];
       const spoken = items.filter(item => item.type !== 'wait');
       const lastSpoken = spoken[spoken.length - 1];
       return {
-        key: disc.key, discussion: disc.id, id: refOf(disc), author: disc.author, origin: disc.origin,
-        file: fileFor(disc), ...selectionOf(disc), lost: disc.lost, line: disc.end,
+        key: disc.key,
+        discussion: disc.id,
+        id: refOf(disc),
+        author: disc.author,
+        origin: disc.origin,
+        file: fileFor(disc),
+        ...selectionOf(disc),
+        lost: disc.lost,
+        line: disc.end,
         // Продолжать разговор не на что, пока агент не ответил; на слово агента без реплик человека ответить можно сразу
         canReply: items.length > 0 && last.type === 'agent' && disc.status !== 'resolved',
         resolved: disc.status === 'resolved',
@@ -69,8 +77,11 @@ const createTalk = (() => {
         last: lastSpoken && lastSpoken.type === 'agent' ? 'agent' : 'human',
         // Ветка ждёт ответа, чьего бы то ни было: последнее слово за человеком, и он не получил ответа, или открытый
         // вопрос агента, где последнее слово за агентом; упавшая отправка — отдельный признак
-        waiting: last !== undefined && (last.type === 'wait' || (last.type === 'sent' && WAITING.includes(last.state))
-          || (disc.origin === 'agent_question' && disc.status !== 'resolved' && last.type === 'agent')),
+        waiting:
+          last !== undefined &&
+          (last.type === 'wait' ||
+            (last.type === 'sent' && WAITING.includes(last.state)) ||
+            (disc.origin === 'agent_question' && disc.status !== 'resolved' && last.type === 'agent')),
         failed: last !== undefined && last.type === 'sent' && last.state === 'fail',
         items,
       };
@@ -85,13 +96,27 @@ const createTalk = (() => {
 
     function send(note, opts = {}) {
       const key = nextKey++;
-      const client_id = opts.copied ? undefined : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${key}`;
-      const entry = {key, note: undefined, client_id, text: note.text, state: opts.copied ? 'copied' : 'sending', err: undefined};
+      const client_id = opts.copied
+        ? undefined
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${key}`;
+      const entry = {
+        key,
+        note: undefined,
+        client_id,
+        text: note.text,
+        state: opts.copied ? 'copied' : 'sending',
+        err: undefined,
+      };
       let disc = note.thread ? byRef(note.thread) : null;
       if (!disc) {
         disc = {
-          key: nextKey++, id: undefined, author: 'human', origin: 'human_question', ...selectionOf(note),
-          lost: false, entries: [],
+          key: nextKey++,
+          id: undefined,
+          author: 'human',
+          origin: 'human_question',
+          ...selectionOf(note),
+          lost: false,
+          entries: [],
         };
         discs.push(disc);
       }
@@ -134,7 +159,8 @@ const createTalk = (() => {
     }
 
     function reply(answer, nextCursor) {
-      (answers[answer.id] = answers[answer.id] || []).push(answer.text);
+      answers[answer.id] = answers[answer.id] || [];
+      answers[answer.id].push(answer.text);
       if (nextCursor !== undefined) cur = nextCursor;
       else cur++;
       const disc = discOfNote(answer.id);
@@ -166,7 +192,10 @@ const createTalk = (() => {
         if (item.author === 'human') {
           last = item.note;
           entries.push({note: item.note, client_id: item.client_id, text: item.text});
-        } else if (last !== null) (said[last] = said[last] || []).push(item.text);
+        } else if (last !== null) {
+          said[last] = said[last] || [];
+          said[last].push(item.text);
+        }
       }
       return {entries, said};
     }
@@ -178,13 +207,22 @@ const createTalk = (() => {
       const statusChanged = [];
       for (const inc of data.discussions || []) {
         const first = inc.client_id;
-        const disc = byId(inc.id)
-          || (first && discs.find(item => item.id === undefined && item.entries[0] && item.entries[0].client_id === first))
-          || {key: nextKey++, entries: []};
+        const disc = byId(inc.id) ||
+          (first &&
+            discs.find(item => item.id === undefined && item.entries[0] && item.entries[0].client_id === first)) || {
+            key: nextKey++,
+            entries: [],
+          };
         const anchor = inc.anchor || {};
         Object.assign(disc, {
-          id: inc.id, author: inc.author, origin: inc.origin, path: orNull(anchor.path), side: orNull(anchor.side),
-          start: orNull(anchor.start), end: orNull(anchor.end), lost: !!anchor.lost,
+          id: inc.id,
+          author: inc.author,
+          origin: inc.origin,
+          path: orNull(anchor.path),
+          side: orNull(anchor.side),
+          start: orNull(anchor.start),
+          end: orNull(anchor.end),
+          lost: !!anchor.lost,
         });
         if (inc.code !== undefined) disc.code = inc.code;
         if (inc.author === 'agent') disc.text = inc.text;
@@ -193,10 +231,23 @@ const createTalk = (() => {
         const {entries, said} = incomingEntries(inc);
         const merged = entries.map(item => {
           // Номер или client_id: фрагмент, отправленный отсюда, узнаётся и до того, как POST note вернул номер
-          const known = disc.entries.find(old => (old.note !== undefined && old.note === item.note)
-            || (item.client_id && old.client_id === item.client_id));
-          if (known) { known.note = item.note; return known; }
-          return {key: nextKey++, note: item.note, client_id: item.client_id, text: item.text, state: 'late', err: undefined};
+          const known = disc.entries.find(
+            old =>
+              (old.note !== undefined && old.note === item.note) ||
+              (item.client_id && old.client_id === item.client_id),
+          );
+          if (known) {
+            known.note = item.note;
+            return known;
+          }
+          return {
+            key: nextKey++,
+            note: item.note,
+            client_id: item.client_id,
+            text: item.text,
+            state: 'late',
+            err: undefined,
+          };
         });
         disc.entries = [...merged, ...disc.entries.filter(old => !merged.includes(old))];
         // Ответы только дописываются: событие могло принести ответ позже, чем собраны эти данные
@@ -216,16 +267,23 @@ const createTalk = (() => {
     const fileThreads = file => threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) === file));
     const outOfDiff = () => threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) < 0));
     const general = () => threadsOf(discs.filter(disc => disc.path === null));
-    const thinking = () => discs.flatMap(disc => disc.entries)
-      .filter(entry => entry.note !== undefined && entry.state === 'ok' && !answers[entry.note]).map(entry => entry.note);
+    const thinking = () =>
+      discs
+        .flatMap(disc => disc.entries)
+        .filter(entry => entry.note !== undefined && entry.state === 'ok' && !answers[entry.note])
+        .map(entry => entry.note);
     const hasLate = () => discs.some(disc => disc.entries.some(entry => entry.state === 'late'));
     const cursor = () => cur;
 
     // Шапка файла и потерявшие строку — раньше остальных, остальные — по номеру строки; равные номера — как пришли
-    const lineOrder = list => list
-      .map((item, at) => [item, at])
-      .sort(([a, i], [b, j]) => (a.start === null ? -Infinity : a.start) - (b.start === null ? -Infinity : b.start) || i - j)
-      .map(([item]) => item);
+    const lineOrder = list =>
+      list
+        .map((item, at) => [item, at])
+        .sort(
+          ([a, i], [b, j]) =>
+            (a.start === null ? -Infinity : a.start) - (b.start === null ? -Infinity : b.start) || i - j,
+        )
+        .map(([item]) => item);
 
     // Список панели: «Общие», файлы в заданном порядке чтения, «Вне диффа»; пустые группы не попадают.
     // order — номера файлов в порядке чтения, файлы вне него идут следом
@@ -255,8 +313,23 @@ const createTalk = (() => {
     }
 
     return {
-      select, send, sent, fail, deliver, reply, setStatus, place, thread, fileThreads, outOfDiff, general, listing, counts,
-      thinking, hasLate, cursor,
+      select,
+      send,
+      sent,
+      fail,
+      deliver,
+      reply,
+      setStatus,
+      place,
+      thread,
+      fileThreads,
+      outOfDiff,
+      general,
+      listing,
+      counts,
+      thinking,
+      hasLate,
+      cursor,
     };
   }
 

@@ -14,11 +14,16 @@ OLD_MOVED, NEW_MOVED = "35", "36"
 # Заголовок каждой категории — в CATEGORY страницы: файл с ключом не оттуда пропал бы со страницы молча
 CATEGORIES = ("renamed", "copied", "whitespace", "formatting", "moved", "deleted", "binary", "read")
 MOVED_COLORS = [
-    "color.diff.oldMoved=magenta", "color.diff.oldMovedAlternative=magenta",
-    "color.diff.newMoved=cyan", "color.diff.newMovedAlternative=cyan",
-    "color.diff.old=red", "color.diff.new=green",
-    "color.diff.frag=normal", "color.diff.meta=normal",
-    "color.diff.func=normal", "color.diff.context=normal",
+    "color.diff.oldMoved=magenta",
+    "color.diff.oldMovedAlternative=magenta",
+    "color.diff.newMoved=cyan",
+    "color.diff.newMovedAlternative=cyan",
+    "color.diff.old=red",
+    "color.diff.new=green",
+    "color.diff.frag=normal",
+    "color.diff.meta=normal",
+    "color.diff.func=normal",
+    "color.diff.context=normal",
 ]
 
 
@@ -102,9 +107,18 @@ def entries(root, old, head, renames):
 def moved_lines(root, old, head, renames):
     """Строки, которые git пометил как перенесённые, с файлом и номером строки."""
     args = [a for c in MOVED_COLORS for a in ("-c", c)]
-    text = git(root, *args, *DIFF, "--color=always", "--color-moved=blocks",
-               "--color-moved-ws=allow-indentation-change", "--ws-error-highlight=none",
-               f"-M{renames}%", old, head).stdout
+    text = git(
+        root,
+        *args,
+        *DIFF,
+        "--color=always",
+        "--color-moved=blocks",
+        "--color-moved-ws=allow-indentation-change",
+        "--ws-error-highlight=none",
+        f"-M{renames}%",
+        old,
+        head,
+    ).stdout
     olds, news = [], []
     for file in parse_diff(text, color=True):
         for hunk in file.hunks:
@@ -154,15 +168,18 @@ def blocks(olds, news, min_lines):
                 continue
             if n >= min_lines:
                 src = old_runs[r]
-                pairs.append((src[j][0], src[j][1], src[j + n - 1][1],
-                              run[i][0], run[i][1], run[i + n - 1][1], n))
+                pairs.append((src[j][0], src[j][1], src[j + n - 1][1], run[i][0], run[i][1], run[i + n - 1][1], n))
             i += n
     return pairs
 
 
 def whitespace_only(root, e, old, head):
-    return git(root, *DIFF, "--quiet", "-w", "--ignore-blank-lines",
-               f"{old}:{e.old}", f"{head}:{e.new}", check=False).returncode == 0
+    return (
+        git(
+            root, *DIFF, "--quiet", "-w", "--ignore-blank-lines", f"{old}:{e.old}", f"{head}:{e.new}", check=False
+        ).returncode
+        == 0
+    )
 
 
 def formatting_only(root, e, old, head, tmp):
@@ -172,7 +189,7 @@ def formatting_only(root, e, old, head, tmp):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:
             f.write(git(root, "cat-file", "blob", f"{rev}:{name}", text=False).stdout)
-    r = subprocess.run(["difft", "--check-only", "--exit-code", a, b], capture_output=True)
+    r = subprocess.run(["difft", "--check-only", "--exit-code", a, b], capture_output=True, check=False)
     return r.returncode == 0
 
 

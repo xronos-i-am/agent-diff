@@ -26,7 +26,7 @@ def decode(data):
 
 
 def git(root, *args, check=True, text=True, env=None):
-    r = subprocess.run([*GIT, "-C", root, *args], capture_output=True, env=env)
+    r = subprocess.run([*GIT, "-C", root, *args], capture_output=True, env=env, check=False)
     if check and r.returncode != 0:
         raise GitError(f"git {' '.join(args)}\n{decode(r.stderr).strip()}")
     if text:

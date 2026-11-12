@@ -3,6 +3,7 @@
 import html
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -12,20 +13,33 @@ import live
 from patch import side_lines
 
 PAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "assets", "page.html")
-HUNKS = os.path.join(os.path.dirname(PAGE), "hunks.js")
-TALK = os.path.join(os.path.dirname(PAGE), "talk.js")
+# Код страницы лежит отдельными файлами, чтобы его видели линтеры, и встаёт в шаблон вместо заглушки
+EMBEDDED = {
+    name: os.path.join(os.path.dirname(PAGE), file)
+    for name, file in (("HUNKS", "hunks.js"), ("TALK", "talk.js"), ("PAGE_JS", "page.js"), ("PAGE_CSS", "page.css"))
+}
 # Свой профиль — свой процесс Chrome: окно уже запущенного Chrome флаги размера пропускает
-CHROME_PROFILE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "agent-diff", "chrome")
+CHROME_PROFILE = os.path.join(
+    os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "agent-diff", "chrome"
+)
 # Окну страницы из Chrome нужен только показ страницы и микрофон, которого флаги не касаются.
 # Новый профиль без этих флагов встречает приветствием, вопросом о браузере по умолчанию и паролем
 # связки ключей и выбором поисковика, предлагает перевод, после закрытия убийством процесса — восстановить
 # страницы, а в фоне ставит расширения и ходит в сеть
 CHROME_FLAGS = [
-    "--no-first-run", "--no-default-browser-check", "--password-store=basic",
-    "--disable-search-engine-choice-screen", "--hide-crash-restore-bubble",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--password-store=basic",
+    "--disable-search-engine-choice-screen",
+    "--hide-crash-restore-bubble",
     "--disable-features=Translate,MediaRouter,OptimizationHints",
-    "--disable-extensions", "--disable-default-apps", "--disable-sync", "--disable-component-update",
-    "--disable-background-networking", "--disable-client-side-phishing-detection", "--no-pings",
+    "--disable-extensions",
+    "--disable-default-apps",
+    "--disable-sync",
+    "--disable-component-update",
+    "--disable-background-networking",
+    "--disable-client-side-phishing-detection",
+    "--no-pings",
     "--start-maximized",
 ]
 
@@ -54,8 +68,12 @@ def check_annotations(path, ann):
     if not isinstance(comments, list):
         raise ValueError(f"{name}: comments — не список; {hint}")
     for i, c in enumerate(comments):
-        if (not isinstance(c, dict) or not isinstance(c.get("path"), (str, type(None)))
-                or not isinstance(c.get("line"), (int, type(None))) or isinstance(c.get("line"), bool)):
+        if (
+            not isinstance(c, dict)
+            or not isinstance(c.get("path"), (str, type(None)))
+            or not isinstance(c.get("line"), (int, type(None)))
+            or isinstance(c.get("line"), bool)
+        ):
             raise ValueError(f"{name}: comments[{i}] (запись #{i + 1}) — не объект комментария; {hint}")
         cid = c.get("id")
         # С ~ начинается запасной ключ комментария без id: явный id с ним совпал бы
@@ -82,9 +100,17 @@ def load_annotations(path, files):
 
     reading = [i for i, f in enumerate(files) if f["category"] == "read"]
     if ann is None:
-        return {"summary": "", "comments": [],
-                "groups": [{"title": "Читать", "description": "", "files": [
-                    {"file": i, "role": "read", "note": ""} for i in reading]}]}, warnings
+        return {
+            "summary": "",
+            "comments": [],
+            "groups": [
+                {
+                    "title": "Читать",
+                    "description": "",
+                    "files": [{"file": i, "role": "read", "note": ""} for i in reading],
+                }
+            ],
+        }, warnings
 
     seen, groups = set(), []
     for g in ann.get("groups", []):
@@ -101,10 +127,16 @@ def load_annotations(path, files):
         groups.append({"title": g.get("title", ""), "description": g.get("description", ""), "files": entries_})
     lost = [i for i in reading if i not in seen]
     if lost:
-        warnings.append(f"файлы «читать» без группы ({len(lost)}): "
-                        + ", ".join(files[i]["new"] or files[i]["old"] for i in lost))
-        groups.append({"title": "Без группы", "description": "Агент не отнёс эти файлы ни к одной группе.",
-                       "files": [{"file": i, "role": "read", "note": ""} for i in lost]})
+        warnings.append(
+            f"файлы «читать» без группы ({len(lost)}): " + ", ".join(files[i]["new"] or files[i]["old"] for i in lost)
+        )
+        groups.append(
+            {
+                "title": "Без группы",
+                "description": "Агент не отнёс эти файлы ни к одной группе.",
+                "files": [{"file": i, "role": "read", "note": ""} for i in lost],
+            }
+        )
 
     lines = {}
     comments = []
@@ -155,8 +187,9 @@ def page_data(path):
     data["version"] = version
     data["replies"] = catalog.read_replies(path)
     questions = live.carry_notes(catalog.read_questions(path), m, cur)
-    data["discussions"] = discussions.collect(data["ann"], data["files"], data["notes"], data["replies"],
-                                              catalog.read_resolved(path), questions)
+    data["discussions"] = discussions.collect(
+        data["ann"], data["files"], data["notes"], data["replies"], catalog.read_resolved(path), questions
+    )
     data["delivered"] = catalog.read_delivered(path)
     return data, warnings
 
@@ -166,13 +199,13 @@ def build_page(path):
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     with open(PAGE) as f:
         template = f.read()
-    with open(HUNKS) as f:
-        hunks = f.read()
-    with open(TALK) as f:
-        talk = f.read()
-    # Логика встаёт раньше данных: дифф самой страницы несёт __HUNKS__ и __TALK__ в тексте патча
-    page = template.replace("__HUNKS__", hunks).replace("__TALK__", talk)
-    return page.replace("__TITLE__", html.escape(data["title"])).replace("__DATA__", payload), warnings
+    parts = {"TITLE": html.escape(data["title"]), "DATA": payload}
+    for name, file in EMBEDDED.items():
+        with open(file) as f:
+            parts[name] = f.read()
+    # Один проход по шаблону: дифф самой страницы и заголовок MR несут заглушки в тексте, и вставленное
+    # повторно не разбирается
+    return re.sub(r"__([A-Z_]+?)__", lambda m: parts.get(m.group(1), m.group(0)), template), warnings
 
 
 def window_cmd(url):

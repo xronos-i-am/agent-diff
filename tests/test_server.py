@@ -15,14 +15,27 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from typing import ClassVar
 
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
-import catalog  # noqa: E402
-from server import (DELIVER_WAIT, EVENTS_WAIT, LISTEN_TTL, NO_AGENT_IDLE, TAB_TTL, WINDOW_IDLE,  # noqa: E402
-                    listening, next_notes, pending_events, should_stop, unanswered, wait_agent)
+import catalog
+from server import (
+    DELIVER_WAIT,
+    EVENTS_WAIT,
+    LISTEN_TTL,
+    NO_AGENT_IDLE,
+    TAB_TTL,
+    WINDOW_IDLE,
+    listening,
+    next_notes,
+    pending_events,
+    should_stop,
+    unanswered,
+    wait_agent,
+)
 
 NOW = 1_000_000.0
 TOOL = os.path.abspath(os.path.join(SCRIPTS, "agent-diff"))
@@ -149,8 +162,17 @@ class PendingEventsTest(unittest.TestCase):
 
     def test_known_files_come_as_keys(self):
         with open(os.path.join(self.dir, "map.json"), "w") as f:
-            json.dump({"title": "t", "head": "h", "files": [
-                {"status": "M", "old": n, "new": n, "category": "read", "patch": "", "key": n} for n in ("a", "b")]}, f)
+            json.dump(
+                {
+                    "title": "t",
+                    "head": "h",
+                    "files": [
+                        {"status": "M", "old": n, "new": n, "category": "read", "patch": "", "key": n}
+                        for n in ("a", "b")
+                    ],
+                },
+                f,
+            )
         first = pending_events(self.dir, 0, "0")["data"]["files"]
         self.assertEqual([f["new"] for f in first], ["a", "b"])
         again = pending_events(self.dir, 0, "0", [first[0]["key"]])["data"]["files"]
@@ -164,7 +186,7 @@ class PendingEventsTest(unittest.TestCase):
 class ExchangeTest(unittest.TestCase):
     """Настоящие --serve, --next и --reply: фрагмент доходит, ответ ждёт следующих, --next выходит вслед за сервером."""
 
-    NOTE = {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x = 1", "text": "зачем?"}
+    NOTE: ClassVar[dict] = {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x = 1", "text": "зачем?"}
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -178,8 +200,12 @@ class ExchangeTest(unittest.TestCase):
             f.write(f'#!/bin/sh\nprintf "%s\\n" "$@" > {self.chrome_args}\n')
         os.chmod(chrome, 0o755)
         env = self.env = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"]}
-        self.server = subprocess.Popen([sys.executable, "-B", TOOL, "--serve", self.dir, "--foreground", "--no-open"],
-                                       stdout=subprocess.PIPE, text=True, env=env)
+        self.server = subprocess.Popen(
+            [sys.executable, "-B", TOOL, "--serve", self.dir, "--foreground", "--no-open"],
+            stdout=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
         line = self.server.stdout.readline()
         self.assertTrue(line.startswith("страница: "), line)
         self.url = line.split(" ", 1)[1].strip()
@@ -197,8 +223,13 @@ class ExchangeTest(unittest.TestCase):
         shutil.rmtree(self.bin)
 
     def tool(self, *args):
-        p = subprocess.Popen([sys.executable, "-B", TOOL, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True)
+        p = subprocess.Popen(
+            [sys.executable, "-B", TOOL, *args],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
         self.procs.append(p)
         return p
 
@@ -210,16 +241,14 @@ class ExchangeTest(unittest.TestCase):
         return p
 
     def post(self, action, body):
-        req = urllib.request.Request(self.url + action, json.dumps(body).encode(),
-                                     {"Content-Type": "application/json"})
+        req = urllib.request.Request(self.url + action, json.dumps(body).encode(), {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=max(DELIVER_WAIT, EVENTS_WAIT) + 5) as r:
             return json.load(r)
 
     def queue(self, *notes):
         """Фрагменты, пришедшие, пока агент не ждал: сервер дописал их в feedback.jsonl."""
         with open(os.path.join(self.dir, "feedback.jsonl"), "a") as f:
-            for n in notes:
-                f.write(json.dumps(n, ensure_ascii=False) + "\n")
+            f.writelines(json.dumps(n, ensure_ascii=False) + "\n" for n in notes)
 
     def test_output_contract(self):
         # Вывод --next читает агент: смена формата блока ломает разбор молча
@@ -227,14 +256,22 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(self.post("note", self.NOTE), {"id": 1, "delivered": True})
         out, _ = nxt.communicate(timeout=5)
         self.assertEqual(nxt.returncode, 0)
-        self.assertEqual(out, "\n".join([
-            "◆ agent-diff #1 · a.py new:3",
-            "  │ x = 1",
-            "  комментарий: зачем?",
-            f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1",
-            f"ждать следующих: ответ на последний фрагмент ждёт сам, а без строки «ответ — текст в stdin» — "
-            f"{TOOL} --next {self.dir}",
-        ]) + "\n")
+        self.assertEqual(
+            out,
+            "\n".join(
+                [
+                    "◆ agent-diff #1 · a.py new:3",
+                    "  │ x = 1",
+                    "  комментарий: зачем?",
+                    f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1",
+                    (
+                        f"ждать следующих: ответ на последний фрагмент ждёт сам, а без строки «ответ — текст в stdin» — "
+                        f"{TOOL} --next {self.dir}"
+                    ),
+                ]
+            )
+            + "\n",
+        )
         self.assertEqual(self.post("alive", {"tab": "t1"}), {"listening": True, "delivered": 1})
 
     def test_queued_fragments_come_in_one_batch(self):
@@ -270,7 +307,9 @@ class ExchangeTest(unittest.TestCase):
         first = self.next_()
         second = self.next_()
         out, _ = first.communicate(timeout=5)
-        self.assertEqual(out, "ожидание перешло к новому вызову --next или --reply: этот вышел, звать заново не нужно\n")
+        self.assertEqual(
+            out, "ожидание перешло к новому вызову --next или --reply: этот вышел, звать заново не нужно\n"
+        )
         self.assertEqual(self.post("note", self.NOTE), {"id": 1, "delivered": True})
         out, _ = second.communicate(timeout=5)
         self.assertTrue(out.startswith("◆ agent-diff #1 · a.py new:3\n"), out)
@@ -298,7 +337,9 @@ class ExchangeTest(unittest.TestCase):
 
         first = self.tool("--reply", self.dir, "1")
         out, _ = first.communicate("потому что", timeout=5)
-        self.assertEqual(out, "ответ на #1 на странице\nждут ответа: #2 — ответ на последний ждёт следующих фрагментов\n")
+        self.assertEqual(
+            out, "ответ на #1 на странице\nждут ответа: #2 — ответ на последний ждёт следующих фрагментов\n"
+        )
 
         started = time.time()
         last = self.tool("--reply", self.dir, "2")
@@ -335,8 +376,11 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(ev["data"]["version"], catalog.data_version(self.dir))
 
     def test_resolve_endpoint_refuses_bad_status(self):
-        req = urllib.request.Request(self.url + "resolve", json.dumps({"id": "h:1", "status": "done"}).encode(),
-                                     {"Content-Type": "application/json"})
+        req = urllib.request.Request(
+            self.url + "resolve",
+            json.dumps({"id": "h:1", "status": "done"}).encode(),
+            {"Content-Type": "application/json"},
+        )
         with self.assertRaises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(e.exception.code, 400)
@@ -358,8 +402,9 @@ class ExchangeTest(unittest.TestCase):
 
     def test_reply_to_agent_comment_names_comment_by_id(self):
         self.annotate({"id": "port", "file": 0, "side": "new", "line": 3, "text": "порт сменился\nс 8080 на 8000"})
-        self.queue({"id": 1, "path": "a.py", "side": "new", "start": 3, "end": 3, "text": "а клиенты?",
-                    "thread": "a:port"})
+        self.queue(
+            {"id": 1, "path": "a.py", "side": "new", "start": 3, "end": 3, "text": "а клиенты?", "thread": "a:port"}
+        )
         out, _ = self.tool("--next", self.dir).communicate(timeout=5)
         block = out.split("◆ agent-diff #1")[1]
         self.assertTrue(block.startswith(" · ответ на комментарий a:port · a.py new:3\n"), block)
@@ -425,8 +470,9 @@ class ExchangeTest(unittest.TestCase):
 
     def test_reply_to_missing_agent_comment_says_so(self):
         self.annotate({"id": "other", "file": 0, "side": "new", "line": 1, "text": "чужой"})
-        self.queue({"id": 1, "path": "a.py", "side": "new", "start": 3, "end": 3, "text": "а клиенты?",
-                    "thread": "a:port"})
+        self.queue(
+            {"id": 1, "path": "a.py", "side": "new", "start": 3, "end": 3, "text": "а клиенты?", "thread": "a:port"}
+        )
         out, _ = self.tool("--next", self.dir).communicate(timeout=5)
         self.assertIn("обсуждение a:port не найдено в", out)
         self.assertNotIn("чужой", out)
@@ -450,8 +496,17 @@ class ExchangeTest(unittest.TestCase):
         # Файл фрагмента удалён между снимками: onto.note обнулил строки, а ответ в его ветке пришёл с start: null
         self.queue({"id": 1, **self.NOTE})
         catalog.add_reply(self.dir, 1, "ответ")
-        self.queue({"id": 2, **self.NOTE, "start": None, "end": None, "text": "а теперь?", "thread": 1,
-                    "snapshot": "0123456789abcdef"})
+        self.queue(
+            {
+                "id": 2,
+                **self.NOTE,
+                "start": None,
+                "end": None,
+                "text": "а теперь?",
+                "thread": 1,
+                "snapshot": "0123456789abcdef",
+            }
+        )
 
         out, _ = self.tool("--next", self.dir).communicate(timeout=5)
         thread_block = out.split("◆ agent-diff #2")[1]
@@ -463,42 +518,73 @@ class ExchangeTest(unittest.TestCase):
         out, _ = self.tool("--next", self.dir).communicate(timeout=5)
         self.assertIn("◆ agent-diff #1 · a.py new:3 · снимок 0123456789\n", out)
         # Просьба без комментария: строки ответа у неё нет, следом идёт строка ожидания
-        self.assertIn("◆ agent-diff #2 · повторный анализ\n  человек просит разобрать рабочее дерево заново\nждать", out)
+        self.assertIn(
+            "◆ agent-diff #2 · повторный анализ\n  человек просит разобрать рабочее дерево заново\nждать", out
+        )
 
     def test_reanalysis_prints_prepare_command(self):
         # Аргументы первого --prepare агент восстанавливал бы по памяти: блок называет команду сам,
         # из параметров, которыми сервер снимает рабочее дерево
         root = os.path.join(self.dir, "мой репо")
         with open(os.path.join(self.dir, "map.json"), "w") as f:
-            json.dump({"title": "t", "files": [], "live": {
-                "root": root, "remote": "upstream", "base": "dev", "renames": 50, "min_lines": 5}}, f)
+            json.dump(
+                {
+                    "title": "t",
+                    "files": [],
+                    "live": {"root": root, "remote": "upstream", "base": "dev", "renames": 50, "min_lines": 5},
+                },
+                f,
+            )
         self.queue({"id": 1, "kind": "reanalyze"})
         out, _ = self.tool("--next", self.dir).communicate(timeout=5)
-        self.assertEqual(out.split("\nждать")[0], "\n".join([
-            "◆ agent-diff #1 · повторный анализ",
-            "  человек просит разобрать рабочее дерево заново",
-            f"  разобрать заново: cd '{root}' && {TOOL} --base dev --remote upstream -M 50 --min-lines 5"
-            f" --prepare {self.dir}",
-        ]))
+        self.assertEqual(
+            out.split("\nждать")[0],
+            "\n".join(
+                [
+                    "◆ agent-diff #1 · повторный анализ",
+                    "  человек просит разобрать рабочее дерево заново",
+                    (
+                        f"  разобрать заново: cd '{root}' && {TOOL} --base dev --remote upstream -M 50 --min-lines 5"
+                        f" --prepare {self.dir}"
+                    ),
+                ]
+            ),
+        )
 
     def test_reanalysis_command_skips_default_base_and_remote(self):
         with open(os.path.join(self.dir, "map.json"), "w") as f:
-            json.dump({"title": "t", "files": [], "live": {
-                "root": "/r", "remote": None, "base": None, "renames": 30, "min_lines": 3}}, f)
+            json.dump(
+                {
+                    "title": "t",
+                    "files": [],
+                    "live": {"root": "/r", "remote": None, "base": None, "renames": 30, "min_lines": 3},
+                },
+                f,
+            )
         self.queue({"id": 1, "kind": "reanalyze"})
         out, _ = self.tool("--next", self.dir).communicate(timeout=5)
         self.assertIn(f"  разобрать заново: cd /r && {TOOL} -M 30 --min-lines 3 --prepare {self.dir}\n", out)
 
     def test_reply_to_unknown_fragment_fails(self):
-        r = subprocess.run([sys.executable, "-B", TOOL, "--reply", self.dir, "7"], input="ответ",
-                           capture_output=True, text=True)
+        r = subprocess.run(
+            [sys.executable, "-B", TOOL, "--reply", self.dir, "7"],
+            input="ответ",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         self.assertEqual(r.returncode, 4)
         self.assertEqual(r.stderr.strip(), "agent-diff: нет фрагмента #7; проверьте номер в выводе --next")
 
     def test_reply_without_number_or_text_fails_with_usage_code(self):
         for num, body in (("abc", "ответ"), ("1", "   ")):
-            r = subprocess.run([sys.executable, "-B", TOOL, "--reply", self.dir, num], input=body,
-                               capture_output=True, text=True)
+            r = subprocess.run(
+                [sys.executable, "-B", TOOL, "--reply", self.dir, num],
+                input=body,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
             self.assertEqual(r.returncode, 2)
             self.assertTrue(r.stderr.startswith("agent-diff: нужны номер фрагмента и текст ответа в stdin"), r.stderr)
 
@@ -512,7 +598,9 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(out, "разбор окончен: страница закрыта\n")
 
     def test_open_asks_server_for_window(self):
-        r = subprocess.run([sys.executable, "-B", TOOL, "--open", self.dir], capture_output=True, text=True)
+        r = subprocess.run(
+            [sys.executable, "-B", TOOL, "--open", self.dir], capture_output=True, text=True, check=False
+        )
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), f"страница: {self.url}")
         deadline = time.time() + 5
@@ -524,13 +612,24 @@ class ExchangeTest(unittest.TestCase):
     def test_open_after_server_stopped_restarts_it(self):
         self.server.send_signal(signal.SIGTERM)
         self.server.wait(timeout=5)
-        r = subprocess.run([sys.executable, "-B", TOOL, "--open", self.dir], capture_output=True, text=True,
-                           env=self.env, timeout=30)
+        r = subprocess.run(
+            [sys.executable, "-B", TOOL, "--open", self.dir],
+            capture_output=True,
+            text=True,
+            env=self.env,
+            timeout=30,
+            check=False,
+        )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("страница: http://127.0.0.1:", r.stdout)
-        self.assertIn(f"сервер страницы погас и запущен заново: --next вышел вместе с ним — ждать фрагментов: "
-                      f"{TOOL} --next {self.dir}", r.stdout)
-        r = subprocess.run([sys.executable, "-B", TOOL, "--stop", self.dir], capture_output=True, text=True)
+        self.assertIn(
+            f"сервер страницы погас и запущен заново: --next вышел вместе с ним — ждать фрагментов: "
+            f"{TOOL} --next {self.dir}",
+            r.stdout,
+        )
+        r = subprocess.run(
+            [sys.executable, "-B", TOOL, "--stop", self.dir], capture_output=True, text=True, check=False
+        )
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_post_without_token_is_rejected(self):
@@ -574,11 +673,13 @@ class StartTest(unittest.TestCase):
         self.tool = os.path.join(SCRIPTS, "agent-diff")
 
     def tearDown(self):
-        subprocess.run([sys.executable, "-B", self.tool, "--stop", self.dir], capture_output=True)
+        subprocess.run([sys.executable, "-B", self.tool, "--stop", self.dir], capture_output=True, check=False)
         shutil.rmtree(self.dir)
 
     def run_tool(self, *args):
-        return subprocess.run([sys.executable, "-B", self.tool, *args], capture_output=True, text=True, timeout=30)
+        return subprocess.run(
+            [sys.executable, "-B", self.tool, *args], capture_output=True, text=True, timeout=30, check=False
+        )
 
     def test_serve_returns_when_listening_and_stop_shuts_it(self):
         catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
@@ -600,6 +701,7 @@ class StartTest(unittest.TestCase):
 
     def test_serve_fails_on_busy_port(self):
         import socket
+
         catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("127.0.0.1", 0))
@@ -612,8 +714,16 @@ class StartTest(unittest.TestCase):
 
     def old_catalog(self):
         """Каталог разметки версии, которая ещё не писала key и fresh в файлы разбора."""
-        catalog.write_analysis(self.dir, {"title": "t", "head": "h", "files": [
-            {"status": "M", "old": "a", "new": "a", "category": "read", "patch": ""}]}, "", "")
+        catalog.write_analysis(
+            self.dir,
+            {
+                "title": "t",
+                "head": "h",
+                "files": [{"status": "M", "old": "a", "new": "a", "category": "read", "patch": ""}],
+            },
+            "",
+            "",
+        )
 
     def test_render_refuses_old_catalog(self):
         self.old_catalog()
@@ -625,9 +735,11 @@ class StartTest(unittest.TestCase):
         self.old_catalog()
         r = self.run_tool("--serve", self.dir, "--no-open")
         self.assertEqual(r.returncode, 4)
-        self.assertEqual(r.stderr.strip(),
-                         "agent-diff: каталог разметки старой версии — запустите --prepare заново\n"
-                         f"лог: {catalog.log_file(self.dir)}")
+        self.assertEqual(
+            r.stderr.strip(),
+            "agent-diff: каталог разметки старой версии — запустите --prepare заново\n"
+            f"лог: {catalog.log_file(self.dir)}",
+        )
         self.assertFalse(catalog.has_url(self.dir))
 
     def test_stop_clears_url_of_killed_server(self):

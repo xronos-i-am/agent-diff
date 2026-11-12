@@ -352,6 +352,48 @@ class ExchangeTest(unittest.TestCase):
         self.assertNotIn("решено", out)
         self.assertEqual(unanswered(self.dir), [1])
 
+    def annotate(self, *comments):
+        with open(os.path.join(self.dir, "annotations.json"), "w") as f:
+            json.dump({"summary": "s", "comments": list(comments)}, f)
+
+    def test_reply_to_agent_comment_names_comment_by_id(self):
+        self.annotate({"id": "port", "file": 0, "side": "new", "line": 3, "text": "порт сменился\nс 8080 на 8000"})
+        self.queue({"id": 1, "path": "a.py", "side": "new", "start": 3, "end": 3, "text": "а клиенты?",
+                    "thread": "a:port"})
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        block = out.split("◆ agent-diff #1")[1]
+        self.assertTrue(block.startswith(" · ответ на комментарий a:port · a.py new:3\n"), block)
+        self.assertIn("  твой комментарий:\n  🤖 порт сменился\n  🤖 с 8080 на 8000\n", block)
+        self.assertIn("комментарий: а клиенты?", block)
+        self.assertNotIn("твой последний ответ", block)
+
+    def test_reply_to_agent_comment_shows_last_answer_and_no_none(self):
+        self.annotate({"id": "port", "file": 0, "side": "new", "line": 3, "text": "порт"})
+        self.queue({"id": 1, "text": "а клиенты?", "thread": "a:port"})
+        catalog.add_reply(self.dir, 1, "из окружения")
+        self.queue({"id": 2, "text": "точно?", "thread": "a:port"})
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        block = out.split("◆ agent-diff #2")[1]
+        self.assertTrue(block.startswith(" · ответ на комментарий a:port\n"), block)
+        self.assertIn("  твой последний ответ в ветке:\n  🤖 из окружения", block)
+        self.assertNotIn("None", out)
+
+    def test_reply_to_agent_comment_old_side_and_long_text(self):
+        self.annotate({"id": "gone", "file": 0, "side": "old", "line": 2, "text": "\n".join(f"s{i}" for i in range(8))})
+        self.queue({"id": 1, "path": "a.py", "side": "old", "start": 2, "end": 2, "text": "?", "thread": "a:gone"})
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        self.assertIn("ответ на комментарий a:gone · a.py old:2\n", out)
+        self.assertIn("  🤖 s4\n  🤖 … ещё 3 строк — ", out)
+
+    def test_reply_to_missing_agent_comment_says_so(self):
+        self.annotate({"id": "other", "file": 0, "side": "new", "line": 1, "text": "чужой"})
+        self.queue({"id": 1, "path": "a.py", "side": "new", "start": 3, "end": 3, "text": "а клиенты?",
+                    "thread": "a:port"})
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        self.assertIn("обсуждение a:port не найдено в", out)
+        self.assertNotIn("чужой", out)
+        self.assertIn("комментарий: а клиенты?", out)
+
     def test_thread_reply_shows_last_agent_answer_instead_of_code(self):
         self.queue({"id": 1, **self.NOTE})
         catalog.add_reply(self.dir, 1, "старый ответ")

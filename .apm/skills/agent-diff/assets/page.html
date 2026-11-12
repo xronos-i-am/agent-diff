@@ -633,7 +633,8 @@ function threadItems(t) {
   }
   // Отвечают на ответ агента: пока его нет, продолжать разговор не на что
   const acts = [];
-  if (SERVED && t.canReply) acts.push(`<button class="reply-btn" data-thread="${t.key}">↩ ответить</button>`);
+  // Комментарию агента отвечают и на статической странице: кнопка копирует ссылку на обсуждение
+  if ((SERVED || t.origin === 'annotation') && t.canReply) acts.push(`<button class="reply-btn" data-thread="${t.key}">↩ ответить</button>`);
   // Обсуждению без id сервер ещё не знает: отметить его решённым можно, когда он ответит
   if (t.discussion !== undefined) acts.push(`<button class="resolve-btn" data-thread="${t.key}">✓ решено</button>`);
   if (acts.length) items[items.length - 1][1] += `<div>${acts.join(' ')}</div>`;
@@ -765,6 +766,7 @@ function pick() {
 
 // У фрагмента удалённого файла строк нет: остаются путь и сторона
 function where(p) {
+  if (p.path === null || p.path === undefined) return 'без строки';
   return `${p.path} ${p.side}` + (p.start === null ? '' : `:${p.start}${p.end !== p.start ? '–' + p.end : ''}`);
 }
 
@@ -879,7 +881,7 @@ document.addEventListener('mouseup', e => {
 
 function openAsk(left, top, title) {
   ask.querySelector('.where').textContent = title;
-  ask.querySelector('pre').textContent = picked.code;
+  ask.querySelector('pre').textContent = picked.context !== undefined ? picked.context : picked.code;
   ask.querySelector('[data-a=send]').textContent = SERVED ? 'Отправить агенту' : 'Скопировать для агента';
   ask.style.left = `${Math.min(left, window.scrollX + document.documentElement.clientWidth - 580)}px`;
   ask.style.top = `${top}px`;
@@ -947,9 +949,17 @@ document.addEventListener('click', e => {
 document.addEventListener('click', e => {
   const b = e.target.closest('button.reply-btn');
   if (!b || ask.style.display === 'block') return;
-  if (agentOff) { showToast(agentOff); return; }
+  if (SERVED && agentOff) { showToast(agentOff); return; }
   const t = talk.thread(+b.dataset.thread);
   picked = {...talk.select(t), thread: t.id, rows: []};
+  // Комментарий агента показывается человеку как контекст, а в данные ответа не копируется:
+  // агент находит его по id обсуждения
+  if (t.origin === 'annotation') {
+    picked.code = undefined;
+    picked.context = t.text;
+    openAsk(e.pageX, e.pageY + 8, `ответ на комментарий ${t.id} · ${where(picked)}`);
+    return;
+  }
   openAsk(e.pageX, e.pageY + 8, `ответ в ветке #${t.id} · ${where(picked)}`);
 });
 
@@ -957,7 +967,13 @@ async function send() {
   const text = ask.querySelector('textarea').value.trim();
   if (!picked || !text || (SERVED && agentOff)) return;
   const p = picked;
-  if (!SERVED) {
+  if (!SERVED && p.context !== undefined) {
+    // Ссылка на обсуждение вместо цитаты: каталог данных — каталог страницы, id — после «a:»
+    const dir = decodeURIComponent(location.pathname.replace(/\/[^/]*$/, '')) || '.';
+    if (!await copyText(`agent-diff: ${dir} · обсуждение #${p.thread.replace(/^a:/, '')}\n${text}`)) {
+      showToast('Буфер обмена недоступен: ответ не скопирован');
+    } else showToast('Ссылка на обсуждение с ответом в буфере обмена');
+  } else if (!SERVED) {
     const lang = (p.path.split('.').pop() || '');
     const md = `${where(p)}\n\`\`\`${lang}\n${p.code}\n\`\`\`\n${text}`;
     if (!await copyText(md)) showToast('Буфер обмена недоступен: фрагмент не скопирован');

@@ -202,7 +202,7 @@ test('комментарий агента и ответ человека в од
     {type: 'agent', text: 'по задаче'},
   ]);
   assert.deepEqual([x.author, x.id, x.replies, x.last, x.waiting, x.canReply], ['agent', 'a:x', 2, 'agent', false, true]);
-  assert.deepEqual([y.author, y.replies, y.canReply, y.waiting], ['agent', 0, false, false]);
+  assert.deepEqual([y.author, y.replies, y.canReply, y.waiting], ['agent', 0, true, false]);
 
   // Повторный анализ оставил только y
   talk.place({files: [{old: 'a.py', new: 'a.py'}], delivered: 1, discussions: [agent('y', 'a.py', null, 'про файл')]});
@@ -315,4 +315,21 @@ test('send отдаёт payload для сервера: выделение, те�
   const talk = createTalk({files: FILES});
   const {payload, client_id} = talk.send({path: 'a.py', side: 'new', start: 1, end: 2, code: 'c', text: 'вопрос', rows: [1]});
   assert.deepEqual(payload, {path: 'a.py', side: 'new', start: 1, end: 2, code: 'c', text: 'вопрос', thread: null, client_id});
+});
+
+test('ответ на комментарий агента без реплик встаёт веткой под него', () => {
+  const talk = createTalk({files: FILES, discussions: [agent('x', 'a.py', 3, 'сменилось'), agent('g', null, null, 'общее')]});
+  const [x] = talk.fileThreads(0);
+  assert.equal(x.canReply, true);
+  assert.equal(talk.general()[0].canReply, true);
+
+  const sent = talk.send({...talk.select(x), text: 'почему?', thread: x.id});
+  assert.equal(sent.rootKey, x.key);
+  assert.equal(sent.payload.thread, 'a:x');
+  assert.equal(sent.payload.code, undefined);
+  assert.equal(talk.thread(x.key).canReply, false);
+  talk.sent(sent.key, {id: 1, delivered: true});
+  talk.reply({id: 1, text: 'по задаче'}, 1);
+  assert.deepEqual(talk.thread(x.key).items.map(i => i.type), ['agent', 'sent', 'agent']);
+  assert.equal(talk.thread(x.key).canReply, true);
 });

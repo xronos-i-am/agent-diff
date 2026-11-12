@@ -18,6 +18,7 @@ import urllib.error
 import urllib.request
 
 import catalog
+import discussions
 import live
 from gitcmd import DATA, ENV, OK, USAGE
 from page import build_page, open_window, page_data, window_cmd
@@ -415,13 +416,35 @@ def prepare_cmd(path):
     return f"cd {shlex.quote(cfg['root'])} && {shlex.join(args)}"
 
 
+def find_comment(path, thread):
+    """Комментарий аннотации по id обсуждения `a:<id>` или None: аннотации нет, её дописывают или id в ней нет."""
+    try:
+        ann = catalog.read_annotations(path)
+    except ValueError:
+        return None
+    for c in (ann or {}).get("comments", []):
+        if f"a:{discussions.comment_id(c)}" == thread:
+            return c
+    return None
+
+
+def quoted(text, source):
+    """Строки текста агента для блока: первые NOTE_REPLY_LINES, а об остальном — где их прочесть."""
+    lines = text.split("\n")
+    out = [f"  🤖 {line}" for line in lines[:NOTE_REPLY_LINES]]
+    if len(lines) > NOTE_REPLY_LINES:
+        out.append(f"  🤖 … ещё {len(lines) - NOTE_REPLY_LINES} строк — {source}")
+    return out
+
+
 def note_block(path, r, records, wait=None):
     """Блок `◆ agent-diff #N` фрагмента r для агента; records — все фрагменты каталога, для веток;
     wait — --wait, с которым ждёт команда ответа."""
     lines = (r.get("code") or "").split("\n")
-    where = str(r.get("side"))
+    # Обсуждение без якоря — без стороны и строк: слова None в заголовке нет
+    where = "" if r.get("side") is None else str(r["side"])
     # У фрагмента без строк — файл удалён между снимками — только сторона, как where на странице
-    if r.get("start") is not None:
+    if r.get("start") is not None and where:
         where += f":{r['start']}" + (f"–{r.get('end')}" if r.get("end") != r["start"] else "")
     # Правые строки фрагмента — на снимке, который показывала страница: после правок он новее
     # разобранного, а левые всегда на базе разбора
@@ -434,6 +457,23 @@ def note_block(path, r, records, wait=None):
         cmd = prepare_cmd(path)
         if cmd:
             out_.append(f"  разобрать заново: {cmd}")
+    elif isinstance(thread, str):
+        # Ответ на комментарий агента: сам комментарий — в annotations.json по id, а не копией в записи фрагмента
+        anchor = " ".join(x for x in (r.get("path"), where) if x)
+        out_ = [f"◆ agent-diff #{r['id']} · ответ на комментарий {thread}" + (f" · {anchor}" if anchor else "")]
+        found = find_comment(path, thread)
+        if found is None:
+            out_.append(f"  обсуждение {thread} не найдено в {catalog.annotations_file(path)}: "
+                        f"комментарий убран из аннотации или его id сменился")
+        else:
+            out_.append("  твой комментарий:")
+            out_ += quoted(found["text"], f"в {catalog.annotations_file(path)}, id {found['id']}" if found.get("id") else
+                           f"в {catalog.annotations_file(path)}")
+        ids = {x["id"] for x in records if x.get("thread") == thread}
+        answer = last_reply(catalog.read_replies(path), ids - {r["id"]})
+        if answer:
+            out_.append("  твой последний ответ в ветке:")
+            out_ += quoted(answer, f"в {catalog.replies_file(path)}")
     elif thread:
         # Код ветки агент уже видел в её первом фрагменте: вместо кода — его последний ответ в ветке
         ids = {x["id"] for x in records if x["id"] == thread or x.get("thread") == thread}

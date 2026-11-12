@@ -61,8 +61,8 @@ const createTalk = (() => {
       return {
         key: disc.key, discussion: disc.id, id: refOf(disc), author: disc.author, origin: disc.origin,
         file: fileFor(disc), ...selectionOf(disc), lost: disc.lost, line: disc.end,
-        // Продолжать разговор не на что, пока агент не ответил; ответ на слово агента без реплик человека не предлагается
-        canReply: items.length > 0 && last.type === 'agent' && disc.entries.length > 0 && disc.status !== 'resolved',
+        // Продолжать разговор не на что, пока агент не ответил; на слово агента без реплик человека ответить можно сразу
+        canReply: items.length > 0 && last.type === 'agent' && disc.status !== 'resolved',
         resolved: disc.status === 'resolved',
         text: spoken.length ? spoken[0].text : '',
         replies: Math.max(spoken.length - 1, 0),

@@ -21,37 +21,37 @@ test('переходы состояний: copied без сервера, sending
   const talk = createTalk({files: FILES});
 
   const copied = talk.send({path: 'a.py', side: 'new', start: 3, end: 5, code: 'x', text: 'в буфер'}, {copied: true});
-  assert.deepEqual(talk.thread(copied.key).items, [
+  assert.deepEqual(talk.thread(copied.rootKey).items, [
     {type: 'sent', state: 'copied', id: undefined, text: 'в буфер', err: undefined},
   ]);
 
   const first = talk.send({path: 'a.py', side: 'new', start: 10, end: 12, code: 'y', text: 'вопрос'});
   assert.ok(first.client_id);
-  assert.equal(talk.thread(first.key).line, 12);
-  assert.deepEqual(talk.thread(first.key).items, [
+  assert.equal(talk.thread(first.rootKey).line, 12);
+  assert.deepEqual(talk.thread(first.rootKey).items, [
     {type: 'sent', state: 'sending', id: undefined, text: 'вопрос', err: undefined},
   ]);
   assert.deepEqual(talk.thinking(), []);
   assert.equal(talk.hasLate(), false);
 
-  assert.equal(talk.sent(first.key, {id: 1, delivered: false}), first.key);
+  assert.equal(talk.sent(first.key, {id: 1, delivered: false}), first.rootKey);
   assert.equal(talk.hasLate(), true);
   assert.deepEqual(talk.thinking(), []);
-  assert.deepEqual(talk.thread(first.key).items, [
+  assert.deepEqual(talk.thread(first.rootKey).items, [
     {type: 'sent', state: 'late', id: 1, text: 'вопрос', err: undefined},
   ]);
 
-  assert.deepEqual(talk.deliver(1), [first.key]);
+  assert.deepEqual(talk.deliver(1), [first.rootKey]);
   assert.equal(talk.hasLate(), false);
   assert.deepEqual(talk.thinking(), [1]);
-  assert.deepEqual(talk.thread(first.key).items, [
+  assert.deepEqual(talk.thread(first.rootKey).items, [
     {type: 'sent', state: 'ok', id: 1, text: 'вопрос', err: undefined},
     {type: 'wait'},
   ]);
 
   const bad = talk.send({path: 'a.py', side: 'new', start: 1, end: 1, code: 'z', text: 'упадёт'});
-  assert.equal(talk.fail(bad.key, 'сервер недоступен'), bad.key);
-  assert.deepEqual(talk.thread(bad.key).items, [
+  assert.equal(talk.fail(bad.key, 'сервер недоступен'), bad.rootKey);
+  assert.deepEqual(talk.thread(bad.rootKey).items, [
     {type: 'sent', state: 'fail', id: undefined, text: 'упадёт', err: 'сервер недоступен'},
   ]);
 });
@@ -64,26 +64,26 @@ test('ветка и ответ агента раньше номера фрагм
   assert.equal(talk.reply({id: 1, text: 'ответ 1'}, 1), null);
   assert.equal(talk.cursor(), 1);
 
-  assert.equal(talk.sent(root.key, {id: 1, delivered: true}), root.key);
+  assert.equal(talk.sent(root.key, {id: 1, delivered: true}), root.rootKey);
   assert.deepEqual(talk.thinking(), []);
-  assert.equal(talk.thread(root.key).canReply, true);
-  assert.deepEqual(talk.thread(root.key).items, [
+  assert.equal(talk.thread(root.rootKey).canReply, true);
+  assert.deepEqual(talk.thread(root.rootKey).items, [
     {type: 'sent', state: 'ok', id: 1, text: 'первый', err: undefined},
     {type: 'agent', text: 'ответ 1'},
   ]);
 
   // Продолжение в той же ветке: ключ перерисовки — корень ветки, кнопка ответа пропадает до нового ответа агента
   const follow = talk.send({path: 'a.py', side: 'new', start: 3, end: 3, code: 'x', text: 'второй', thread: 1});
-  assert.equal(follow.rootKey, root.key);
-  assert.equal(talk.thread(root.key).canReply, false);
-  assert.equal(talk.sent(follow.key, {id: 2, delivered: true}), root.key);
+  assert.equal(follow.rootKey, root.rootKey);
+  assert.equal(talk.thread(root.rootKey).canReply, false);
+  assert.equal(talk.sent(follow.key, {id: 2, delivered: true}), root.rootKey);
   assert.deepEqual(talk.thinking(), [2]);
 
-  assert.equal(talk.reply({id: 2, text: 'ответ 2'}, 2), root.key);
+  assert.equal(talk.reply({id: 2, text: 'ответ 2'}, 2), root.rootKey);
   assert.equal(talk.cursor(), 2);
   assert.deepEqual(talk.thinking(), []);
-  assert.equal(talk.thread(root.key).canReply, true);
-  assert.deepEqual(talk.thread(root.key).items, [
+  assert.equal(talk.thread(root.rootKey).canReply, true);
+  assert.deepEqual(talk.thread(root.rootKey).items, [
     {type: 'sent', state: 'ok', id: 1, text: 'первый', err: undefined},
     {type: 'agent', text: 'ответ 1'},
     {type: 'sent', state: 'ok', id: 2, text: 'второй', err: undefined},
@@ -91,14 +91,22 @@ test('ветка и ответ агента раньше номера фрагм
   ]);
 });
 
+const human = (id, path, start, end, text, extra = {}) => ({
+  id: `h:${id}`, author: 'human', origin: 'human_question', text, replies: [], status: 'open',
+  anchor: {path, side: 'new', start, end, lost: false}, ...extra,
+});
+const agent = (id, path, start, text, extra = {}) => ({
+  id: `a:${id}`, author: 'agent', origin: 'annotation', text, replies: [], status: 'open',
+  anchor: {path, side: 'new', start, end: start, lost: false}, ...extra,
+});
+
 test('начальная загрузка, фрагменты вне диффа и смена пути при переносе на новый снимок', () => {
   const talk = createTalk({
     files: [{old: 'a.py', new: 'a.py'}],
     delivered: 1,
-    notes: [
-      {id: 1, path: 'a.py', side: 'new', start: 4, end: 6, code: 'c', text: 'в диффе'},
-      {id: 2, path: 'gone.py', side: 'new', start: 1, end: 1, code: 'g', text: 'ушёл'},
-      {id: 3, kind: 'reanalyze'},
+    discussions: [
+      human(1, 'a.py', 4, 6, 'в диффе', {code: 'c', replies: [{author: 'agent', text: 'ответ'}]}),
+      human(2, 'gone.py', 1, 1, 'ушёл', {code: 'g'}),
     ],
     replies: [{id: 1, text: 'ответ'}],
   });
@@ -109,7 +117,9 @@ test('начальная загрузка, фрагменты вне диффа 
   assert.equal(inFile.length, 1);
   assert.equal(inFile[0].id, 1);
   assert.equal(inFile[0].line, 6);
+  assert.equal(inFile[0].code, 'c');
   assert.equal(inFile[0].items[0].state, 'ok');
+  assert.deepEqual(inFile[0].items[1], {type: 'agent', text: 'ответ'});
   assert.equal(out.length, 1);
   assert.equal(out[0].id, 2);
   assert.equal(out[0].path, 'gone.py');
@@ -121,23 +131,23 @@ test('начальная загрузка, фрагменты вне диффа 
   const deliveredKeys = talk.place({
     files: [{old: 'gone.py', new: 'gone.py'}],
     delivered: 2,
-    notes: [
-      {id: 1, path: 'a.py', side: 'new', start: null, end: null, code: 'c', text: 'в диффе'},
-      {id: 2, path: 'gone.py', side: 'new', start: 1, end: 1, code: 'g', text: 'ушёл'},
+    discussions: [
+      human(1, 'a.py', null, null, 'в диффе'),
+      human(2, 'gone.py', 1, 1, 'ушёл'),
     ],
   });
   assert.deepEqual(deliveredKeys, [key2]);
   assert.deepEqual(talk.fileThreads(0).map(t => t.key), [key2]);
   assert.deepEqual(talk.outOfDiff().map(t => [t.key, t.start, t.line]), [[key1, null, null]]);
   assert.equal(talk.thread(key2).items[0].state, 'ok');
+  // Ответ, уже полученный страницей, новые данные без него не стирают
+  assert.deepEqual(talk.thread(key1).items.map(item => item.type), ['sent', 'agent']);
 
   // Переименование и сдвиг строк на новом снимке обновляют путь и строки корня ветки
   talk.place({
     files: [{old: 'gone.py', new: 'renamed.py'}],
     delivered: 2,
-    notes: [
-      {id: 2, path: 'renamed.py', side: 'new', start: 10, end: 12, code: 'g', text: 'ушёл'},
-    ],
+    discussions: [human(2, 'renamed.py', 10, 12, 'ушёл')],
   });
   const moved = talk.thread(key2);
   assert.equal(moved.file, 0);
@@ -155,27 +165,91 @@ test('гонка с новым снимком: фрагмент без id узн
   talk.place({
     files: [{old: 'a.py', new: 'a.py'}],
     delivered: 0,
-    notes: [
-      {id: 1, path: 'a.py', side: 'new', start: 2, end: 2, code: 'y = 2', text: 'без client_id'},
-      {id: 2, client_id: sent1.client_id, path: 'a.py', side: 'new', start: 8, end: 8, code: 'x = 1', text: 'почему?'},
+    discussions: [
+      human(1, 'a.py', 2, 2, 'без client_id'),
+      human(2, 'a.py', 8, 8, 'почему?', {client_id: sent1.client_id}),
     ],
   });
 
   const threads = talk.fileThreads(0);
   assert.equal(threads.length, 2);
-  const mine = talk.thread(sent1.key);
+  const mine = talk.thread(sent1.rootKey);
   assert.equal(mine.line, 8);
   assert.equal(mine.start, 8);
 
   // Когда POST note возвращается, тот же фрагмент переходит в ok без дубля
-  assert.equal(talk.sent(sent1.key, {id: 2, delivered: true}), sent1.key);
+  assert.equal(talk.sent(sent1.key, {id: 2, delivered: true}), sent1.rootKey);
   assert.equal(talk.fileThreads(0).length, 2);
-  assert.equal(talk.thread(sent1.key).id, 2);
-  assert.equal(talk.thread(sent1.key).items[0].state, 'ok');
+  assert.equal(talk.thread(sent1.rootKey).id, 2);
+  assert.equal(talk.thread(sent1.rootKey).items[0].state, 'ok');
 });
 
+test('комментарий агента и ответ человека в одной ветке; повторный анализ убирает ушедший комментарий', () => {
+  const talk = createTalk({
+    files: [{old: 'a.py', new: 'a.py'}],
+    delivered: 1,
+    discussions: [
+      agent('x', 'a.py', 3, 'сменилось значение', {replies: [
+        {author: 'human', text: 'почему?', note: 1}, {author: 'agent', text: 'по задаче'}]}),
+      agent('y', 'a.py', null, 'про файл'),
+    ],
+    replies: [{id: 1, text: 'по задаче'}],
+  });
+  const [x, y] = talk.fileThreads(0);
+  assert.deepEqual(x.items, [
+    {type: 'agent', text: 'сменилось значение'},
+    {type: 'sent', state: 'ok', id: 1, text: 'почему?', err: undefined},
+    {type: 'agent', text: 'по задаче'},
+  ]);
+  assert.deepEqual([x.author, x.id, x.replies, x.last, x.waiting, x.canReply], ['agent', 'a:x', 2, 'agent', false, true]);
+  assert.deepEqual([y.author, y.replies, y.canReply, y.waiting], ['agent', 0, false, false]);
 
+  // Повторный анализ оставил только y
+  talk.place({files: [{old: 'a.py', new: 'a.py'}], delivered: 1, discussions: [agent('y', 'a.py', null, 'про файл')]});
+  assert.deepEqual(talk.fileThreads(0).map(t => t.discussion), ['a:y']);
+  assert.equal(talk.counts().total, 1);
+});
 
+test('панель: порядок групп и обсуждений, ⏳ и ✗, счётчики', () => {
+  const files = [{old: 'a.py', new: 'a.py'}, {old: 'b.py', new: 'b.py'}, {old: 'c.py', new: 'c.py'}];
+  const talk = createTalk({
+    files,
+    delivered: 5,
+    discussions: [
+      human(1, 'gone.py', 1, 1, 'вне диффа'),
+      human(2, null, null, null, 'общий'),
+      agent('late', 'b.py', 9, 'поздно'),
+      agent('head', 'b.py', null, 'шапка'),
+      agent('lost', 'b.py', null, 'потеряна', {anchor: {path: 'b.py', side: 'new', start: null, end: null, lost: true}}),
+      agent('early', 'b.py', 2, 'рано'),
+      agent('c', 'c.py', 1, 'в c'),
+      human(3, 'a.py', 7, 8, 'вопрос', {replies: [{author: 'agent', text: 'ответ'}, {author: 'human', text: 'ещё', note: 4}]}),
+    ],
+  });
+  // Порядок чтения: c раньше a, b
+  const groups = talk.listing([2, 0, 1]);
+  assert.deepEqual(groups.map(g => [g.kind, g.file]), [
+    ['general', undefined], ['file', 2], ['file', 0], ['file', 1], ['out', undefined]]);
+  assert.deepEqual(groups[3].threads.map(t => t.discussion), ['a:head', 'a:lost', 'a:early', 'a:late']);
+  assert.equal(groups[0].threads[0].text, 'общий');
+
+  const asked = groups[2].threads[0];
+  assert.deepEqual([asked.waiting, asked.replies, asked.last], [true, 2, 'human']);
+  // ⏳ — в скольких последнее слово за человеком: общий вопрос, вопрос вне диффа и вопрос в a.py
+  assert.deepEqual(talk.counts(), {total: 8, waiting: 3});
+
+  const bad = talk.send({path: 'a.py', side: 'new', start: 1, end: 1, code: 'x', text: 'упадёт'});
+  talk.fail(bad.key, 'нет сервера');
+  const failed = talk.thread(bad.rootKey);
+  assert.deepEqual([failed.failed, failed.waiting], [true, false]);
+  assert.deepEqual(talk.counts(), {total: 9, waiting: 3});
+});
+
+test('listing: файл вне порядка чтения не теряется', () => {
+  const talk = createTalk({files: [{old: 'a.py', new: 'a.py'}, {old: 'b.py', new: 'b.py'}],
+    discussions: [human(1, 'a.py', 1, 1, 'q'), human(2, 'b.py', 1, 1, 'q')]});
+  assert.deepEqual(talk.listing([1]).map(g => g.file), [1, 0]);
+});
 
 test('selectionOf берёт только выделение: путь, сторону, диапазон и код', () => {
   assert.deepEqual(
@@ -189,8 +263,8 @@ test('select: из индекса файла и стороны выводит п
   const span = {side: 'old', start: 3, end: 4, code: 'x'};
   assert.deepEqual(talk.select({file: 0, ...span}), {file: 0, path: 'old.py', ...span});
   assert.deepEqual(talk.select({file: 1, ...span, side: 'new'}), {file: 1, path: 'del.py', ...span, side: 'new'});
-  const {key} = talk.send({path: 'old.py', ...span, text: 'q'});
-  const again = talk.select(talk.thread(key));
+  const {rootKey} = talk.send({path: 'old.py', ...span, text: 'q'});
+  const again = talk.select(talk.thread(rootKey));
   assert.deepEqual(again, {file: 0, path: 'old.py', ...span});
 });
 

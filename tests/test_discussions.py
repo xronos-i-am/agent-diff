@@ -55,7 +55,7 @@ class Discussions(unittest.TestCase):
              "text": "сменилось значение", "replies": [], "status": "open"},
             {"id": "h:1", "author": "human", "origin": "human_question",
              "anchor": {"path": "a.py", "side": "new", "start": 2, "end": 3, "lost": False},
-             "text": "зачем?", "replies": [
+             "text": "зачем?", "code": "B\nC", "replies": [
                  {"author": "agent", "text": "по задаче"},
                  {"author": "human", "text": "а тесты?", "note": 2},
                  {"author": "agent", "text": "есть"}],

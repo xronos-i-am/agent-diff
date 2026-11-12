@@ -24,7 +24,9 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg);
        font: 16px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; }
-main { max-width: 1800px; margin: 0 auto; padding: 16px; }
+/* Тулбар — над раскладкой: панель обсуждений встаёт под него, а не рядом */
+#layout { display: flex; align-items: flex-start; }
+main { flex: 1; min-width: 0; max-width: 1800px; margin: 0 auto; padding: 16px; }
 h1 { font-size: 23px; margin: 0 0 4px; }
 h2 { font-size: 19px; margin: 32px 0 4px; padding-top: 8px; border-top: 1px solid var(--line); }
 .meta, .muted { color: var(--muted); }
@@ -32,13 +34,15 @@ h2 { font-size: 19px; margin: 32px 0 4px; padding-top: 8px; border-top: 1px soli
 .box { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 12px 0; }
 .box h3 { font-size: 16px; margin: 0 0 4px; }
 .box ul, .box ol { margin: 0; padding-left: 20px; }
-.toolbar { position: sticky; top: 0; z-index: 20; background: var(--bg); padding: 8px 0;
+.toolbar { position: sticky; top: 0; z-index: 20; background: var(--bg); padding: 8px 16px;
            border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 button { font: inherit; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px;
          background: var(--panel); color: var(--fg); cursor: pointer; }
 a { color: var(--accent); text-decoration: none; }
 pre.card { overflow-x: auto; font-size: 14px; }
 details.file { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; }
+/* Переход к файлу и блокам не прячет их под закреплённым тулбаром */
+details.file, #out, #general { scroll-margin-top: calc(var(--bar-h, 48px) + 8px); }
 details.file > summary { cursor: pointer; padding: 6px 10px; background: var(--panel); border-radius: 6px;
                          display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 details.file[open] > summary { border-bottom: 1px solid var(--line); border-radius: 6px 6px 0 0; }
@@ -116,12 +120,46 @@ button:disabled { opacity: .5; cursor: not-allowed; }
                 border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
 #ask .actions { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 #ask .hint { margin-left: auto; font-size: 14px; color: var(--muted); }
+/* Панель обсуждений: слева под тулбаром, своя прокрутка; на узком экране выезжает поверх диффа */
+#panel { flex: none; width: 340px; position: sticky; top: var(--bar-h, 48px); height: calc(100vh - var(--bar-h, 48px));
+         display: flex; flex-direction: column; background: var(--bg); border-right: 1px solid var(--line); z-index: 15; }
+#panel[hidden] { display: none; }
+.ptabs { display: flex; align-items: center; gap: 4px; padding: 4px 8px 0; border-bottom: 1px solid var(--line); }
+.ptab { border: 0; border-bottom: 2px solid var(--accent); border-radius: 0; background: transparent; font-weight: 600; }
+.pclose { margin-left: auto; border: 0; background: transparent; }
+.plist { flex: 1; overflow-y: auto; padding-bottom: 12px; }
+.pgroup h4 { margin: 10px 12px 2px; font: 600 13px/1.4 ui-monospace, monospace; color: var(--muted); white-space: nowrap;
+             overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.pitem { display: block; width: 100%; text-align: left; border: 0; border-left: 3px solid transparent; border-radius: 0;
+         padding: 4px 12px; background: transparent; font-size: 14px; line-height: 1.4; }
+.pitem:hover { background: var(--panel); }
+.pitem.cur { border-left-color: var(--accent); background: var(--sent); }
+.pl1 { display: flex; gap: 6px; align-items: baseline; }
+.pwhere { flex: none; font-family: ui-monospace, monospace; color: var(--muted); }
+.ptext { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pmeta { display: block; padding-left: 1.7em; font-size: 13px; color: var(--muted); }
+.pempty { padding: 12px; }
+@media (max-width: 1279px) {
+  #panel { position: fixed; left: 0; top: var(--bar-h, 48px); bottom: 0; height: auto; width: min(360px, 90vw);
+           z-index: 25; box-shadow: 4px 0 16px rgba(0, 0, 0, .3); }
+}
+/* Вспышка блока обсуждения вне строки диффа: у строки диффа своя — tr.jump */
+.flash { outline: 2px solid var(--accent); outline-offset: 1px; }
+.flash .cmt-file { background: var(--sent); }
 #toast { position: fixed; bottom: 16px; right: 16px; z-index: 40; display: none; background: var(--panel);
          border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
 </style>
 </head>
 <body>
+<div id="barhost"></div>
+<div id="layout">
+<aside id="panel" hidden aria-label="Обсуждения">
+<div class="ptabs" role="tablist"><button class="ptab" role="tab" aria-selected="true">Обсуждения</button>
+<button class="pclose" data-a="close-panel" title="Закрыть (Esc)" aria-label="закрыть панель">✕</button></div>
+<div class="plist"></div>
+</aside>
 <main id="app"></main>
+</div>
 <button id="ask-btn">💬 агенту</button>
 <div id="ask"><div class="where"></div><pre></pre>
 <textarea placeholder="Комментарий к фрагменту"></textarea>
@@ -136,9 +174,10 @@ const ic = x => `<span class="ic">${x}</span>`;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const fmt = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 const label = f => f.old && f.new && f.old !== f.new ? `${f.old} → ${f.new}` : (f.new || f.old);
-// Ключ блока меняется вместе с файлом или его частью аннотации: блок с прежним ключом перерисовка переносит как есть
+// Ключ блока меняется вместе с файлом или комментариями агента к нему: блок с прежним ключом перерисовка переносит как есть.
+// Ветки человека в ключ не входят: они рисуются сразу и обновляются по ключу ветки
 const blockKey = (i, role, note) => D.files[i].key + JSON.stringify([role, note,
-  A.comments.filter(c => c.file === i).map(c => [c.side, c.line, c.text])]);
+  talk.fileThreads(i).filter(t => t.author === 'agent').map(t => [t.discussion, t.side, t.line, t.text])]);
 // Номер файла блока — из его id: перерисовка переносит блок под новым номером
 const fileOf = d => +d.id.slice(1);
 
@@ -183,9 +222,10 @@ function fileBlock(i, role, note, open) {
   // Галочка — то же, что свёрнутый файл: отметить файл значит свернуть его
   const box = d.querySelector('.viewed-box input');
   box.addEventListener('change', () => { d.open = !box.checked; });
-  const general = A.comments.filter(c => c.file === i && c.line === null);
+  // Обсуждения шапки и потерявшие строку стоят над диффом файла
+  const header = talk.fileThreads(i).filter(t => t.line === null);
   const fc = d.querySelector('.file-cmts');
-  if (general.length) fc.innerHTML = general.map(c => `<div class="cmt-file">${ic('🤖')} ${fmt(c.text)}</div>`).join('');
+  if (header.length) fc.innerHTML = header.map(boxThread).join('');
   else fc.remove();
   const draw = () => { if (!d.dataset.drawn) { d.dataset.drawn = '1'; drawDiff(fileOf(d), d.querySelector('.diff')); } };
   // Переход к перенесённому блоку рисует файл сразу: событие toggle приходит позже, чем нужна прокрутка
@@ -294,6 +334,7 @@ function alignRows(el) {
 // Ширина колонки меняется вместе с окном, а у свёрнутого файла строки не измерить: выравнивание — заново
 let alignQueued = false;
 addEventListener('resize', () => {
+  setBarHeight();
   if (alignQueued) return;
   alignQueued = true;
   requestAnimationFrame(() => {
@@ -364,24 +405,18 @@ function decorate(i, el) {
                            'mv-link', true);
     }
   });
-  // С конца: вставка после той же строки иначе перевернула бы порядок комментариев
-  const own = A.comments.filter(c => c.file === i && c.line !== null).reverse();
-  for (const c of own) {
-    const rows = c.side === 'old' ? L : R;
-    const idx = rows.findIndex(tr => num(tr) === c.line);
-    if (idx < 0) continue;
-    const [mine, other] = c.side === 'old' ? [L[idx], R[idx]] : [R[idx], L[idx]];
-    addRow(mine, other, `${ic('🤖')} ${fmt(c.text)}`, 'agent');
-  }
-  // Отметки отправленных фрагментов: перерисовка после раскрытия строк иначе их сотрёт
+  // Комментарии агента и ветки человека — одни обсуждения: каждое встаёт под своей строкой.
+  // Перерисовка после раскрытия строк иначе сотрёт отметки
   let lost = '';
   for (const t of talk.fileThreads(i)) {
+    // У шапки файла своё место — над диффом, его рисует fileBlock
+    if (t.line === null) continue;
     const rows = t.side === 'old' ? L : R;
-    const idx = t.line === null ? -1 : rows.findIndex(tr => num(tr) === t.line);
+    const idx = rows.findIndex(tr => num(tr) === t.line);
     if (idx >= 0) drawThread(t, below(rows[idx]), below((t.side === 'old' ? R : L)[idx]));
     // Строку из раскрытого контекста после перезагрузки не видно, а удалённой правкой строки нет вовсе:
     // ветка встаёт над диффом файла
-    else lost += lostThread(t, `${t.side}${t.line === null ? '' : ':' + t.line}`);
+    else lost += lostThread(t, `${t.side}:${t.line}`);
   }
   if (lost) el.insertAdjacentHTML('afterbegin', lost);
 }
@@ -393,6 +428,134 @@ function below(tr) {
   while (next(tr) && next(tr).classList.contains('cmt-row') && !next(tr).classList.contains('mv-link')) tr = next(tr);
   return tr;
 }
+
+// Панель обсуждений: список из talk.js, переход к строке, счётчик в тулбаре.
+// Открытие не запоминается: страница всегда загружается со свёрнутой панелью
+const panelEl = document.getElementById('panel');
+const wide = () => matchMedia('(min-width: 1280px)').matches;
+let panelOpen = false;
+// Ветка, к которой перешли последней: помечена в списке
+let lastOpened = null;
+
+// Под тулбаром: его высота меняется вместе с переносом кнопок на узком окне
+function setBarHeight() {
+  const bar = document.querySelector('.toolbar');
+  if (bar) document.documentElement.style.setProperty('--bar-h', `${bar.offsetHeight}px`);
+}
+
+function setPanel(open) {
+  panelOpen = open;
+  panelEl.hidden = !open;
+  const btn = document.getElementById('count-btn');
+  if (btn) btn.setAttribute('aria-expanded', String(open));
+  drawPanel();
+  // Ширина колонок диффа изменилась: строки выравниваются заново
+  requestAnimationFrame(() => document.querySelectorAll('details.file[open] .diff').forEach(alignRows));
+}
+
+// Файлы в порядке чтения: группы аннотации, потом механика
+function readingOrder() {
+  const placed = A.groups.flatMap(g => g.files.map(x => x.file));
+  const rest = D.files.map((f, i) => i).filter(i => !placed.includes(i) && D.files[i].category in CATEGORY);
+  return [...placed, ...Object.keys(CATEGORY).flatMap(key => rest.filter(i => D.files[i].category === key))];
+}
+
+const plural = n => (n % 10 === 1 && n % 100 !== 11 ? 'ответ'
+  : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'ответа' : 'ответов');
+
+// :12, :30–34, −:12 для стороны old, «шапка» у файла без строки; у общего обсуждения места нет
+function lineLabel(t) {
+  if (t.path === null) return '';
+  if (t.start === null) return 'шапка';
+  return `${t.side === 'old' ? '−' : ''}:${t.start}${t.end !== null && t.end !== t.start ? `–${t.end}` : ''}`;
+}
+
+function panelItem(t, withPath) {
+  const mark = t.failed ? '<span class="st bad" title="не отправлено">✗</span>' : (t.waiting ? '<span title="ждёт ответа">⏳</span>' : '');
+  const meta = [
+    t.replies ? `↳ ${t.replies} ${plural(t.replies)} · последний ${t.last === 'agent' ? '🤖' : '👤'}` : '',
+    t.lost ? '⚠ строка изменилась' : '',
+  ].filter(Boolean).join(' · ');
+  const where = (withPath && t.path !== null ? t.path : '') + lineLabel(t);
+  return `<button class="pitem${t.key === lastOpened ? ' cur' : ''}" data-key="${t.key}">`
+    + `<span class="pl1"><span>${t.author === 'agent' ? '🤖' : '👤'}</span>`
+    + (where ? `<span class="pwhere">${esc(where)}</span>` : '') + `<span class="ptext">${esc(t.text)}</span>${mark}</span>`
+    + (meta ? `<span class="pmeta">${meta}</span>` : '') + `</button>`;
+}
+
+function drawPanel() {
+  const c = talk.counts();
+  const btn = document.getElementById('count-btn');
+  if (btn) {
+    btn.textContent = `💬 ${c.total} · ⏳ ${c.waiting}`;
+    btn.title = `Обсуждений: ${c.total}; последнее слово за человеком: ${c.waiting}`;
+  }
+  if (!panelOpen) return;
+  const list = panelEl.querySelector('.plist');
+  const top = list.scrollTop;
+  const groups = talk.listing(readingOrder());
+  const title = g => (g.kind === 'general' ? 'Общие' : g.kind === 'out' ? 'Вне диффа' : label(D.files[g.file]));
+  list.innerHTML = groups.length ? groups.map(g => `<section class="pgroup"><h4 title="${esc(title(g))}"><bdi>${esc(title(g))}</bdi></h4>`
+    + g.threads.map(t => panelItem(t, g.kind === 'out')).join('') + `</section>`).join('')
+    : '<div class="muted pempty">Обсуждений пока нет</div>';
+  // Живое обновление перерисовывает список целиком, а читающий остаётся на своём месте
+  list.scrollTop = top;
+}
+
+// Файл раскрывается, блок обсуждения встаёт на экран и 1,5 с подсвечивается вместе со строкой кода
+function openDiscussion(key) {
+  const t = talk.thread(key);
+  if (!t) return;
+  lastOpened = key;
+  const lit = [];
+  let target = null;
+  let at = 'center';
+  if (t.file >= 0) {
+    const d = document.getElementById(`f${t.file}`);
+    if (d) {
+      d.open = true;
+      d.draw();
+      const rows = [...d.querySelectorAll(`tr[data-sent="${key}"]`)];
+      const first = rows.find(tr => !tr.classList.contains('ghost'));
+      const box = d.querySelector(`[data-sent-file="${key}"]`);
+      if (first) {
+        let code = first.previousElementSibling;
+        while (code && code.classList.contains('cmt-row')) code = code.previousElementSibling;
+        lit.push(...rows, ...(code ? [code] : []));
+        target = first;
+      } else {
+        // Шапка и потерявшие строку ведут к шапке файла
+        if (box) lit.push(box);
+        target = d;
+        at = 'start';
+      }
+    }
+  } else {
+    const box = document.querySelector(`#${t.path === null ? 'general' : 'out'} [data-sent-file="${key}"]`);
+    if (box) lit.push(box);
+    target = document.getElementById(t.path === null ? 'general' : 'out');
+    at = 'start';
+  }
+  if (target) target.scrollIntoView({block: at});
+  lit.forEach(el => el.classList.add(el.tagName === 'TR' ? 'jump' : 'flash'));
+  setTimeout(() => lit.forEach(el => el.classList.remove('jump', 'flash')), 1500);
+  // На узком экране панель закрывает диффа: после перехода она уходит сама
+  if (!wide()) setPanel(false);
+  else drawPanel();
+}
+
+panelEl.addEventListener('click', e => {
+  if (e.target.closest('[data-a=close-panel]')) { setPanel(false); return; }
+  const item = e.target.closest('.pitem');
+  if (item) openDiscussion(+item.dataset.key);
+});
+// Клик мимо и Esc закрывают только выдвижную панель: на широком экране она часть страницы
+document.addEventListener('click', e => {
+  if (panelOpen && !wide() && !panelEl.contains(e.target) && !e.target.closest('#count-btn')) setPanel(false);
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && panelOpen && !wide() && !ask.contains(e.target)) setPanel(false);
+});
 
 // Выделение в панели диффа → фрагмент с привязкой к файлу, стороне и строкам
 const SERVED = location.protocol.startsWith('http');
@@ -460,6 +623,9 @@ function drawThread(t, tr, other) {
 const fileThread = t => threadItems(t).map(([cls, inner]) =>
   `<div class="cmt-file${cls === 'sent-row' ? ' sent-file' : ''}">${inner}</div>`).join('');
 
+// Ветка в блоке без строки диффа — шапка файла, «Общие», «Вне диффа»: refresh находит её по ключу
+const boxThread = t => `<div data-sent-file="${t.key}">${fileThread(t)}</div>`;
+
 // Ветка без своей строки диффа: подпись говорит, где фрагмент был
 const lostThread = (t, label) =>
   `<div class="muted sent-file-where">${esc(label)}</div><div data-sent-file="${t.key}">${fileThread(t)}</div>`;
@@ -480,6 +646,7 @@ function drawThinking() {
 // Ветка перерисовывается целиком и в невидимой копии на другой стороне: высоты строк совпадают
 function refresh(key) {
   drawThinking();
+  drawPanel();
   const t = talk.thread(key);
   if (!t) return;
   document.querySelectorAll(`[data-sent-file="${t.key}"]`).forEach(el => { el.innerHTML = fileThread(t); });
@@ -621,6 +788,15 @@ function drawOut() {
   el.innerHTML = `<h3>Вне диффа (${ts.length})</h3>` + ts.map(t => lostThread(t, where(t))).join('');
 }
 
+// Обсуждения без файла: строки под ними нет, как и шапки файла, поэтому они стоят отдельным блоком над диффом
+function drawGeneral() {
+  const el = document.getElementById('general');
+  if (!el) return;
+  const ts = talk.general();
+  el.hidden = !ts.length;
+  el.innerHTML = `<h3>Общие (${ts.length})</h3>` + ts.map(boxThread).join('');
+}
+
 async function reanalyze() {
   if (agentOff || (reask && reask.state === 'sending')) return;
   reask = {state: 'sending', text: '', analyzed: D.analyzed};
@@ -740,6 +916,7 @@ async function send() {
   else {
     const last = p.rows[p.rows.length - 1];
     drawThread(talk.thread(rootKey), below(last), below([...p.other.querySelectorAll('tbody tr')][p.all.indexOf(last)]));
+    drawPanel();
   }
   closeAsk();
   window.getSelection().removeAllRanges();
@@ -792,7 +969,8 @@ function build(prev) {
 
   const bar = document.createElement('div');
   bar.className = 'toolbar';
-  bar.innerHTML = `<button data-a="open">🔽 Развернуть всё</button><button data-a="close">🔼 Свернуть всё</button>`
+  bar.innerHTML = `<button data-a="panel" id="count-btn" aria-controls="panel" aria-expanded="${panelOpen}"></button>`
+    + `<button data-a="open">🔽 Развернуть всё</button><button data-a="close">🔼 Свернуть всё</button>`
     // Разбор ссылки не меняется, а рабочее дерево — да: заново разбирать есть что только его
     + (SERVED && D.live ? `<button data-a="reanalyze" title="Агент разберёт текущее рабочее дерево заново">🔄 Повторный анализ</button>`
                           + `<span id="re-state"></span>` : '')
@@ -803,12 +981,17 @@ function build(prev) {
   bar.addEventListener('click', e => {
     const a = e.target.dataset.a;
     if (a === 'reanalyze') reanalyze();
+    else if (a === 'panel') setPanel(!panelOpen);
     else if (a) document.querySelectorAll('details.file').forEach(d => { d.open = a === 'open'; });
   });
-  app.appendChild(bar);
+  document.getElementById('barhost').replaceChildren(bar);
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(setBarHeight).observe(bar);
+  setBarHeight();
   drawRe();
-  app.insertAdjacentHTML('beforeend', '<div class="box" id="out" hidden></div>');
+  app.insertAdjacentHTML('beforeend', '<div class="box" id="general" hidden></div><div class="box" id="out" hidden></div>');
+  drawGeneral();
   drawOut();
+  drawPanel();
 
   A.groups.forEach((g, k) => {
     const sec = document.createElement('section');

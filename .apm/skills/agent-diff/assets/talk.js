@@ -1,4 +1,6 @@
 // Логика Переписки страницы без DOM: build_page встраивает файл в page.html вместо заглушки, а тесты node импортируют его.
+// Источник — список обсуждений страницы (D.discussions, схема в docs/discussions.md): модуль сам добавляет в него
+// свежие фрагменты и ответы агента, и из его списка рисуются и панель, и обсуждения под строками.
 // На странице наружу виден один createTalk: путь стороны и форма выделения остаются внутри модуля
 const createTalk = (() => {
   const pathOf = (f, side) => (side === 'old' ? f.old || f.new : f.new || f.old);
@@ -7,122 +9,232 @@ const createTalk = (() => {
   const SELECTION_FIELDS = ['path', 'side', 'start', 'end', 'code'];
   const selectionOf = src => Object.fromEntries(SELECTION_FIELDS.map(field => [field, src[field]]));
 
+  // Состояния фрагмента, при которых человек ждёт ответа: copied и fail ответа не ждут
+  const WAITING = ['sending', 'late', 'ok'];
+  const orNull = value => (value === undefined ? null : value);
+
   function createTalk(initial) {
     let files = [];
-    const notes = [];
-    const replies = {};
+    // Обсуждение: {key, id, author, origin, path, side, start, end, lost, code, text, entries}.
+    // text — слово агента, с которого начат комментарий аннотации; entries — реплики человека по порядку
+    // ({key, note, client_id, text, state, err}), у вопроса человека первая из них — сам вопрос.
+    // Сначала идут обсуждения с сервера, за ними — отправленные здесь и ещё не вернувшиеся с него
+    let discs = [];
+    // Ответы агента по номеру фрагмента, на который он ответил: ответ приходит раньше номера и раньше новых данных
+    const answers = {};
     let cur = 0;
     let nextKey = 1;
 
-    const fileFor = note => files.findIndex(f => pathOf(f, note.side) === note.path);
-    const byKey = key => notes.find(note => note.key === key);
-    const byId = id => notes.find(note => note.id === id);
-    const rootOf = note => (note && note.thread ? byId(note.thread) : note);
-    const rootKey = note => { const root = rootOf(note); return root ? root.key : (note ? note.key : null); };
+    const fileOfSelection = sel => files.findIndex(f => pathOf(f, sel.side) === sel.path);
+    const fileFor = disc => (disc.path === null ? -1 : fileOfSelection(disc));
+    const byKey = key => discs.find(disc => disc.key === key);
+    const byId = id => discs.find(disc => disc.id === id);
+    const rootNote = disc => (disc.origin === 'annotation' || !disc.entries.length ? undefined : disc.entries[0].note);
+    // Ссылка на ветку в запросе сервера: id обсуждения агента или номер корневого фрагмента человека
+    const refOf = disc => (disc.origin === 'annotation' ? disc.id : rootNote(disc));
+    const byRef = ref => (typeof ref === 'string' ? byId(ref)
+      : discs.find(disc => ref !== undefined && rootNote(disc) === ref));
+    const entryByKey = key => {
+      for (const disc of discs) {
+        const entry = disc.entries.find(item => item.key === key);
+        if (entry) return {disc, entry};
+      }
+      return null;
+    };
+    const discOfNote = note => discs.find(disc => note !== undefined && disc.entries.some(item => item.note === note));
 
     function thread(key) {
-      const root = rootOf(byKey(key));
-      if (!root) return null;
+      const disc = byKey(key);
+      if (!disc) return null;
       const items = [];
-      for (const note of [root, ...(root.id ? notes.filter(other => other.thread === root.id) : [])]) {
-        items.push({type: 'sent', state: note.state, id: note.id, text: note.text, err: note.err});
-        (replies[note.id] || []).forEach(text => items.push({type: 'agent', text}));
-        if (note.id && note.state === 'ok' && !replies[note.id]) items.push({type: 'wait'});
+      if (disc.author === 'agent') items.push({type: 'agent', text: disc.text});
+      for (const entry of disc.entries) {
+        items.push({type: 'sent', state: entry.state, id: entry.note, text: entry.text, err: entry.err});
+        const said = entry.note === undefined ? undefined : answers[entry.note];
+        (said || []).forEach(text => items.push({type: 'agent', text}));
+        if (entry.note !== undefined && entry.state === 'ok' && !said) items.push({type: 'wait'});
       }
-      const canReply = items.length > 0 && items[items.length - 1].type === 'agent';
+      const last = items[items.length - 1];
+      const spoken = items.filter(item => item.type !== 'wait');
+      const lastSpoken = spoken[spoken.length - 1];
       return {
-        key: root.key, id: root.id, file: root.file, ...selectionOf(root), line: root.line, canReply, items,
+        key: disc.key, discussion: disc.id, id: refOf(disc), author: disc.author, origin: disc.origin,
+        file: fileFor(disc), ...selectionOf(disc), lost: disc.lost, line: disc.end,
+        // Продолжать разговор не на что, пока агент не ответил; ответ на слово агента без реплик человека не предлагается
+        canReply: items.length > 0 && last.type === 'agent' && disc.entries.length > 0,
+        text: spoken.length ? spoken[0].text : '',
+        replies: Math.max(spoken.length - 1, 0),
+        last: lastSpoken && lastSpoken.type === 'agent' ? 'agent' : 'human',
+        // Последнее слово за человеком, и он не получил ответа; упавшая отправка — отдельный признак
+        waiting: last !== undefined && (last.type === 'wait' || (last.type === 'sent' && WAITING.includes(last.state))),
+        failed: last !== undefined && last.type === 'sent' && last.state === 'fail',
+        items,
       };
     }
 
     // Выделение с путём: из страницы приходит индекс файла и сторона, из ветки — уже путь
-  function select(src) {
-    const file = src.file !== undefined ? src.file : fileFor(src);
-    const path = src.path !== undefined ? src.path : pathOf(files[file], src.side);
-    return {file, ...selectionOf({...src, path})};
-  }
+    function select(src) {
+      const file = src.file !== undefined ? src.file : fileOfSelection(src);
+      const path = src.path !== undefined ? src.path : pathOf(files[file], src.side);
+      return {file, ...selectionOf({...src, path})};
+    }
 
-  function send(note, opts = {}) {
+    function send(note, opts = {}) {
       const key = nextKey++;
       const client_id = opts.copied ? undefined : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${key}`;
-      const item = {
-        key, client_id, file: fileFor(note), ...selectionOf(note), line: note.end, text: note.text,
-        thread: note.thread || null, state: opts.copied ? 'copied' : 'sending', id: undefined, err: undefined,
-      };
-      notes.push(item);
+      const entry = {key, note: undefined, client_id, text: note.text, state: opts.copied ? 'copied' : 'sending', err: undefined};
+      let disc = note.thread ? byRef(note.thread) : null;
+      if (!disc) {
+        disc = {
+          key: nextKey++, id: undefined, author: 'human', origin: 'human_question', ...selectionOf(note),
+          lost: false, entries: [],
+        };
+        discs.push(disc);
+      }
+      disc.entries.push(entry);
       // payload — то, что страница отправляет серверу: форму записи фрагмента знает только модуль
-    const payload = {...selectionOf(item), text: item.text, thread: item.thread, client_id};
-    return {key, rootKey: rootKey(item), client_id, payload};
+      const payload = {...selectionOf(note), text: note.text, thread: note.thread || null, client_id};
+      return {key, rootKey: disc.key, client_id, payload};
     }
 
     function sent(key, res) {
-      const note = byKey(key);
-      if (!note) return null;
-      note.id = res.id;
-      note.state = res.delivered ? 'ok' : 'late';
-      return rootKey(note);
+      const found = entryByKey(key);
+      if (!found) return null;
+      found.entry.note = res.id;
+      found.entry.state = res.delivered ? 'ok' : 'late';
+      if (found.disc.id === undefined && found.disc.entries[0] === found.entry) found.disc.id = `h:${res.id}`;
+      return found.disc.key;
     }
 
     function fail(key, err) {
-      const note = byKey(key);
-      if (!note) return null;
-      note.state = 'fail';
-      note.err = err;
-      return rootKey(note);
+      const found = entryByKey(key);
+      if (!found) return null;
+      found.entry.state = 'fail';
+      found.entry.err = err;
+      return found.disc.key;
     }
 
     function deliver(delivered) {
       const changed = [];
-      for (const note of notes) {
-        if (note.state === 'late' && note.id <= delivered) {
-          note.state = 'ok';
-          const root = rootKey(note);
-          if (root && !changed.includes(root)) changed.push(root);
+      for (const disc of discs) {
+        for (const entry of disc.entries) {
+          if (entry.state === 'late' && entry.note <= delivered) {
+            entry.state = 'ok';
+            if (!changed.includes(disc.key)) changed.push(disc.key);
+          }
         }
       }
       return changed;
     }
 
     function reply(answer, nextCursor) {
-      (replies[answer.id] = replies[answer.id] || []).push(answer.text);
+      (answers[answer.id] = answers[answer.id] || []).push(answer.text);
       if (nextCursor !== undefined) cur = nextCursor;
       else cur++;
-      return rootKey(byId(answer.id));
+      const disc = discOfNote(answer.id);
+      return disc ? disc.key : null;
+    }
+
+    // Реплики человека обсуждения с сервера и ответы агента на них: ответ стоит после реплики, на которую он дан
+    function incomingEntries(inc) {
+      const entries = [];
+      const said = {};
+      let last = null;
+      if (inc.origin !== 'annotation') {
+        last = +String(inc.id).slice(2);
+        entries.push({note: last, client_id: inc.client_id, text: inc.text});
+      }
+      for (const item of inc.replies || []) {
+        if (item.author === 'human') {
+          last = item.note;
+          entries.push({note: item.note, client_id: item.client_id, text: item.text});
+        } else if (last !== null) (said[last] = said[last] || []).push(item.text);
+      }
+      return {entries, said};
     }
 
     function place(data) {
       files = data.files || [];
-      for (const incoming of data.notes || []) {
-        if (incoming.kind) continue;
-        // Путь тоже: после переименования ответ в ветке иначе ушёл бы агенту со старым путём
-        const pos = {file: fileFor(incoming), path: incoming.path, start: incoming.start, end: incoming.end, line: incoming.end};
-        const known = (incoming.client_id && notes.find(note => note.client_id === incoming.client_id))
-          || byId(incoming.id);
-        if (known) {
-          Object.assign(known, pos, {id: incoming.id});
-        } else {
-          notes.push({
-            key: nextKey++, client_id: incoming.client_id, ...pos, side: incoming.side, code: incoming.code, text: incoming.text,
-            id: incoming.id, thread: incoming.thread || null, state: 'late', err: undefined,
-          });
+      const fromServer = [];
+      for (const inc of data.discussions || []) {
+        const first = inc.client_id;
+        const disc = byId(inc.id)
+          || (first && discs.find(item => item.id === undefined && item.entries[0] && item.entries[0].client_id === first))
+          || {key: nextKey++, entries: []};
+        const anchor = inc.anchor || {};
+        Object.assign(disc, {
+          id: inc.id, author: inc.author, origin: inc.origin, path: orNull(anchor.path), side: orNull(anchor.side),
+          start: orNull(anchor.start), end: orNull(anchor.end), lost: !!anchor.lost,
+        });
+        if (inc.code !== undefined) disc.code = inc.code;
+        if (inc.author === 'agent') disc.text = inc.text;
+        const {entries, said} = incomingEntries(inc);
+        const merged = entries.map(item => {
+          // Номер или client_id: фрагмент, отправленный отсюда, узнаётся и до того, как POST note вернул номер
+          const known = disc.entries.find(old => (old.note !== undefined && old.note === item.note)
+            || (item.client_id && old.client_id === item.client_id));
+          if (known) { known.note = item.note; return known; }
+          return {key: nextKey++, note: item.note, client_id: item.client_id, text: item.text, state: 'late', err: undefined};
+        });
+        disc.entries = [...merged, ...disc.entries.filter(old => !merged.includes(old))];
+        // Ответы только дописываются: событие могло принести ответ позже, чем собраны эти данные
+        for (const [note, texts] of Object.entries(said)) {
+          if (!answers[note] || answers[note].length < texts.length) answers[note] = texts;
         }
+        fromServer.push(disc);
       }
-      notes.forEach(note => { if (!note.id) note.file = fileFor(note); });
+      // Комментарий агента, которого нет в новых данных, ушёл после повторного анализа; ветки человека не уходят
+      discs = [...fromServer, ...discs.filter(disc => !fromServer.includes(disc) && disc.origin === 'human_question')];
       return deliver(data.delivered || 0);
     }
 
-    const fileThreads = file => notes.filter(note => !note.thread && note.file === file).map(note => thread(note.key));
-    const outOfDiff = () => notes.filter(note => !note.thread && note.file < 0).map(note => thread(note.key));
-    const thinking = () => notes.filter(note => note.id && note.state === 'ok' && !replies[note.id]).map(note => note.id);
-    const hasLate = () => notes.some(note => note.state === 'late');
+    // Страница рисует ветки — обсуждения с ответами и состоянием, а не внутренние записи
+    const threadsOf = list => list.map(disc => thread(disc.key));
+    const fileThreads = file => threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) === file));
+    const outOfDiff = () => threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) < 0));
+    const general = () => threadsOf(discs.filter(disc => disc.path === null));
+    const thinking = () => discs.flatMap(disc => disc.entries)
+      .filter(entry => entry.note !== undefined && entry.state === 'ok' && !answers[entry.note]).map(entry => entry.note);
+    const hasLate = () => discs.some(disc => disc.entries.some(entry => entry.state === 'late'));
     const cursor = () => cur;
+
+    // Шапка файла и потерявшие строку — раньше остальных, остальные — по номеру строки; равные номера — как пришли
+    const lineOrder = list => list
+      .map((item, at) => [item, at])
+      .sort(([a, i], [b, j]) => (a.start === null ? -Infinity : a.start) - (b.start === null ? -Infinity : b.start) || i - j)
+      .map(([item]) => item);
+
+    // Список панели: «Общие», файлы в заданном порядке чтения, «Вне диффа»; пустые группы не попадают.
+    // order — номера файлов в порядке чтения, файлы вне него идут следом
+    function listing(order) {
+      const all = [...order, ...files.map((_, i) => i)].filter((file, at, list) => list.indexOf(file) === at);
+      const groups = [];
+      const common = general();
+      if (common.length) groups.push({kind: 'general', threads: lineOrder(common)});
+      for (const file of all) {
+        const threads = fileThreads(file);
+        if (threads.length) groups.push({kind: 'file', file, threads: lineOrder(threads)});
+      }
+      const out = outOfDiff();
+      if (out.length) groups.push({kind: 'out', threads: lineOrder(out)});
+      return groups;
+    }
+
+    // Счётчик тулбара: сколько обсуждений всего и в скольких последнее слово за человеком
+    const counts = () => {
+      const all = discs.map(disc => thread(disc.key));
+      return {total: all.length, waiting: all.filter(item => item.waiting).length};
+    };
 
     if (initial) {
       place(initial);
-      for (const answer of initial.replies || []) reply(answer);
+      cur = (initial.replies || []).length;
     }
 
-    return {select, send, sent, fail, deliver, reply, place, thread, fileThreads, outOfDiff, thinking, hasLate, cursor};
+    return {
+      select, send, sent, fail, deliver, reply, place, thread, fileThreads, outOfDiff, general, listing, counts,
+      thinking, hasLate, cursor,
+    };
   }
 
   // Только для тестов node: на странице module нет

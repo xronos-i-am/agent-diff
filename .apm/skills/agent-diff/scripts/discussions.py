@@ -26,6 +26,11 @@ def _anchor(path, side, start, end, lost):
     return {"path": path, "side": side, "start": start, "end": end, "lost": lost}
 
 
+def _extra(n, *names):
+    """Поля фрагмента, которые страница сверяет со своей отправкой, — только заданные."""
+    return {k: n[k] for k in names if n.get(k) is not None}
+
+
 def collect(ann, files, notes, replies):
     """Обсуждения страницы: ann — аннотация на показанных файлах files, notes — фрагменты на тех же
     файлах, replies — ответы агента из Переписки."""
@@ -41,7 +46,7 @@ def collect(ann, files, notes, replies):
     def thread(key, first=()):
         out = list(first)
         for n in threads.get(key, []):
-            out.append({"author": "human", "text": n.get("text", ""), "note": n["id"]})
+            out.append({"author": "human", "text": n.get("text", ""), "note": n["id"], **_extra(n, "client_id")})
             out += answers.get(n["id"], [])
         return out
 
@@ -59,6 +64,6 @@ def collect(ann, files, notes, replies):
         found.append({"id": f"h:{n['id']}", "author": "human", "origin": "human_question",
                       "anchor": _anchor(n.get("path"), n.get("side"), n.get("start"), n.get("end"),
                                         n.get("lost", False)),
-                      "text": n.get("text", ""), "replies": thread(n["id"], answers.get(n["id"], [])),
-                      "status": "open"})
+                      "text": n.get("text", ""), **_extra(n, "code", "client_id"),
+                      "replies": thread(n["id"], answers.get(n["id"], [])), "status": "open"})
     return found

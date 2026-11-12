@@ -34,6 +34,12 @@
                                 ждёт следующих столько же
   agent-diff --reply DIR N      ответ агента из stdin на фрагмент #N: страница показывает его сама;
                                 ответ, после которого полученных без ответа нет, дальше ждёт, как --next
+  agent-diff --ask DIR [ТЕКСТ] [--path ФАЙЛ [--side old|new] [--line N]]
+                                вопрос агента человеку на странице; текст — из аргумента или stdin;
+                                без --path вопрос общий, с --path — к файлу, с --line — к строке диффа;
+                                печатает номер q:<n>; ответ человека придёт блоком --next
+  agent-diff --withdraw DIR q:<n>
+                                снять вопрос, как кнопка «✓ решено»: агент нашёл ответ сам
 
 Механика посчитана git и difftastic, а не пересказана; комментарии агента на странице помечены.
 
@@ -56,6 +62,7 @@ sys.dont_write_bytecode = True
 import catalog  # noqa: E402
 from analysis import Analysis  # noqa: E402
 from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, repo_root  # noqa: E402
+from ask import ask, withdraw  # noqa: E402
 from page import render_page  # noqa: E402
 from prepare import prepare  # noqa: E402
 from resolve import resolve, short_target  # noqa: E402
@@ -100,6 +107,12 @@ def main():
     p.add_argument("--next", metavar="DIR", help="ждать фрагменты из DIR, которые агент ещё не получил, и напечатать их")
     p.add_argument("--reply", nargs=2, metavar=("DIR", "N"),
                    help="показать на странице ответ из stdin на фрагмент #N; последний ответ дальше ждёт, как --next")
+    p.add_argument("--ask", nargs="+", metavar=("DIR", "ТЕКСТ"),
+                   help="вопрос агента человеку на странице: текст — слова после DIR или stdin")
+    p.add_argument("--withdraw", nargs=2, metavar=("DIR", "q:N"), help="снять вопрос агента, на который ответ найден")
+    p.add_argument("--path", help="файл, к которому относится --ask")
+    p.add_argument("--side", choices=("old", "new"), help="сторона файла для --ask с --path")
+    p.add_argument("--line", type=int, metavar="N", help="строка стороны --side для --ask с --path")
     p.add_argument("--wait", type=int, metavar="S",
                    help=f"сколько секунд --next и --reply ждут фрагментов, прежде чем выйти пустыми (по умолчанию {NEXT_WAIT})")
     p.add_argument("--no-open", action="store_true", help="не открывать страницу в браузере")
@@ -109,7 +122,25 @@ def main():
     if args.wait is not None and args.wait <= 0:
         p.error("--wait — положительное число секунд")
 
+    if (args.path or args.side or args.line is not None) and not args.ask:
+        p.error("--path, --side и --line — только с --ask")
+    if (args.side or args.line is not None) and not args.path:
+        p.error("--side и --line — только с --path")
+    if args.line is not None and args.line <= 0:
+        p.error("--line — положительный номер строки")
+
     try:
+        if args.ask:
+            text = " ".join(args.ask[1:]).strip() or ("" if sys.stdin.isatty() else sys.stdin.read().strip())
+            if not text:
+                die("нужен текст вопроса; передайте его словами после DIR или в stdin", USAGE)
+            print(f"вопрос {ask(os.path.abspath(args.ask[0]), text, args.path, args.side, args.line)} записан: "
+                  f"человек увидит его на странице, ответ придёт в --next")
+            return
+        if args.withdraw:
+            withdraw(os.path.abspath(args.withdraw[0]), args.withdraw[1])
+            print(f"вопрос {args.withdraw[1]} снят")
+            return
         if args.render:
             # Код выхода — итог проверки аннотации: агент правит её, пока --render не завершится с 0
             if render_page(args.render, not args.no_open, need_annotations=True):

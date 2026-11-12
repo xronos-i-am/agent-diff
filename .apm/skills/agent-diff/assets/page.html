@@ -500,7 +500,7 @@ function drawPanel() {
   const btn = document.getElementById('count-btn');
   if (btn) {
     btn.textContent = `💬 ${c.total} · ⏳ ${c.waiting}`;
-    btn.title = `Обсуждений: ${c.total}; последнее слово за человеком: ${c.waiting}`;
+    btn.title = `Обсуждений: ${c.total}; ждут ответа: ${c.waiting}`;
   }
   if (!panelOpen) return;
   const list = panelEl.querySelector('.plist');
@@ -625,6 +625,8 @@ function threadItems(t) {
     if (x.type === 'agent') return ['agent', `<div class="reply">${ic('🤖')} ${fmt(x.text)}</div>`];
     return ['agent-wait', `${ic('🤖')} <span class="st spin"></span> <span class="muted">думает…</span>`];
   });
+  // Вопрос агента отличает от комментария пометка перед текстом
+  if (t.origin === 'agent_question') items[0][1] = items[0][1].replace('</span> ', '</span> <span class="badge">вопрос</span> ');
   // Решённое свёрнуто до первого сообщения; пометка и приглушённое сообщение раскрываются кликом, и статус снимается
   if (t.resolved) {
     const [cls, inner] = items[0];
@@ -954,10 +956,10 @@ document.addEventListener('click', e => {
   picked = {...talk.select(t), thread: t.id, rows: []};
   // Комментарий агента показывается человеку как контекст, а в данные ответа не копируется:
   // агент находит его по id обсуждения
-  if (t.origin === 'annotation') {
+  if (t.author === 'agent') {
     picked.code = undefined;
     picked.context = t.text;
-    openAsk(e.pageX, e.pageY + 8, `ответ на комментарий ${t.id} · ${where(picked)}`);
+    openAsk(e.pageX, e.pageY + 8, `ответ на ${t.origin === 'agent_question' ? 'вопрос' : 'комментарий'} ${t.id} · ${where(picked)}`);
     return;
   }
   openAsk(e.pageX, e.pageY + 8, `ответ в ветке #${t.id} · ${where(picked)}`);

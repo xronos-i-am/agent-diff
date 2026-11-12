@@ -428,6 +428,11 @@ def find_comment(path, thread):
     return None
 
 
+def find_question(path, thread):
+    """Вопрос агента по id обсуждения `q:<n>` или None: такой записи в questions.jsonl нет."""
+    return next((q for q in catalog.read_questions(path) if discussions.question_id(q["id"]) == thread), None)
+
+
 def quoted(text, source):
     """Строки текста агента для блока: первые NOTE_REPLY_LINES, а об остальном — где их прочесть."""
     lines = text.split("\n")
@@ -458,17 +463,21 @@ def note_block(path, r, records, wait=None):
         if cmd:
             out_.append(f"  разобрать заново: {cmd}")
     elif isinstance(thread, str):
-        # Ответ на комментарий агента: сам комментарий — в annotations.json по id, а не копией в записи фрагмента
+        # Ответ на комментарий или вопрос агента: сам текст — в annotations.json или questions.jsonl по id,
+        # а не копией в записи фрагмента
+        question = discussions.is_question(thread)
+        kind = "вопрос" if question else "комментарий"
         anchor = " ".join(x for x in (r.get("path"), where) if x)
-        out_ = [f"◆ agent-diff #{r['id']} · ответ на комментарий {thread}" + (f" · {anchor}" if anchor else "")]
-        found = find_comment(path, thread)
+        out_ = [f"◆ agent-diff #{r['id']} · ответ на {kind} {thread}" + (f" · {anchor}" if anchor else "")]
+        found = find_question(path, thread) if question else find_comment(path, thread)
+        source = catalog.questions_file(path) if question else catalog.annotations_file(path)
         if found is None:
-            out_.append(f"  обсуждение {thread} не найдено в {catalog.annotations_file(path)}: "
-                        f"комментарий убран из аннотации или его id сменился")
+            out_.append(f"  обсуждение {thread} не найдено в {source}: "
+                        + ("записи о вопросе нет" if question else "комментарий убран из аннотации или его id сменился"))
         else:
-            out_.append("  твой комментарий:")
-            out_ += quoted(found["text"], f"в {catalog.annotations_file(path)}, id {found['id']}" if found.get("id") else
-                           f"в {catalog.annotations_file(path)}")
+            out_.append(f"  твой {kind}:")
+            has_id = found.get("id") is not None
+            out_ += quoted(found["text"], f"в {source}, id {found['id']}" if has_id else f"в {source}")
         ids = {x["id"] for x in records if x.get("thread") == thread}
         answer = last_reply(catalog.read_replies(path), ids - {r["id"]})
         if answer:

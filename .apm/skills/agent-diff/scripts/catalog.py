@@ -20,6 +20,9 @@ _OTHER_DIFF = "other.diff"
 _PAGE = "index.html"
 _NOTES = "feedback.jsonl"
 _REPLIES = "replies.jsonl"
+# Вопросы агента человеку: их пишет --ask, а страница и --next читают через catalog
+_QUESTIONS = "questions.jsonl"
+_QUESTIONS_LOCK = "questions.lock"
 # Статус «решено» по id обсуждения: отдельно от annotations.json, который агент переписывает при повторном анализе
 _RESOLVED = "resolved.json"
 _RESOLVED_LOCK = "resolved.lock"
@@ -69,6 +72,10 @@ def notes_file(path):
 
 def replies_file(path):
     return _file(path, _REPLIES)
+
+
+def questions_file(path):
+    return _file(path, _QUESTIONS)
 
 
 def log_file(path):
@@ -172,10 +179,10 @@ def read_annotations(path):
 
 
 def data_version(path):
-    """Версия данных страницы — время правки разбора, живых данных и аннотации: по ней страница узнаёт,
+    """Версия данных страницы — время правки разбора, живых данных, аннотации, статусов и вопросов агента: по ней страница узнаёт,
     что агент переписал аннотацию или разобрал заново, а сервер снял новый снимок."""
     stamps = []
-    for name in (_ANALYSIS, _LIVE, _ANNOTATIONS, _RESOLVED):
+    for name in (_ANALYSIS, _LIVE, _ANNOTATIONS, _RESOLVED, _QUESTIONS):
         try:
             stamps.append(str(os.stat(_file(path, name)).st_mtime_ns))
         except OSError:
@@ -255,6 +262,22 @@ def add_note(path, note):
                 count = sum(1 for _ in f)
         record = {"id": count + 1, **{k: note.get(k) for k in _NOTE_FIELDS if note.get(k) is not None}}
         _append_jsonl(path, _NOTES, record)
+    return record
+
+
+def read_questions(path):
+    return _read_jsonl(path, _QUESTIONS)
+
+
+def add_question(path, text, anchor=None):
+    """Дописывает вопрос агента со следующим номером и возвращает его запись; anchor — поля места вопроса
+    (path, side, start, end, snapshot) или None у общего вопроса."""
+    # Номера пишет только --ask, но два --ask подряд из разных процессов не должны взять один номер
+    with open(_file(path, _QUESTIONS_LOCK), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        record = {"id": len(read_questions(path)) + 1, "text": text,
+                  **{k: v for k, v in (anchor or {}).items() if v is not None}}
+        _append_jsonl(path, _QUESTIONS, record)
     return record
 
 

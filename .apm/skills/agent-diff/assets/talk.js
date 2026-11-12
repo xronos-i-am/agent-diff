@@ -30,9 +30,9 @@ const createTalk = (() => {
     const fileFor = disc => (disc.path === null ? -1 : fileOfSelection(disc));
     const byKey = key => discs.find(disc => disc.key === key);
     const byId = id => discs.find(disc => disc.id === id);
-    const rootNote = disc => (disc.origin === 'annotation' || !disc.entries.length ? undefined : disc.entries[0].note);
-    // Ссылка на ветку в запросе сервера: id обсуждения агента или номер корневого фрагмента человека
-    const refOf = disc => (disc.origin === 'annotation' ? disc.id : rootNote(disc));
+    const rootNote = disc => (disc.author === 'agent' || !disc.entries.length ? undefined : disc.entries[0].note);
+    // Ссылка на ветку в запросе сервера: id обсуждения агента (комментарий `a:…` или вопрос `q:…`) или номер корневого фрагмента человека
+    const refOf = disc => (disc.author === 'agent' ? disc.id : rootNote(disc));
     const byRef = ref => (typeof ref === 'string' ? byId(ref)
       : discs.find(disc => ref !== undefined && rootNote(disc) === ref));
     const entryByKey = key => {
@@ -67,8 +67,10 @@ const createTalk = (() => {
         text: spoken.length ? spoken[0].text : '',
         replies: Math.max(spoken.length - 1, 0),
         last: lastSpoken && lastSpoken.type === 'agent' ? 'agent' : 'human',
-        // Последнее слово за человеком, и он не получил ответа; упавшая отправка — отдельный признак
-        waiting: last !== undefined && (last.type === 'wait' || (last.type === 'sent' && WAITING.includes(last.state))),
+        // Ветка ждёт ответа, чьего бы то ни было: последнее слово за человеком, и он не получил ответа, или открытый
+        // вопрос агента, где последнее слово за агентом; упавшая отправка — отдельный признак
+        waiting: last !== undefined && (last.type === 'wait' || (last.type === 'sent' && WAITING.includes(last.state))
+          || (disc.origin === 'agent_question' && disc.status !== 'resolved' && last.type === 'agent')),
         failed: last !== undefined && last.type === 'sent' && last.state === 'fail',
         items,
       };
@@ -156,7 +158,7 @@ const createTalk = (() => {
       const entries = [];
       const said = {};
       let last = null;
-      if (inc.origin !== 'annotation') {
+      if (inc.author !== 'agent') {
         last = +String(inc.id).slice(2);
         entries.push({note: last, client_id: inc.client_id, text: inc.text});
       }
@@ -241,7 +243,7 @@ const createTalk = (() => {
       return groups;
     }
 
-    // Счётчик тулбара: сколько обсуждений всего и в скольких последнее слово за человеком
+    // Счётчик тулбара: сколько обсуждений всего и сколько ветвей ждут ответа
     const counts = () => {
       const all = discs.map(disc => thread(disc.key));
       return {total: all.length, waiting: all.filter(item => item.waiting).length};

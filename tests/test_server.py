@@ -385,6 +385,44 @@ class ExchangeTest(unittest.TestCase):
         self.assertIn("ответ на комментарий a:gone · a.py old:2\n", out)
         self.assertIn("  🤖 s4\n  🤖 … ещё 3 строк — ", out)
 
+    def test_reply_to_agent_question_names_question_by_id(self):
+        catalog.add_question(self.dir, "так задумано?\nили случайно?")
+        self.queue({"id": 1, "text": "намеренно", "thread": "q:1"})
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        block = out.split("◆ agent-diff #1")[1]
+        self.assertTrue(block.startswith(" · ответ на вопрос q:1\n"), block)
+        self.assertIn("  твой вопрос:\n  🤖 так задумано?\n  🤖 или случайно?\n", block)
+        self.assertIn("комментарий: намеренно", block)
+        self.assertIn("--reply", block)
+        self.assertNotIn("None", out)
+
+    def test_reply_to_agent_question_names_anchor_and_last_answer(self):
+        catalog.add_question(self.dir, "проверка удалена случайно?")
+        self.queue({"id": 1, "path": "a.py", "side": "old", "start": 2, "end": 2, "text": "нет", "thread": "q:1"})
+        catalog.add_reply(self.dir, 1, "тогда верну")
+        self.queue({"id": 2, "path": "a.py", "side": "old", "start": 2, "end": 2, "text": "верни", "thread": "q:1"})
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        self.assertIn("◆ agent-diff #1 · ответ на вопрос q:1 · a.py old:2\n", out)
+        block = out.split("◆ agent-diff #2")[1]
+        self.assertIn("  твой последний ответ в ветке:\n  🤖 тогда верну", block)
+
+    def test_reply_to_missing_agent_question_says_so(self):
+        self.queue({"id": 1, "text": "?", "thread": "q:7"})
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        self.assertIn("обсуждение q:7 не найдено в", out)
+        self.assertIn("комментарий: ?", out)
+
+    def test_answers_to_two_questions_arrive_separately_once(self):
+        catalog.add_question(self.dir, "первый?")
+        catalog.add_question(self.dir, "второй?")
+        self.queue({"id": 1, "text": "да", "thread": "q:2"}, {"id": 2, "text": "нет", "thread": "q:1"})
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        self.assertIn("#1 · ответ на вопрос q:2\n  твой вопрос:\n  🤖 второй?", out)
+        self.assertIn("#2 · ответ на вопрос q:1\n  твой вопрос:\n  🤖 первый?", out)
+        self.assertEqual(catalog.read_delivered(self.dir), 2)
+        again = self.tool("--next", self.dir, "--wait", "1")
+        self.assertNotIn("◆ agent-diff", again.communicate(timeout=10)[0])
+
     def test_reply_to_missing_agent_comment_says_so(self):
         self.annotate({"id": "other", "file": 0, "side": "new", "line": 1, "text": "чужой"})
         self.queue({"id": 1, "path": "a.py", "side": "new", "start": 3, "end": 3, "text": "а клиенты?",

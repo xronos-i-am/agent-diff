@@ -23,6 +23,16 @@ def human_id(note_id):
     return f"h:{note_id}"
 
 
+def question_id(number):
+    """id обсуждения вопроса агента — номер его записи в questions.jsonl."""
+    return f"q:{number}"
+
+
+def is_question(thread):
+    """thread — id обсуждения вопроса агента."""
+    return isinstance(thread, str) and thread.startswith("q:")
+
+
 def thread_id(thread):
     """id обсуждения, которому принадлежит фрагмент с thread: id обсуждения агента или номер корневого
     фрагмента человека."""
@@ -47,9 +57,10 @@ def _extra(n, *names):
     return {k: n[k] for k in names if n.get(k) is not None}
 
 
-def collect(ann, files, notes, replies, resolved=None):
+def collect(ann, files, notes, replies, resolved=None, questions=()):
     """Обсуждения страницы: ann — аннотация на показанных файлах files, notes — фрагменты на тех же
-    файлах, replies — ответы агента из Переписки, resolved — статусы по id обсуждения (catalog.read_resolved)."""
+    файлах, replies — ответы агента из Переписки, resolved — статусы по id обсуждения (catalog.read_resolved),
+    questions — вопросы агента человеку (catalog.read_questions) с якорем на показанном снимке."""
     resolved = resolved or {}
     answers = {}
     for r in replies:
@@ -74,6 +85,12 @@ def collect(ann, files, notes, replies, resolved=None):
                       "anchor": _anchor(_path(files[c["file"]], c["side"]), c["side"], c["line"], c["line"],
                                         c.get("lost", False)),
                       "text": c["text"], "replies": thread(key), "status": resolved.get(key, "open")})
+    for q in questions:
+        key = question_id(q["id"])
+        found.append({"id": key, "author": "agent", "origin": "agent_question",
+                      "anchor": _anchor(q.get("path"), q.get("side"), q.get("start"), q.get("end"),
+                                        q.get("lost", False)),
+                      "text": q["text"], "replies": thread(key), "status": resolved.get(key, "open")})
     for n in notes:
         # Просьба о повторном анализе — не обсуждение, а фрагмент с thread — ответ в чужой ветке
         if n.get("kind") or n.get("thread"):

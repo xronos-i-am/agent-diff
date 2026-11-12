@@ -40,16 +40,20 @@ def refresh(path):
     return True
 
 
-def carry(ann, notes, m, cur):
-    """Аннотация и фрагменты разбора m на показанном снимке: cur — живые данные из load или None.
-
-    Фрагмент лежит на снимке, который человек видел, и дельта у каждого такого снимка своя.
-    Снимка уже нет в репозитории — пути и строки остаются как есть."""
+def carry_notes(notes, m, cur):
+    """Записи с местом на снимке (фрагменты человека, вопросы агента) на показанном снимке: у каждой
+    снимок свой, и дельта у него своя. Снимка уже нет в репозитории — пути и строки остаются как есть."""
     cfg = m.get("live")
     if not cfg:
-        return ann, notes
+        return notes
     head = (cur or m)["head"]
-    between = lambda frm: delta(cfg["root"], frm, head, cfg["renames"])  # noqa: E731
-    if cur:
-        ann = onto.annotation(ann, m["files"], cur["files"], between(m["head"]))
-    return ann, [onto.note(n, between(n["snapshot"])) if n.get("snapshot") else n for n in notes]
+    return [onto.note(n, delta(cfg["root"], n["snapshot"], head, cfg["renames"])) if n.get("snapshot") else n
+            for n in notes]
+
+
+def carry(ann, notes, m, cur):
+    """Аннотация и фрагменты разбора m на показанном снимке: cur — живые данные из load или None."""
+    cfg = m.get("live")
+    if cfg and cur:
+        ann = onto.annotation(ann, m["files"], cur["files"], delta(cfg["root"], m["head"], cur["head"], cfg["renames"]))
+    return ann, carry_notes(notes, m, cur)

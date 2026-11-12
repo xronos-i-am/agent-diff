@@ -215,17 +215,22 @@ class Statuses(CatalogCase):
 
 class DataVersion(CatalogCase):
     def test_empty_directory(self):
-        self.assertEqual(catalog.data_version(self.dir), "0:0:0:0")
+        self.assertEqual(catalog.data_version(self.dir), "0:0:0:0:0")
 
     def test_follows_analysis_live_data_annotations_and_statuses(self):
-        for mtime, name in ((1, "map.json"), (2, "live.json"), (3, "annotations.json"), (4, "resolved.json")):
+        for mtime, name in ((1, "map.json"), (2, "live.json"), (3, "annotations.json"), (4, "resolved.json"), (5, "questions.jsonl")):
             self.write(name, "{}")
             os.utime(self.file(name), (mtime, mtime))
-        self.assertEqual(catalog.data_version(self.dir), "1000000000:2000000000:3000000000:4000000000")
+        self.assertEqual(catalog.data_version(self.dir), "1000000000:2000000000:3000000000:4000000000:5000000000")
 
     def test_status_change_changes_version(self):
         before = catalog.data_version(self.dir)
         catalog.set_status(self.dir, "a:x", "resolved")
+        self.assertNotEqual(catalog.data_version(self.dir), before)
+
+    def test_question_changes_version(self):
+        before = catalog.data_version(self.dir)
+        catalog.add_question(self.dir, "так задумано?")
         self.assertNotEqual(catalog.data_version(self.dir), before)
 
     def test_ignores_correspondence(self):

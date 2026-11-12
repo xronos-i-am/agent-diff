@@ -333,3 +333,40 @@ test('ответ на комментарий агента без реплик в
   assert.deepEqual(talk.thread(x.key).items.map(i => i.type), ['agent', 'sent', 'agent']);
   assert.equal(talk.thread(x.key).canReply, true);
 });
+
+const question = (n, text, extra = {}) => ({
+  id: `q:${n}`, author: 'agent', origin: 'agent_question', text, replies: [], status: 'open',
+  anchor: {path: null, side: null, start: null, end: null, lost: false}, ...extra,
+});
+
+test('вопрос агента: общий, ждёт ответа человека, ссылка на ветку — его id', () => {
+  const talk = createTalk({files: FILES, delivered: 0, discussions: [question(1, 'намеренно?')]});
+  const [q] = talk.general();
+  assert.deepEqual([q.author, q.origin, q.discussion, q.id, q.canReply, q.waiting], ['agent', 'agent_question', 'q:1', 'q:1', true, true]);
+  assert.deepEqual(talk.counts(), {total: 1, waiting: 1});
+  // Ответ человека уходит фрагментом с thread «q:1» и без корневого номера
+  const {payload} = talk.send({path: null, text: 'да', thread: q.id});
+  assert.equal(payload.thread, 'q:1');
+  assert.equal(talk.general().length, 1);
+});
+
+test('вопрос агента: после ответа человека ждёт агента, после слова агента — снова человека, снятый не считается', () => {
+  const talk = createTalk({files: FILES, delivered: 1, discussions: [question(1, 'раз?', {
+    replies: [{author: 'human', text: 'да', note: 1}]})]});
+  assert.equal(talk.counts().waiting, 1);
+  const answered = createTalk({files: FILES, delivered: 1, discussions: [question(1, 'раз?', {
+    replies: [{author: 'human', text: 'да', note: 1}, {author: 'agent', text: 'понял, а ещё?'}]})]});
+  const [a] = answered.general();
+  assert.deepEqual([a.last, a.waiting, a.replies], ['agent', true, 2]);
+  const withdrawn = createTalk({files: FILES, delivered: 1, discussions: [question(1, 'раз?', {status: 'resolved'})]});
+  assert.deepEqual(withdrawn.counts(), {total: 1, waiting: 0});
+  assert.equal(withdrawn.general()[0].resolved, true);
+});
+
+test('вопрос агента к строке стоит у файла, а потерявший строку — в шапке с пометкой', () => {
+  const talk = createTalk({files: FILES, delivered: 0, discussions: [
+    question(1, 'здесь?', {anchor: {path: 'a.py', side: 'new', start: 2, end: 2, lost: false}}),
+    question(2, 'была тут', {anchor: {path: 'a.py', side: 'new', start: null, end: null, lost: true}}),
+  ]});
+  assert.deepEqual(talk.fileThreads(0).map(t => [t.discussion, t.line, t.lost]), [['q:1', 2, false], ['q:2', null, true]]);
+});

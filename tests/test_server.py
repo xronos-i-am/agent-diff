@@ -21,6 +21,8 @@ from typing import ClassVar
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
+# Паузы опроса сервера — ожидание без проверки: в тестах их нет, и подпроцессы наследуют переменную
+os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
 import catalog
 from server import (
     DELIVER_WAIT,
@@ -113,10 +115,10 @@ class WaitAgentTest(unittest.TestCase):
 
     def test_old_agent_alive_does_not_count(self):
         self.touch(time.time() - 60)
-        self.assertFalse(wait_agent(self.dir, time.time() - 1, 0.5))
+        self.assertFalse(wait_agent(self.dir, time.time() - 1, 0.05))
 
     def test_no_agent_times_out(self):
-        self.assertFalse(wait_agent(self.dir, time.time(), 0.5))
+        self.assertFalse(wait_agent(self.dir, time.time(), 0.05))
 
 
 class PendingEventsTest(unittest.TestCase):
@@ -284,8 +286,8 @@ class ExchangeTest(unittest.TestCase):
     def test_next_without_fragments_times_out(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            next_notes(self.dir, wait=0.3)
-        self.assertEqual(buf.getvalue(), f"фрагментов нет — ждать дальше: {TOOL} --next {self.dir} --wait 0.3\n")
+            next_notes(self.dir, wait=0.05)
+        self.assertEqual(buf.getvalue(), f"фрагментов нет — ждать дальше: {TOOL} --next {self.dir} --wait 0.05\n")
 
     def test_wait_carries_into_printed_commands(self):
         # Фоновый --next с длинным ожиданием не скатывается к короткому через команды из своего вывода
@@ -321,7 +323,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertTrue(os.path.exists(url_file))
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            next_notes(self.dir, wait=0.3)
+            next_notes(self.dir, wait=0.05)
         self.assertEqual(buf.getvalue(), "разбор окончен: сервер страницы погас\n")
         self.assertFalse(os.path.exists(url_file))
 
@@ -465,8 +467,10 @@ class ExchangeTest(unittest.TestCase):
         self.assertIn("#1 · ответ на вопрос q:2\n  твой вопрос:\n  🤖 второй?", out)
         self.assertIn("#2 · ответ на вопрос q:1\n  твой вопрос:\n  🤖 первый?", out)
         self.assertEqual(catalog.read_delivered(self.dir), 2)
-        again = self.tool("--next", self.dir, "--wait", "1")
-        self.assertNotIn("◆ agent-diff", again.communicate(timeout=10)[0])
+        again = io.StringIO()
+        with contextlib.redirect_stdout(again):
+            next_notes(self.dir, wait=0.05)
+        self.assertNotIn("◆ agent-diff", again.getvalue())
 
     def test_reply_to_missing_agent_comment_says_so(self):
         self.annotate({"id": "other", "file": 0, "side": "new", "line": 1, "text": "чужой"})

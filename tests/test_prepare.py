@@ -300,7 +300,7 @@ class AwkwardNames(unittest.TestCase):
                 ("A", None, "новый файл.txt"),
             },
         )
-        r = self.tool("--render", out)
+        r = self.tool("--render", out, "--no-open")
         # 1 — предупреждение «нет annotations.json», страница при этом собрана
         self.assertIn(r.returncode, (0, 1), r.stderr)
         with open(os.path.join(out, "index.html")) as f:

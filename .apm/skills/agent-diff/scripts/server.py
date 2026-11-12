@@ -25,6 +25,9 @@ from page import LAUNCHERS, build_page, open_window, page_data, window_cmd
 
 SERVER_GONE = "сервер страницы погас"
 
+# Множитель всех пауз опроса ниже: тесты ставят 0 и не ждут интервалов, у человека переменной нет, и паузы как есть
+POLL_SCALE = float(os.environ.get("AGENT_DIFF_POLL_SCALE", "1"))
+
 
 # Вкладка шлёт alive раз в минуту: молчит три — закрыта, даже если bye не дошёл
 TAB_TTL = 180
@@ -43,12 +46,12 @@ WINDOW_IDLE = 60
 # висящий запрос держит поток сервера, а страница переподключается сразу, так что ждать дольше незачем
 EVENTS_WAIT = 25
 # Как часто POST events проверяет файлы: ответ агента появляется на странице с такой задержкой
-EVENTS_POLL = 0.3
+EVENTS_POLL = 0.3 * POLL_SCALE
 # Агент зовёт next следующим шагом после старта сервера, обычно за десяток секунд; окно ждёт его,
 # чтобы страница не начинала с «агент не слушает», а без next всё равно открывается и честно это показывает
 OPEN_WAIT = 30
 # next трогает agent.alive раз в 0,5 с: чаще проверять незачем
-LISTEN_POLL = 0.5
+LISTEN_POLL = 0.5 * POLL_SCALE
 # Сколько раз GET пробует собрать страницу, пока агент дописывает annotations.json: около трёх секунд
 GET_RETRIES = 10
 # Как часто сервер снимает рабочее дерево, пока страница ждёт событий: снимок стоит сотые доли секунды,
@@ -59,6 +62,12 @@ REFRESH_EVERY = 1.5
 REFRESH_DUTY = 20
 # Потолок паузы: один долгий снимок на холодном кэше не прячет правки рабочего дерева на минуты
 REFRESH_MAX = 15
+# Как часто POST note смотрит, напечатал ли next фрагмент
+DELIVER_POLL = 0.2 * POLL_SCALE
+# Как часто stop смотрит, убрал ли сервер server.url
+STOP_POLL = 0.1 * POLL_SCALE
+# Как часто serve_forever смотрит, не просят ли его погаснуть: столько ждёт shutdown после --stop
+SHUTDOWN_POLL = 0.5 * POLL_SCALE
 # Признак готовности в канале от сервера к start: нулевой байт не встретится в выводе старта
 READY = "\0"
 # Сервер гасит потоки и удаляет server.url за доли секунды: пять секунд — с запасом на занятую машину
@@ -142,7 +151,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
 
     def refresh(force=False):
         """Снимает рабочее дерево, если с прошлого раза прошло REFRESH_EVERY: новый снимок — новые данные страницы."""
-        if not force and time.time() - state["refreshed"] < min(
+        if not force and time.time() - state["refreshed"] < POLL_SCALE * min(
             REFRESH_MAX, max(REFRESH_EVERY, REFRESH_DUTY * state["refresh_cost"])
         ):
             return
@@ -282,7 +291,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
             # Ответ ждёт next: страница сразу видит, получил ли агент фрагмент
             deadline = time.time() + DELIVER_WAIT
             while catalog.read_delivered(path) < record["id"] and time.time() < deadline:
-                time.sleep(0.2)
+                time.sleep(DELIVER_POLL)
             self.reply(
                 200,
                 json.dumps({"id": record["id"], "delivered": catalog.read_delivered(path) >= record["id"]}),
@@ -346,7 +355,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
         if cmd:
             threading.Thread(target=open_after_agent, daemon=True).start()
         threading.Thread(target=idle, daemon=True).start()
-        srv.serve_forever()
+        srv.serve_forever(poll_interval=SHUTDOWN_POLL)
     finally:
         # Без server.url next понимает, что разбор окончен, и выходит
         catalog.remove_url(path)
@@ -418,7 +427,7 @@ def stop(path):
     while catalog.has_url(path):
         if time.time() >= deadline:
             raise ValueError(f"сервер страницы не погас за {STOP_WAIT} с")
-        time.sleep(0.1)
+        time.sleep(STOP_POLL)
     print("сервер остановлен")
 
 

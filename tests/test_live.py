@@ -15,6 +15,8 @@ from unittest import mock
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
+# Паузы опроса сервера — ожидание без проверки: в тестах их нет, и подпроцессы наследуют переменную
+os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
 import live
 import prepare
 from page import page_data

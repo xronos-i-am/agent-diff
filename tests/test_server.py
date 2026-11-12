@@ -531,7 +531,7 @@ class ExchangeTest(unittest.TestCase):
                 {
                     "title": "t",
                     "files": [],
-                    "live": {"root": root, "remote": "upstream", "base": "dev", "renames": 50, "min_lines": 5},
+                    "live": {"root": root, "base": "dev", "renames": 50, "min_lines": 5},
                 },
                 f,
             )
@@ -543,21 +543,18 @@ class ExchangeTest(unittest.TestCase):
                 [
                     "◆ agent-diff #1 · повторный анализ",
                     "  человек просит разобрать рабочее дерево заново",
-                    (
-                        f"  разобрать заново: cd '{root}' && {TOOL} --base dev --remote upstream -M 50 --min-lines 5"
-                        f" --prepare {self.dir}"
-                    ),
+                    f"  разобрать заново: cd '{root}' && {TOOL} --base dev -M 50 --min-lines 5 --prepare {self.dir}",
                 ]
             ),
         )
 
-    def test_reanalysis_command_skips_default_base_and_remote(self):
+    def test_reanalysis_command_skips_default_base(self):
         with open(os.path.join(self.dir, "map.json"), "w") as f:
             json.dump(
                 {
                     "title": "t",
                     "files": [],
-                    "live": {"root": "/r", "remote": None, "base": None, "renames": 30, "min_lines": 3},
+                    "live": {"root": "/r", "base": None, "renames": 30, "min_lines": 3},
                 },
                 f,
             )

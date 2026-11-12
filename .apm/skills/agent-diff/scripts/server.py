@@ -441,9 +441,8 @@ def prepare_cmd(path):
     if not cfg:
         return None
     args = [TOOL]
-    for key, value in (("--base", cfg.get("base")), ("--remote", cfg.get("remote"))):
-        if value:
-            args += [key, value]
+    if cfg.get("base"):
+        args += ["--base", cfg["base"]]
     args += ["-M", str(cfg["renames"]), "--min-lines", str(cfg["min_lines"]), "--prepare", path]
     return f"cd {shlex.quote(cfg['root'])} && {shlex.join(args)}"
 

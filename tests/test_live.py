@@ -280,9 +280,16 @@ class LiveTest(unittest.TestCase):
             with urllib.request.urlopen(req, timeout=EVENTS_WAIT + 5) as r:
                 ev = json.load(r)
         finally:
-            server.kill()
+            # Фоновый --serve выходит сам, а сервер живёт потомком: kill бьёт по родителю, гасит --stop
+            stopped = subprocess.run(
+                [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--stop", self.dir],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
             server.wait()
             server.stdout.close()
+        self.assertEqual(stopped.returncode, 0, stopped.stderr)
         self.assertEqual(ev["data"]["analyzed"], analyzed)
         self.assertNotEqual(ev["data"]["head"], analyzed)
         (f,) = ev["data"]["files"]

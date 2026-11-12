@@ -235,7 +235,6 @@ def analysis(args):
             if args.target
             else {
                 "root": root,
-                "remote": args.remote,
                 "base": args.base,
                 "renames": args.renames,
                 "min_lines": args.min_lines,

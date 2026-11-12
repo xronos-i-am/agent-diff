@@ -26,7 +26,7 @@ def refresh(path):
     cur = load(path, m["head"])
     shown = cur["head"] if cur else m["head"]
     root = cfg["root"]
-    target = resolve(root, None, cfg["remote"], cfg["base"])
+    target = resolve(root, None, None, cfg["base"])
     if target.head == shown:
         return False
     if target.head == m["head"]:

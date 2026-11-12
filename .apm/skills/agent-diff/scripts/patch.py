@@ -146,3 +146,31 @@ def numbered(patch, marks=()):
         else:
             rows.append(text)
     return "\n".join(rows)
+
+
+def trim(patch, limit, anchors):
+    """Патч, урезанный до limit строк целыми ханками, и сколько ханков и строк ушло: (патч, ханков, строк).
+
+    Ханк с якорем остаётся сверх предела: на строку, к которой привязан комментарий или фрагмент, страница
+    должна показать диф. anchors — (сторона, строка) файла."""
+    lines = patch.split("\n")
+    starts = [i for i, line in enumerate(lines) if HUNK.match(line)]
+    if len(lines) <= limit or not starts:
+        return patch, 0, 0
+    kept = lines[: starts[0]]
+    used, dropped, dropped_lines = starts[0], 0, 0
+    for k, a in enumerate(starts):
+        body = lines[a : starts[k + 1] if k + 1 < len(starts) else len(lines)]
+        m = HUNK.match(body[0])
+        old = (int(m[1]), int(m[1]) + int(m[2] or 1))
+        new = (int(m[3]), int(m[3]) + int(m[4] or 1))
+        pinned = any(
+            (old if side == "old" else new)[0] <= n < (old if side == "old" else new)[1] for side, n in anchors
+        )
+        if used + len(body) <= limit or pinned:
+            kept += body
+            used += len(body)
+        else:
+            dropped += 1
+            dropped_lines += len(body)
+    return "\n".join(kept), dropped, dropped_lines

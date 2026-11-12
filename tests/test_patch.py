@@ -12,7 +12,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts"))
 from gitcmd import DIFF, GitError, git
-from patch import hunk_lines, numbered, parse_diff
+from patch import hunk_lines, numbered, parse_diff, trim
 
 PATCH = """diff --git a/a.py b/a.py
 index 1111111..2222222 100644
@@ -223,3 +223,33 @@ class ParseDiff(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def big_patch(hunks, size=10):
+    """Патч из hunks ханков по size строк, ханк k — строки новой версии с 100*k+1."""
+    out = ["diff --git a/x.lock b/x.lock", "--- a/x.lock", "+++ b/x.lock"]
+    for k in range(hunks):
+        start = 100 * k + 1
+        out.append(f"@@ -{start},{size} +{start},{size} @@")
+        out += [f"+line{start + n}" if n % 2 else f" line{start + n}" for n in range(size)]
+        # Счётчик: добавленные строки не бывают контекстом, поэтому старая сторона короче — считаем честно
+    return "\n".join(out)
+
+
+class TrimTest(unittest.TestCase):
+    def test_under_limit_untouched(self):
+        p = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b"
+        self.assertEqual(trim(p, 100, []), (p, 0, 0))
+
+    def test_drops_whole_hunks_over_limit(self):
+        p = big_patch(10)
+        trimmed, hunks, lines = trim(p, 3 + 2 * 11, [])
+        self.assertEqual(trimmed.count("\n@@ "), 2)
+        self.assertEqual(hunks, 8)
+        self.assertEqual(lines, 8 * 11)
+
+    def test_anchored_hunk_stays_over_limit(self):
+        p = big_patch(10)
+        trimmed, hunks, _ = trim(p, 3 + 11, [("new", 905)])
+        self.assertIn("line905", trimmed)
+        self.assertEqual(hunks, 8)

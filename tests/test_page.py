@@ -167,5 +167,41 @@ class WindowCmd(unittest.TestCase):
         self.assertNotIn(" ", url)
 
 
+class LimitGenerated(unittest.TestCase):
+    def data(self, anchor):
+        out = ["diff --git a/x.lock b/x.lock", "--- a/x.lock", "+++ b/x.lock"]
+        for k in range(10):
+            n = 100 * k + 1
+            out += [f"@@ -{n},0 +{n},5 @@", *(f"+l{n + i}" for i in range(5))]
+        generated = {"category": "generated", "old": "x.lock", "new": "x.lock", "patch": "\n".join(out), "lines": ["a"]}
+        read = {"category": "read", "old": "a.py", "new": "a.py", "patch": "\n".join(out), "lines": ["a"]}
+        return {"files": [generated, read], "discussions": [{"anchor": anchor}]}
+
+    def test_trims_only_generated_and_keeps_anchored_hunk(self):
+        with mock.patch.object(page, "GENERATED_PATCH_LINES", 15):
+            data = self.data({"path": "x.lock", "side": "new", "start": 902, "end": 902})
+            page.limit_generated(data)
+        gen, read = data["files"]
+        self.assertIn("+l902", gen["patch"])
+        self.assertEqual(gen["patch"].count("\n@@ "), 3)
+        self.assertEqual(gen["truncated"]["hunks"], 7)
+        self.assertEqual(gen["lines"], [])
+        self.assertNotIn("truncated", read)
+        self.assertNotIn("key", read)
+        self.assertEqual(read["lines"], ["a"])
+
+    def test_key_follows_anchors(self):
+        keys = []
+        for anchor in (
+            {"path": "x.lock", "side": "new", "start": 2, "end": 2},
+            {"path": "x.lock", "side": "new", "start": 902, "end": 902},
+        ):
+            with mock.patch.object(page, "GENERATED_PATCH_LINES", 15):
+                data = self.data(anchor)
+                page.limit_generated(data)
+            keys.append(data["files"][0]["key"])
+        self.assertNotEqual(keys[0], keys[1])
+
+
 if __name__ == "__main__":
     unittest.main()

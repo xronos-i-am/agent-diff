@@ -15,6 +15,10 @@ requires-python = ">=3.9"
 [project.scripts]
 agent-diff = "agent_diff:main"
 
+# make bench: браузер для замера страницы
+[dependency-groups]
+dev = ["playwright>=1.49"]
+
 # Версия одна — в apm.yml: её поднимает make release
 [tool.hatch.version]
 path = "apm.yml"

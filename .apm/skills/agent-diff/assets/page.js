@@ -40,6 +40,24 @@ function stat(f) {
   return s;
 }
 
+// Открытые файлы рисуются, когда подходят к окну: 200 файлов диффа сразу — миллион элементов DOM и десятки секунд.
+// Пока файл не нарисован, его место держит оценка высоты — строка патча на строку таблицы, — а Ctrl+F находит
+// копию патча. Замер: make bench
+const LAZY_MARGIN = '1500px 0px';
+const ROW_PX = 20;
+const lazy =
+  typeof IntersectionObserver === 'undefined'
+    ? null
+    : new IntersectionObserver(
+        entries =>
+          entries.forEach(en => {
+            if (!en.isIntersecting) return;
+            lazy.unobserve(en.target);
+            en.target.draw?.();
+          }),
+        {rootMargin: LAZY_MARGIN},
+      );
+
 function fileBlock(i, role, note, open) {
   const f = D.files[i];
   const d = document.createElement('details');
@@ -85,16 +103,25 @@ function fileBlock(i, role, note, open) {
       d.dataset.drawn = '1';
       // Копия патча нужна поиску, пока дифф не нарисован: у нарисованного файла она нашлась бы второй раз
       d.querySelector('.find-copy')?.remove();
-      drawDiff(fileOf(d), d.querySelector('.diff'));
+      const diff = d.querySelector('.diff');
+      diff.style.minHeight = '';
+      drawDiff(fileOf(d), diff);
     }
   };
   // Переход к перенесённому блоку рисует файл сразу: событие toggle приходит позже, чем нужна прокрутка
   d.draw = draw;
   d.addEventListener('toggle', () => {
     box.checked = !d.open;
-    if (d.open) draw();
+    // Событие приходит и при создании открытого блока: рисует его observer, когда блок подойдёт к окну
+    if (d.open) lazy ? lazy.observe(d) : draw();
   });
-  if (d.open) requestAnimationFrame(draw);
+  if (d.open) {
+    if (lazy) {
+      const patch = f.patch || '';
+      if (patch.includes('@@')) d.querySelector('.diff').style.minHeight = `${patch.split('\n').length * ROW_PX}px`;
+      lazy.observe(d);
+    } else requestAnimationFrame(draw);
+  }
   return d;
 }
 
@@ -130,7 +157,7 @@ function queueCopies() {
   copiesQueued = true;
   const idle = window.requestIdleCallback || (fn => setTimeout(fn, 50));
   const step = () => {
-    const d = document.querySelector('details.file:not([open]):not([data-drawn]):not([data-copy])');
+    const d = document.querySelector('details.file:not([data-drawn]):not([data-copy])');
     if (!d) {
       copiesQueued = false;
       return;
@@ -268,6 +295,12 @@ function drawDiff(i, el) {
   decorate(i, el);
   expandControls(i, el);
   alignRows(el);
+  if (f.truncated)
+    el.insertAdjacentHTML(
+      'beforeend',
+      `<div class="file-cmts muted">Показано не всё: ещё ${f.truncated.hunks} ханков, ${f.truncated.lines} строк патча — ` +
+        'файл сгенерирован, остальное смотрите в git diff</div>',
+    );
 }
 
 // Колонки — две таблицы, и перенесённая строка одной выше своей пары в другой: пара встаёт на высоту большей

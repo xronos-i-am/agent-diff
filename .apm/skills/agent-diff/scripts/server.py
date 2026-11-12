@@ -54,6 +54,11 @@ GET_RETRIES = 10
 # Как часто сервер снимает рабочее дерево, пока страница ждёт событий: снимок стоит сотые доли секунды,
 # а правка агента появляется на странице с такой задержкой
 REFRESH_EVERY = 1.5
+# Снимок большого репозитория стоит секунды CPU: пауза между снимками — не меньше REFRESH_DUTY его длительностей,
+# и сервер в простое занимает не больше 1/REFRESH_DUTY процессора
+REFRESH_DUTY = 20
+# Потолок паузы: один долгий снимок на холодном кэше не прячет правки рабочего дерева на минуты
+REFRESH_MAX = 15
 # Признак готовности в канале от сервера к start: нулевой байт не встретится в выводе старта
 READY = "\0"
 # Сервер гасит потоки и удаляет server.url за доли секунды: пять секунд — с запасом на занятую машину
@@ -125,15 +130,25 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
     tabs = {}
     # Процессы окон, которые открыл сервер: закрыты все — страницу закрыли, а не ушли в другую вкладку
     windows = []
-    state = {"started": time.time(), "opened_at": 0.0, "bye_at": 0.0, "refreshed": 0.0, "refresh_error": None}
+    state = {
+        "started": time.time(),
+        "opened_at": 0.0,
+        "bye_at": 0.0,
+        "refreshed": 0.0,
+        "refresh_error": None,
+        "refresh_cost": 0.0,
+    }
     refreshing = threading.Lock()
 
     def refresh(force=False):
         """Снимает рабочее дерево, если с прошлого раза прошло REFRESH_EVERY: новый снимок — новые данные страницы."""
-        if not force and time.time() - state["refreshed"] < REFRESH_EVERY:
+        if not force and time.time() - state["refreshed"] < min(
+            REFRESH_MAX, max(REFRESH_EVERY, REFRESH_DUTY * state["refresh_cost"])
+        ):
             return
         if not refreshing.acquire(blocking=force):
             return
+        began = time.time()
         try:
             live.refresh(path)
             state["refresh_error"] = None
@@ -144,6 +159,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 print(f"agent-diff: правки рабочего дерева не показаны: {e}", flush=True)
         finally:
             state["refreshed"] = time.time()
+            state["refresh_cost"] = state["refreshed"] - began
             refreshing.release()
 
     def agent_listening():

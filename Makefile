@@ -5,7 +5,7 @@ KIT := apm_modules/xronos-i-am/skill-kit/kit
 # Корень Claude для apm install -g: ~/.claude/skills и rules — симлинки сюда, а сквозь симлинк apm не пишет
 APM_GLOBAL_ENV := CLAUDE_CONFIG_DIR=$(HOME)/.claude-profiles/shared
 
-.PHONY: install setup test lint release
+.PHONY: install setup test lint bench release
 install:
 	@tag=$$(git ls-remote --tags --sort=-v:refname origin 'v*' | sed -n '1s#.*refs/tags/\(v[^^]*\).*#\1#p'); \
 	[ -n "$$tag" ] || { echo "make install: у origin нет тега vX.Y.Z — выпустите версию: make release" >&2; exit 1; }; \
@@ -35,6 +35,13 @@ lint:
 	ruff check .
 	ruff format --check .
 	biome check .
+
+# Замер масштаба: синтетический MR из цели issue #61 — цифры разбора, страницы, refresh и браузера. Нужен
+# Playwright из dev-группы pyproject.toml; браузер: uv run --group dev playwright install chromium.
+# В CI не гоняется: цифры на раннере шумные
+bench:
+	@command -v uv >/dev/null || { echo "make bench: нет uv — поставьте его: make setup" >&2; exit 1; }
+	uv run --only-group dev python bench/bench.py $(BENCH_ARGS)
 
 # make release [minor|major] — по умолчанию patch; слово после release уходит в release.sh, и он
 # проверяет его до выпуска, а не make — после

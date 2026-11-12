@@ -6,6 +6,7 @@ import re
 import subprocess
 import tempfile
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 
 from gitcmd import DIFF, git
 from patch import parse_diff
@@ -266,33 +267,46 @@ def nocontent_note(root, e, head):
     return None
 
 
+WORKERS = min(8, os.cpu_count() or 1)
+
+
+def pmap(fn, items):
+    """fn по items в потоках, порядок как у items: git и difft — отдельные процессы, и потоки их ждут параллельно."""
+    with ThreadPoolExecutor(WORKERS) as pool:
+        return list(pool.map(fn, items))
+
+
 def classify(root, items, old, head, has_difft):
     """Категория каждого файла. Перенос кода категории не даёт: в новом месте у кода другие импорты,
     область видимости и порядок выполнения, и файл с переносом читается, а перенесённые строки
     страница подсвечивает."""
+
+    def category(e):
+        changed = e.add + e.dele
+        if is_generated(e.path):
+            return "generated"
+        if e.binary:
+            return "binary"
+        if e.status == "R" and changed == 0:
+            return "renamed"
+        if e.status == "D":
+            return "deleted"
+        if note := nocontent_note(root, e, head):
+            e.detail = note
+            return "nocontent"
+        if e.status == "A" or changed == 0:
+            return "read"
+        if whitespace_only(root, e, old, head):
+            e.detail = "пробелы"
+            return "nocontent"
+        if has_difft:
+            with tempfile.TemporaryDirectory() as tmp:
+                if formatting_only(root, e, old, head, tmp):
+                    e.detail = "форматирование"
+                    return "nocontent"
+        return "read"
+
     groups = {k: [] for k in CATEGORIES}
-    with tempfile.TemporaryDirectory() as tmp:
-        for e in items:
-            changed = e.add + e.dele
-            if is_generated(e.path):
-                groups["generated"].append(e)
-            elif e.binary:
-                groups["binary"].append(e)
-            elif e.status == "R" and changed == 0:
-                groups["renamed"].append(e)
-            elif e.status == "D":
-                groups["deleted"].append(e)
-            elif note := nocontent_note(root, e, head):
-                e.detail = note
-                groups["nocontent"].append(e)
-            elif e.status == "A" or changed == 0:
-                groups["read"].append(e)
-            elif whitespace_only(root, e, old, head):
-                e.detail = "пробелы"
-                groups["nocontent"].append(e)
-            elif has_difft and formatting_only(root, e, old, head, tmp):
-                e.detail = "форматирование"
-                groups["nocontent"].append(e)
-            else:
-                groups["read"].append(e)
+    for e, k in zip(items, pmap(category, items)):
+        groups[k].append(e)
     return groups

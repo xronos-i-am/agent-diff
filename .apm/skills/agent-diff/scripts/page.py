@@ -12,7 +12,8 @@ import sys
 import catalog
 import discussions
 import live
-from patch import side_lines
+from analysis import file_key
+from patch import side_lines, trim
 
 PAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "assets", "page.html")
 # Код страницы лежит отдельными файлами, чтобы его видели линтеры, и встаёт в шаблон вместо заглушки
@@ -176,6 +177,33 @@ def load_annotations(path, files):
     return {"summary": ann.get("summary", ""), "groups": groups, "comments": comments}, warnings
 
 
+# Патч файла категории generated — lock-файл на сто тысяч строк — страница не рисует целиком: сверх предела
+# ханки уходят, а строки файла для раскрытия контекста не отдаются. Замер: make bench
+GENERATED_PATCH_LINES = 2000
+
+
+def limit_generated(data):
+    """Урезает патчи generated-файлов. Ханки с якорями обсуждений остаются: комментарий не теряет строку."""
+    anchors = {}
+    for d in data["discussions"]:
+        a = d["anchor"]
+        if a.get("path") is None or not a.get("start"):
+            continue
+        for n in range(a["start"], (a["end"] or a["start"]) + 1):
+            anchors.setdefault(a["path"], []).append((a["side"], n))
+    for f in data["files"]:
+        if f["category"] != "generated":
+            continue
+        f["lines"] = []
+        mine = [x for p in (f["old"], f["new"]) for x in anchors.get(p, ())]
+        f["patch"], hunks, lines = trim(f["patch"], GENERATED_PATCH_LINES, mine)
+        if hunks:
+            f["truncated"] = {"hunks": hunks, "lines": lines}
+        # Ключ — по тому, что получит страница: новый комментарий к отброшенному ханку возвращает его в патч,
+        # и страница с прежним ключом оставила бы урезанный
+        f["key"] = file_key({k: v for k, v in f.items() if k != "key"})
+
+
 def page_data(path):
     """Данные страницы: карта, аннотация и переписка — фрагменты человека и ответы агента на них.
 
@@ -199,6 +227,7 @@ def page_data(path):
         data["ann"], data["files"], data["notes"], data["replies"], catalog.read_resolved(path), questions
     )
     data["delivered"] = catalog.read_delivered(path)
+    limit_generated(data)
     return data, warnings
 
 

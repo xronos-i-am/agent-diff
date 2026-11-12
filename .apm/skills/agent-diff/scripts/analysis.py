@@ -8,7 +8,7 @@ import shutil
 
 from card import card_text
 from gitcmd import DIFF, git
-from mechanics import blocks, classify, entries, moved_lines
+from mechanics import blocks, classify, entries, moved_lines, pmap
 
 
 def patch_for(root, e, old, head, renames):
@@ -80,7 +80,7 @@ class Analysis:
             "repo": os.path.basename(self.root),
             "old": self.target.old,
             "head": self.target.head,
-            "files": [self.file(e, category[id(e)], (fresh or {}).get(e.new, [])) for e in self.items],
+            "files": pmap(lambda e: self.file(e, category[id(e)], (fresh or {}).get(e.new, [])), self.items),
             "card": self.card,
             "pairs": [
                 {"from": a, "from_start": a1, "from_end": a2, "to": b, "to_start": b1, "to_end": b2}

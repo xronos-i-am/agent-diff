@@ -366,6 +366,18 @@ class ExchangeTest(unittest.TestCase):
         self.assertNotIn("x = 1", thread_block)
         self.assertIn("комментарий: а если нет?", thread_block)
 
+    def test_thread_reply_without_lines_has_no_line_number(self):
+        # Файл фрагмента удалён между снимками: onto.note обнулил строки, а ответ в его ветке пришёл с start: null
+        self.queue({"id": 1, **self.NOTE})
+        catalog.add_reply(self.dir, 1, "ответ")
+        self.queue({"id": 2, **self.NOTE, "start": None, "end": None, "text": "а теперь?", "thread": 1,
+                    "snapshot": "0123456789abcdef"})
+
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        thread_block = out.split("◆ agent-diff #2")[1]
+        self.assertTrue(thread_block.startswith(" · ответ в ветке #1 · a.py new · снимок 0123456789\n"), thread_block)
+        self.assertNotIn("None", out)
+
     def test_reanalysis_and_snapshot_reach_agent(self):
         self.queue({"id": 1, **self.NOTE, "snapshot": "0123456789abcdef"}, {"id": 2, "kind": "reanalyze"})
         out, _ = self.tool("--next", self.dir).communicate(timeout=5)

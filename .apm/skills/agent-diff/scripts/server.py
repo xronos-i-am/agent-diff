@@ -419,7 +419,10 @@ def note_block(path, r, records, wait=None):
     """Блок `◆ agent-diff #N` фрагмента r для агента; records — все фрагменты каталога, для веток;
     wait — --wait, с которым ждёт команда ответа."""
     lines = (r.get("code") or "").split("\n")
-    where = f"{r.get('side')}:{r.get('start')}" + (f"–{r.get('end')}" if r.get("end") != r.get("start") else "")
+    where = str(r.get("side"))
+    # У фрагмента без строк — файл удалён между снимками — только сторона, как where на странице
+    if r.get("start") is not None:
+        where += f":{r['start']}" + (f"–{r.get('end')}" if r.get("end") != r["start"] else "")
     # Правые строки фрагмента — на снимке, который показывала страница: после правок он новее
     # разобранного, а левые всегда на базе разбора
     where += f" · снимок {r['snapshot'][:10]}" if r.get("snapshot") and r.get("side") == "new" else ""

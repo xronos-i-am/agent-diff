@@ -185,14 +185,15 @@ const createTalk = (() => {
       const said = {};
       let last = null;
       if (inc.author !== 'agent') {
-        last = +String(inc.id).slice(2);
-        entries.push({note: last, client_id: inc.client_id, text: inc.text});
+        const raw = inc.id ? +String(inc.id).slice(2) : Number.NaN;
+        last = Number.isNaN(raw) ? undefined : raw;
+        entries.push({note: last, client_id: inc.client_id, text: inc.text, state: inc.state});
       }
       for (const item of inc.replies || []) {
         if (item.author === 'human') {
           last = item.note;
-          entries.push({note: item.note, client_id: item.client_id, text: item.text});
-        } else if (last !== null) {
+          entries.push({note: item.note, client_id: item.client_id, text: item.text, state: item.state});
+        } else if (last !== null && last !== undefined) {
           said[last] = said[last] || [];
           said[last].push(item.text);
         }
@@ -245,7 +246,7 @@ const createTalk = (() => {
             note: item.note,
             client_id: item.client_id,
             text: item.text,
-            state: 'late',
+            state: item.state || (item.note !== undefined ? 'late' : 'copied'),
             err: undefined,
           };
         });
@@ -307,6 +308,109 @@ const createTalk = (() => {
       return {total: all.length, waiting: all.filter(item => item.waiting).length};
     };
 
+    // Снимок Переписки в формате D для сохранения автономной страницы
+    function snapshot() {
+      const allNotes = [];
+      const allReplies = [];
+      let maxDelivered = 0;
+
+      function formatEntries(entries, threadId) {
+        const result = [];
+        for (const entry of entries) {
+          const h = {author: 'human', text: entry.text};
+          if (entry.note !== undefined) h.note = entry.note;
+          if (entry.client_id !== undefined) h.client_id = entry.client_id;
+          if (entry.state) h.state = entry.state;
+          result.push(h);
+
+          const noteRecord = {text: entry.text};
+          if (entry.note !== undefined) noteRecord.id = entry.note;
+          if (entry.client_id !== undefined) noteRecord.client_id = entry.client_id;
+          if (threadId !== undefined) noteRecord.thread = threadId;
+          allNotes.push(noteRecord);
+
+          if (entry.note !== undefined && (entry.state === 'ok' || answers[entry.note]?.length)) {
+            if (entry.note > maxDelivered) maxDelivered = entry.note;
+          }
+
+          for (const text of answers[entry.note] || []) {
+            result.push({author: 'agent', text});
+            if (entry.note !== undefined) {
+              allReplies.push({id: entry.note, text});
+            }
+          }
+        }
+        return result;
+      }
+
+      const discussions = discs.map(disc => {
+        const anchor = {
+          path: orNull(disc.path),
+          side: orNull(disc.side),
+          start: orNull(disc.start),
+          end: orNull(disc.end),
+          lost: !!disc.lost,
+        };
+        if (disc.author === 'agent') {
+          return {
+            id: disc.id,
+            author: disc.author,
+            origin: disc.origin,
+            anchor,
+            text: disc.text,
+            replies: formatEntries(disc.entries, disc.id),
+            status: disc.status || 'open',
+          };
+        }
+        // Human question
+        const first = disc.entries[0];
+        const replies = [];
+        if (first) {
+          const rootRecord = {
+            text: first.text,
+            ...selectionOf(disc),
+          };
+          if (first.note !== undefined) rootRecord.id = first.note;
+          if (first.client_id !== undefined) rootRecord.client_id = first.client_id;
+          allNotes.push(rootRecord);
+
+          if (first.note !== undefined && (first.state === 'ok' || answers[first.note]?.length)) {
+            if (first.note > maxDelivered) maxDelivered = first.note;
+          }
+
+          for (const text of answers[first.note] || []) {
+            replies.push({author: 'agent', text});
+            if (first.note !== undefined) {
+              allReplies.push({id: first.note, text});
+            }
+          }
+        }
+        const threadRef = disc.id || (first?.note !== undefined ? first.note : undefined);
+        replies.push(...formatEntries(disc.entries.slice(1), threadRef));
+
+        const item = {
+          author: 'human',
+          origin: 'human_question',
+          anchor,
+          text: first ? first.text : '',
+          replies,
+          status: disc.status || 'open',
+        };
+        if (disc.id !== undefined) item.id = disc.id;
+        else if (first?.note !== undefined) item.id = `h:${first.note}`;
+        if (disc.code !== undefined) item.code = disc.code;
+        if (first && first.client_id !== undefined) item.client_id = first.client_id;
+        return item;
+      });
+
+      return {
+        discussions,
+        delivered: maxDelivered,
+        notes: allNotes,
+        replies: allReplies,
+      };
+    }
+
     if (initial) {
       place(initial);
       cur = (initial.replies || []).length;
@@ -330,6 +434,7 @@ const createTalk = (() => {
       thinking,
       hasLate,
       cursor,
+      snapshot,
     };
   }
 

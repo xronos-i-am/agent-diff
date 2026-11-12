@@ -512,3 +512,87 @@ test('вопрос агента к строке стоит у файла, а п�
     ],
   );
 });
+
+test('snapshot возвращает снимок обсуждений со всеми ответами, ветками и статусами', () => {
+  const initial = {
+    files: [{old: 'a.py', new: 'a.py'}],
+    delivered: 1,
+    discussions: [
+      agent('main-port', 'a.py', 5, 'порт сменился', {
+        replies: [
+          {author: 'human', text: 'почему?', note: 1},
+          {author: 'agent', text: 'так надо'},
+        ],
+      }),
+      human(2, 'a.py', 10, 12, 'вопрос', {code: 'var x = 1;'}),
+    ],
+    replies: [{id: 1, text: 'так надо'}],
+  };
+  const talk = createTalk(initial);
+
+  // Ответ агента на второй вопрос
+  talk.reply({id: 2, text: 'ответ на вопрос 2'});
+
+  // Человек пишет продолжение в первой ветке
+  const follow = talk.send({
+    path: 'a.py',
+    side: 'new',
+    start: 5,
+    end: 5,
+    code: '',
+    text: 'ясно',
+    thread: 'a:main-port',
+  });
+  talk.sent(follow.key, {id: 3, delivered: true});
+
+  // Закрываем второй вопрос
+  const t2 = talk.fileThreads(0).find(t => t.id === 2);
+  talk.setStatus(t2.key, 'resolved');
+
+  // Офлайн-фрагмент без сервера
+  talk.send({path: 'a.py', side: 'new', start: 1, end: 1, code: 'x', text: 'офлайн'}, {copied: true});
+
+  const snap = talk.snapshot();
+  assert.equal(snap.discussions.length, 3);
+  assert.equal(snap.delivered, 3);
+  assert.equal(snap.replies.length, 2);
+  assert.equal(snap.notes.length, 4);
+
+  // У офлайн-фрагмента нет фейкового h:<key> id
+  const offDisc = snap.discussions.find(d => d.text === 'офлайн');
+  assert.ok(offDisc);
+  assert.equal(offDisc.id, undefined);
+
+  // Снимок инициализирует новый экземпляр talk с идентичным состоянием
+  const restored = createTalk({files: initial.files, delivered: snap.delivered, discussions: snap.discussions});
+  const threads = restored.fileThreads(0);
+  assert.equal(threads.length, 3);
+
+  const rOff = threads.find(t => t.text === 'офлайн');
+  assert.ok(rOff);
+  assert.equal(rOff.items[0].state, 'copied');
+
+  const rAgent = threads.find(t => t.discussion === 'a:main-port');
+  assert.ok(rAgent);
+  assert.deepEqual(
+    rAgent.items.map(item => [item.type, item.text]),
+    [
+      ['agent', 'порт сменился'],
+      ['sent', 'почему?'],
+      ['agent', 'так надо'],
+      ['sent', 'ясно'],
+      ['wait', undefined],
+    ],
+  );
+
+  const rHuman = threads.find(t => t.discussion === 'h:2');
+  assert.ok(rHuman);
+  assert.equal(rHuman.resolved, true);
+  assert.deepEqual(
+    rHuman.items.map(item => [item.type, item.text]),
+    [
+      ['sent', 'вопрос'],
+      ['agent', 'ответ на вопрос 2'],
+    ],
+  );
+});

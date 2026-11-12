@@ -710,7 +710,7 @@ document.addEventListener('keydown', e => {
 });
 
 // Выделение в панели диффа → фрагмент с привязкой к файлу, стороне и строкам
-const SERVED = location.protocol.startsWith('http');
+const SERVED = !D.exported && location.protocol.startsWith('http');
 const askBtn = document.getElementById('ask-btn');
 const ask = document.getElementById('ask');
 const toast = document.getElementById('toast');
@@ -1221,6 +1221,69 @@ ask.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeAsk();
 });
 
+// Сохранение автономной копии страницы в HTML-файл
+function exportFileName() {
+  const repo = (D.repo || 'diff').replace(/^.*[\\/]/, '').replace(/[^\w.-]+/g, '-') || 'diff';
+  const head = (D.head || D.analyzed || 'head').slice(0, 10).replace(/[^\w.-]+/g, '-') || 'head';
+  return `agent-diff-${repo}-${head}.html`;
+}
+
+function exportHtml() {
+  const snapshotD = JSON.parse(JSON.stringify(D));
+  snapshotD.exported = true;
+  snapshotD.files.forEach((f, i) => {
+    const el = document.getElementById(`f${i}`);
+    if (el) f.open = el.open;
+  });
+  if (talk?.snapshot) {
+    const snap = talk.snapshot();
+    snapshotD.discussions = snap.discussions;
+    if (snap.delivered > (snapshotD.delivered || 0)) {
+      snapshotD.delivered = snap.delivered;
+    }
+    if (snap.notes.length) snapshotD.notes = snap.notes;
+    if (snap.replies.length) snapshotD.replies = snap.replies;
+  }
+
+  const doc = document.documentElement.cloneNode(true);
+  const barhost = doc.querySelector('#barhost');
+  if (barhost) barhost.innerHTML = '';
+  const app = doc.querySelector('#app');
+  if (app) app.innerHTML = '';
+  const plist = doc.querySelector('.plist');
+  if (plist) plist.innerHTML = '';
+  const panel = doc.querySelector('#panel');
+  if (panel) panel.hidden = true;
+  const ask = doc.querySelector('#ask');
+  if (ask) ask.removeAttribute('style');
+  const askBtn = doc.querySelector('#ask-btn');
+  if (askBtn) askBtn.removeAttribute('style');
+  const toast = doc.querySelector('#toast');
+  if (toast) toast.innerHTML = '';
+
+  const dataScript = doc.querySelector('#data');
+  const payload = JSON.stringify(snapshotD).replace(/<\//g, '<\\/');
+  if (dataScript) dataScript.textContent = payload;
+
+  const scripts = doc.querySelectorAll('body script:not(#data)');
+  for (const s of scripts) {
+    s.textContent = s.textContent.replace(/const SERVED = .*?;/, 'const SERVED = false;');
+  }
+
+  const html = `<!doctype html>\n${doc.outerHTML}`;
+  const blob = new Blob([html], {type: 'text/html;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = exportFileName();
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 1000);
+}
+
 // prev — блоки прежней отрисовки по ключу и раскрытость файлов по пути; без него раскрыто то, что велит аннотация
 function build(prev) {
   const take = (i, role, note, open) => {
@@ -1234,6 +1297,8 @@ function build(prev) {
     if (prev) {
       const was = prev.files.get(D.files[i].new || D.files[i].old);
       open = was && was.patch === D.files[i].patch ? was.open : true;
+    } else if (D.files[i].open !== undefined) {
+      open = D.files[i].open;
     }
     return fileBlock(i, role, note, open);
   };
@@ -1266,18 +1331,20 @@ function build(prev) {
       ? `<button data-a="reanalyze" title="Агент разберёт текущее рабочее дерево заново">🔄 Повторный анализ</button>` +
         `<span id="re-state"></span>`
       : '') +
+    `<button data-a="save-html" title="Сохранить страницу в HTML-файл">💾 Сохранить HTML</button>` +
     `<span class="legend muted"><span style="background:var(--mine)">выделите строки — 💬 агенту</span>` +
     (D.files.some(f => f.fresh?.length) ? `<span style="background:var(--fresh)">изменено</span>` : '') +
     `</span><span id="agent-state" hidden></span>` +
     (SERVED ? `<span id="thinking" hidden></span>` : '');
   bar.addEventListener('click', e => {
-    const a = e.target.dataset.a;
+    const a = e.target.closest('[data-a]')?.dataset.a;
     if (a === 'reanalyze') reanalyze();
     else if (a === 'panel') {
       // Кнопка с счётчиком обсуждений открывает панель на «Обсуждениях»
       if (!panelOpen) panelTab = 'talk';
       setPanel(!panelOpen);
-    } else if (a)
+    } else if (a === 'save-html') exportHtml();
+    else if (a)
       document.querySelectorAll('details.file').forEach(d => {
         d.open = a === 'open';
       });

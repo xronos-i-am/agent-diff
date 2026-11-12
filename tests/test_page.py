@@ -68,6 +68,13 @@ class BuildPage(unittest.TestCase):
         self.assertIn("<title>__DATA__ и __PAGE_JS__</title>", html)
         self.assertEqual(html.count(asset("page.js")), 1)
 
+    def test_page_has_save_html_button(self):
+        """В тулбаре страницы есть кнопка сохранения HTML."""
+        html = self.build("")
+        self.assertIn('data-a="save-html"', html)
+        self.assertIn("💾 Сохранить HTML", html)
+        self.assertIn("function exportHtml()", html)
+
 
 class Categories(unittest.TestCase):
     def test_page_titles_every_category(self):

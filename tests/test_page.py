@@ -151,21 +151,6 @@ class WindowCmd(unittest.TestCase):
             self.assertIsNone(self.cmd("darwin", {"xdg-open"}))
         self.assertIn("open", out.call_args.args[0])
 
-    def test_page_address_encodes_spaces_in_path(self):
-        tmp = tempfile.mkdtemp(prefix="agent diff ")
-        self.addCleanup(shutil.rmtree, tmp)
-        with open(os.path.join(tmp, "map.json"), "w") as f:
-            json.dump({"title": "t", "files": []}, f)
-        with (
-            mock.patch.object(page, "window_cmd", return_value=None) as cmd,
-            mock.patch("builtins.print"),
-        ):
-            page.render_page(tmp, True)
-        url = cmd.call_args.args[0]
-        self.assertTrue(url.startswith("file:///"), url)
-        self.assertIn("agent%20diff%20", url)
-        self.assertNotIn(" ", url)
-
 
 class LimitGenerated(unittest.TestCase):
     def data(self, anchor):

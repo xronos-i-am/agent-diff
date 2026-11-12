@@ -1,8 +1,7 @@
 """Команда agent-diff для терминала, поставленная из git так, как велит README: uv tool install
-собирает колесо из коммита, а установленная команда строит страницу без исходников рядом."""
+собирает колесо из коммита, а установленная команда печатает карту изменений без исходников рядом."""
 
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -40,7 +39,7 @@ class InstalledCommand(unittest.TestCase):
         commit_all(src, "снимок")
         return src
 
-    def test_installed_command_builds_page(self):
+    def test_installed_command_prints_map(self):
         env = dict(
             os.environ,
             UV_TOOL_DIR=os.path.join(self.tmp, "tools"),
@@ -59,10 +58,8 @@ class InstalledCommand(unittest.TestCase):
         with open(os.path.join(repo, "a.txt"), "w") as f:
             f.write("два\n")
 
-        out = sh(tool, "--html", "--no-open", cwd=repo, env=env)
-        page = os.path.join(re.search(r"^каталог: (.+)$", out, re.MULTILINE).group(1), "index.html")
-        with open(page) as f:
-            self.assertIn("два", f.read())
+        out = sh(tool, cwd=repo, env=env)
+        self.assertIn("a.txt", out)
 
 
 if __name__ == "__main__":

@@ -281,13 +281,6 @@ class ServerUrl(CatalogCase):
         self.assertFalse(catalog.has_url(self.dir))
 
 
-class Page(CatalogCase):
-    def test_returns_path_of_written_page(self):
-        page = catalog.write_page(self.dir, "<html>")
-        self.assertEqual(page, self.file("index.html"))
-        self.assertEqual(self.read("index.html"), "<html>")
-
-
 class Log(CatalogCase):
     def test_open_and_read_log(self):
         self.assertEqual(catalog.read_log(self.dir), "")

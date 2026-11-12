@@ -714,7 +714,6 @@ document.addEventListener('keydown', e => {
 });
 
 // Выделение в панели диффа → фрагмент с привязкой к файлу, стороне и строкам
-const SERVED = !D.exported && location.protocol.startsWith('http');
 const askBtn = document.getElementById('ask-btn');
 const ask = document.getElementById('ask');
 const toast = document.getElementById('toast');
@@ -748,7 +747,6 @@ async function post(action, body, extra) {
 // Реплика человека начинается иконкой, она меняется на месте: отправляется → ✓ получил или ⏳ в очереди
 // rich: ответ человека в ветке рендерится как Markdown, а короткий вопрос в строке ветки остаётся текстом
 function markEntry(s, rich) {
-  if (s.state === 'copied') return `${ic('📋')} скопировано для агента — вставьте в терминал: ${esc(s.text)}`;
   const icon = {
     sending: '<span class="st spin" title="отправляется"></span>',
     ok: '<span class="st ok" title="агент получил">✓</span>',
@@ -782,9 +780,7 @@ function threadItems(t) {
   }
   // Отвечают на ответ агента: пока его нет, продолжать разговор не на что
   const acts = [];
-  // Комментарию агента отвечают и на статической странице: кнопка копирует ссылку на обсуждение
-  if ((SERVED || t.origin === 'annotation') && t.canReply)
-    acts.push(`<button class="reply-btn" data-thread="${t.key}">↩ ответить</button>`);
+  if (t.canReply) acts.push(`<button class="reply-btn" data-thread="${t.key}">↩ ответить</button>`);
   // Обсуждению без id сервер ещё не знает: отметить его решённым можно, когда он ответит
   if (t.discussion !== undefined) acts.push(`<button class="resolve-btn" data-thread="${t.key}">✓ решено</button>`);
   if (acts.length) items[items.length - 1][1] += `<div>${acts.join(' ')}</div>`;
@@ -1075,7 +1071,6 @@ document.addEventListener('mouseup', e => {
 function openAsk(left, top, title) {
   ask.querySelector('.where').textContent = title;
   ask.querySelector('pre').textContent = picked.context !== undefined ? picked.context : picked.code;
-  ask.querySelector('[data-a=send]').textContent = SERVED ? 'Отправить агенту' : 'Скопировать для агента';
   ask.style.left = `${Math.min(left, window.scrollX + document.documentElement.clientWidth - 580)}px`;
   ask.style.top = `${top}px`;
   askBtn.style.display = 'none';
@@ -1123,13 +1118,11 @@ document.addEventListener('click', e => {
   }, 1500);
 });
 
-// Статус обсуждения меняется на странице сразу; на сервере — по id, и вторая вкладка увидит его в новых данных.
-// Статическая страница (file://) сервера не имеет: статус живёт до перезагрузки
+// Статус обсуждения меняется на странице сразу; на сервере — по id, и вторая вкладка увидит его в новых данных
 async function changeStatus(key, status) {
   const res = talk.setStatus(key, status);
   if (!res) return;
   refresh(key);
-  if (!SERVED) return;
   try {
     await post('resolve', {id: res.id, status});
   } catch (err) {
@@ -1156,7 +1149,7 @@ document.addEventListener('click', e => {
 document.addEventListener('click', e => {
   const b = e.target.closest('button.reply-btn');
   if (!b || ask.style.display === 'block') return;
-  if (SERVED && agentOff) {
+  if (agentOff) {
     showToast(agentOff);
     return;
   }
@@ -1179,21 +1172,9 @@ document.addEventListener('click', e => {
 
 async function send() {
   const text = ask.querySelector('textarea').value.trim();
-  if (!picked || !text || (SERVED && agentOff)) return;
+  if (!picked || !text || agentOff) return;
   const p = picked;
-  if (!SERVED && p.context !== undefined) {
-    // Ссылка на обсуждение вместо цитаты: каталог данных — каталог страницы, id — после «a:»
-    const dir = decodeURIComponent(location.pathname.replace(/\/[^/]*$/, '')) || '.';
-    if (!(await copyText(`agent-diff: ${dir} · обсуждение #${p.thread.replace(/^a:/, '')}\n${text}`))) {
-      showToast('Буфер обмена недоступен: ответ не скопирован');
-    } else showToast('Ссылка на обсуждение с ответом в буфере обмена');
-  } else if (!SERVED) {
-    const lang = p.path.split('.').pop() || '';
-    const md = `${where(p)}\n\`\`\`${lang}\n${p.code}\n\`\`\`\n${text}`;
-    if (!(await copyText(md))) showToast('Буфер обмена недоступен: фрагмент не скопирован');
-    else showToast('Фрагмент с комментарием в буфере обмена');
-  }
-  const {key, rootKey, payload} = talk.send({...p, text}, {copied: !SERVED});
+  const {key, rootKey, payload} = talk.send({...p, text});
   if (p.thread) refresh(rootKey);
   else {
     const last = p.rows[p.rows.length - 1];
@@ -1206,7 +1187,6 @@ async function send() {
   }
   closeAsk();
   window.getSelection().removeAllRanges();
-  if (!SERVED) return;
   // Сервер отвечает, когда --next напечатал фрагмент агенту, но не позже чем через 10 с: агент, занятый
   // ответом на прошлую пачку, получит фрагмент следующим вызовом, а слушает ли он, скажет alive
   try {
@@ -1228,24 +1208,6 @@ ask.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeAsk();
 });
 
-// Сохранение автономной копии страницы в HTML-файл: D.exported выключает SERVED, и копия не ходит к серверу
-function exportHtml() {
-  const data = {...D, exported: true, discussions: talk.snapshot()};
-  data.files = D.files.map((f, i) => ({...f, open: document.getElementById(`f${i}`)?.open}));
-  // Отрисованное build и drawPanel нарисуют заново при открытии копии: в файл идёт только каркас
-  const doc = document.documentElement.cloneNode(true);
-  for (const sel of ['#barhost', '#app', '.plist', '#toast']) doc.querySelector(sel).replaceChildren();
-  doc.querySelector('#panel').hidden = true;
-  for (const sel of ['#ask', '#ask-btn']) doc.querySelector(sel).removeAttribute('style');
-  doc.querySelector('#data').textContent = JSON.stringify(data).replace(/<\//g, '<\\/');
-  const url = URL.createObjectURL(new Blob([`<!doctype html>\n${doc.outerHTML}`], {type: 'text/html'}));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `agent-diff-${D.repo.replace(/^.*[\\/]/, '')}-${D.head.slice(0, 10)}.html`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 // prev — блоки прежней отрисовки по ключу и раскрытость файлов по пути; без него раскрыто то, что велит аннотация
 function build(prev) {
   const take = (i, role, note, open) => {
@@ -1259,8 +1221,6 @@ function build(prev) {
     if (prev) {
       const was = prev.files.get(D.files[i].new || D.files[i].old);
       open = was && was.patch === D.files[i].patch ? was.open : true;
-    } else if (D.files[i].open !== undefined) {
-      open = D.files[i].open;
     }
     return fileBlock(i, role, note, open);
   };
@@ -1289,15 +1249,14 @@ function build(prev) {
     `<button data-a="panel" id="count-btn" aria-controls="panel" aria-expanded="${panelOpen}"></button>` +
     `<button data-a="open">🔽 Развернуть всё</button><button data-a="close">🔼 Свернуть всё</button>` +
     // Разбор ссылки не меняется, а рабочее дерево — да: заново разбирать есть что только его
-    (SERVED && D.live
+    (D.live
       ? `<button data-a="reanalyze" title="Агент разберёт текущее рабочее дерево заново">🔄 Повторный анализ</button>` +
         `<span id="re-state"></span>`
       : '') +
-    `<button data-a="save-html" title="Сохранить страницу в HTML-файл">💾 Сохранить HTML</button>` +
     `<span class="legend muted"><span style="background:var(--mine)">выделите строки — 💬 агенту</span>` +
     (D.files.some(f => f.fresh?.length) ? `<span style="background:var(--fresh)">изменено</span>` : '') +
     `</span><span id="agent-state" hidden></span>` +
-    (SERVED ? `<span id="thinking" hidden></span>` : '');
+    `<span id="thinking" hidden></span>`;
   bar.addEventListener('click', e => {
     const a = e.target.dataset.a;
     if (a === 'reanalyze') reanalyze();
@@ -1305,8 +1264,7 @@ function build(prev) {
       // Кнопка с счётчиком обсуждений открывает панель на «Обсуждениях»
       if (!panelOpen) panelTab = 'talk';
       setPanel(!panelOpen);
-    } else if (a === 'save-html') exportHtml();
-    else if (a)
+    } else if (a)
       document.querySelectorAll('details.file').forEach(d => {
         d.open = a === 'open';
       });
@@ -1364,12 +1322,10 @@ new MutationObserver(() => {
 }).observe(document.body, {childList: true, subtree: true});
 
 build();
-if (SERVED) {
-  heartbeat();
-  listen();
-  // Закрытая вкладка прощается сразу; обновлённая снова шлёт alive при загрузке
-  addEventListener('pagehide', () => post('bye', {tab: TAB}, {keepalive: true}).catch(() => {}));
-  addEventListener('pageshow', e => {
-    if (e.persisted) heartbeat();
-  });
-}
+heartbeat();
+listen();
+// Закрытая вкладка прощается сразу; обновлённая снова шлёт alive при загрузке
+addEventListener('pagehide', () => post('bye', {tab: TAB}, {keepalive: true}).catch(() => {}));
+addEventListener('pageshow', e => {
+  if (e.persisted) heartbeat();
+});

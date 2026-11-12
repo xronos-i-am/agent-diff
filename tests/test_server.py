@@ -728,7 +728,7 @@ class StartTest(unittest.TestCase):
 
     def test_render_refuses_old_catalog(self):
         self.old_catalog()
-        r = self.run_tool("--render", self.dir, "--no-open")
+        r = self.run_tool("--render", self.dir)
         self.assertEqual(r.returncode, 4)
         self.assertEqual(r.stderr.strip(), "agent-diff: каталог разметки старой версии — запустите --prepare заново")
 

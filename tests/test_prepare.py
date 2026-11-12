@@ -20,6 +20,7 @@ sys.path.insert(0, SCRIPTS)
 import analysis
 import catalog
 import mechanics
+import page
 import prepare
 from patch import numbered, side_lines
 from resolve import resolve
@@ -300,11 +301,11 @@ class AwkwardNames(unittest.TestCase):
                 ("A", None, "новый файл.txt"),
             },
         )
-        r = self.tool("--render", out, "--no-open")
-        # 1 — предупреждение «нет annotations.json», страница при этом собрана
+        r = self.tool("--render", out)
+        # 1 — предупреждение «нет annotations.json», страница при этом собирается в памяти и не пишется
         self.assertIn(r.returncode, (0, 1), r.stderr)
-        with open(os.path.join(out, "index.html")) as f:
-            page_html = f.read()
+        self.assertFalse(os.path.exists(os.path.join(out, "index.html")))
+        page_html, _ = page.build_page(out)
         for name in ("с пробелом.txt", "новый файл.txt", "каталог с пробелом"):
             self.assertIn(name, page_html)
         # Кавычки в данных страницы экранированы: JSON не рвётся
@@ -666,7 +667,7 @@ class Command(RepoCase):
         for text, detail in (('{"summary":', "строка 1"), ('{"groups": [{"files": [1]}]}', "groups[0].files[0]")):
             with open(ann, "w") as f:
                 f.write(text)
-            r = self.tool("--render", out, "--no-open", cwd=self.repo)
+            r = self.tool("--render", out, cwd=self.repo)
             self.assertEqual(r.returncode, 4)
             self.assertTrue(r.stderr.startswith(f"agent-diff: {ann}: "), r.stderr)
             self.assertIn(detail, r.stderr)

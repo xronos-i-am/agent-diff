@@ -10,7 +10,7 @@ const createTalk = (() => {
   const SELECTION_FIELDS = ['path', 'side', 'start', 'end', 'code'];
   const selectionOf = src => Object.fromEntries(SELECTION_FIELDS.map(field => [field, src[field]]));
 
-  // Состояния фрагмента, при которых человек ждёт ответа: copied и fail ответа не ждут
+  // Состояния фрагмента, при которых человек ждёт ответа: fail ответа не ждёт
   const WAITING = ['sending', 'late', 'ok'];
   const orNull = value => (value === undefined ? null : value);
 
@@ -94,17 +94,15 @@ const createTalk = (() => {
       return {file, ...selectionOf({...src, path})};
     }
 
-    function send(note, opts = {}) {
+    function send(note) {
       const key = nextKey++;
-      const client_id = opts.copied
-        ? undefined
-        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${key}`;
+      const client_id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${key}`;
       const entry = {
         key,
         note: undefined,
         client_id,
         text: note.text,
-        state: opts.copied ? 'copied' : 'sending',
+        state: 'sending',
         err: undefined,
       };
       let disc = note.thread ? byRef(note.thread) : null;
@@ -246,7 +244,7 @@ const createTalk = (() => {
             note: item.note,
             client_id: item.client_id,
             text: item.text,
-            state: item.state || (item.note !== undefined ? 'late' : 'copied'),
+            state: item.state || (item.note !== undefined ? 'late' : 'sending'),
             err: undefined,
           };
         });
@@ -308,7 +306,7 @@ const createTalk = (() => {
       return {total: all.length, waiting: all.filter(item => item.waiting).length};
     };
 
-    // Снимок обсуждений в формате D.discussions для сохранения автономной страницы: place читает его обратно
+    // Снимок обсуждений в формате D.discussions: place читает его обратно
     function snapshot() {
       const said = entry => (answers[entry.note] || []).map(text => ({author: 'agent', text}));
       return discs.map(disc => {

@@ -17,7 +17,6 @@ _LIVE = "live.json"
 _ANNOTATIONS = "annotations.json"
 _READ_DIFF = "read.diff"
 _OTHER_DIFF = "other.diff"
-_PAGE = "index.html"
 _NOTES = "feedback.jsonl"
 _REPLIES = "replies.jsonl"
 # Вопросы агента человеку: их пишет --ask, а страница и --next читают через catalog
@@ -360,9 +359,3 @@ def write_url(path, url):
 
 def remove_url(path):
     _remove(path, _URL)
-
-
-def write_page(path, html):
-    """Пишет страницу для file:// и возвращает её путь."""
-    _write(path, _PAGE, html)
-    return _file(path, _PAGE)

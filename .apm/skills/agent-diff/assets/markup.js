@@ -4,25 +4,22 @@
 const createMarkup = (() => {
   const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
 
-  // markdownit — конструктор с CDN; не загрузился (нет сети) — текст показывается экранированным. Сырой HTML не исполняется, голые URL становятся ссылками,
-  // одиночный перевод строки — <br>, как в чате; картинка тянет внешний запрос и ломает офлайн-режим, поэтому правило
+  // markdownit — конструктор с CDN. Сырой HTML не исполняется, голые URL становятся ссылками,
+  // одиночный перевод строки — <br>, как в чате; картинка — внешний запрос к чужому серверу, поэтому правило
   // image выключено. Опасные схемы ссылок (javascript:, vbscript:, data:, file:) отсекает validateLink самой библиотеки
   function createMarkup(markdownit) {
-    const md = markdownit?.({html: false, linkify: true, breaks: true}).disable('image');
-    if (md) {
-      const openLink =
-        md.renderer.rules.link_open || ((tokens, i, options, _env, self) => self.renderToken(tokens, i, options));
-      md.renderer.rules.link_open = (tokens, i, options, env, self) => {
-        tokens[i].attrSet('rel', 'noopener noreferrer');
-        return openLink(tokens, i, options, env, self);
-      };
-    }
+    const md = markdownit({html: false, linkify: true, breaks: true}).disable('image');
+    const openLink =
+      md.renderer.rules.link_open || ((tokens, i, options, _env, self) => self.renderToken(tokens, i, options));
+    md.renderer.rules.link_open = (tokens, i, options, env, self) => {
+      tokens[i].attrSet('rel', 'noopener noreferrer');
+      return openLink(tokens, i, options, env, self);
+    };
 
-    // Нет markdown-it или ошибка рендера: текст экранируется, переводы строк сохраняются
+    // Ошибка рендера: текст экранируется, переводы строк сохраняются
     const plain = text => `<div class="md" style="white-space:pre-wrap">${esc(text ?? '')}</div>`;
 
     function render(text) {
-      if (!md) return plain(text);
       try {
         return `<div class="md">${md.render(String(text ?? ''))}</div>`;
       } catch {

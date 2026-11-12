@@ -73,8 +73,3 @@ test('подсвечиваются только блоки с известным
   highlight({querySelectorAll: () => blocks}, hljs);
   assert.deepEqual(done, [blocks[0]]);
 });
-
-test('без markdown-it (CDN не загрузился) текст экранируется, страница не падает', () => {
-  const offline = createMarkup(undefined);
-  assert.match(offline.render('<b>x</b>'), /&lt;b&gt;x&lt;\/b&gt;/);
-});

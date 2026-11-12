@@ -3,7 +3,6 @@
 import html
 import json
 import os
-import pathlib
 import re
 import shutil
 import subprocess
@@ -275,16 +274,11 @@ def open_window(cmd):
     return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
-def render_page(path, open_browser, need_annotations=False):
-    """Предупреждения печатает и возвращает: без аннотации страница собирается, но разметки агента в ней нет."""
-    page_html, warnings = build_page(path)
+def render_page(path, need_annotations=False):
+    """Собирает страницу в памяти, печатает и возвращает предупреждения: проверка аннотации, файлов не пишет."""
+    _, warnings = build_page(path)
     if need_annotations and not catalog.has_annotations(path):
         warnings.append("нет annotations.json — запиши аннотацию")
-    page = catalog.write_page(path, page_html)
     for w in warnings:
         print(f"!!! {w}")
-    print(f"страница: {page}")
-    cmd = window_cmd(pathlib.Path(os.path.abspath(page)).as_uri()) if open_browser else None
-    if cmd:
-        open_window(cmd)
     return warnings

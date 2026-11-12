@@ -17,13 +17,8 @@ test('pathOf берёт путь своей стороны, а у добавле
   assert.equal(pathOf(FILES[2], 'old'), 'add.py');
 });
 
-test('переходы состояний: copied без сервера, sending → late → ok и sending → fail', () => {
+test('переходы состояний: sending → late → ok и sending → fail', () => {
   const talk = createTalk({files: FILES});
-
-  const copied = talk.send({path: 'a.py', side: 'new', start: 3, end: 5, code: 'x', text: 'в буфер'}, {copied: true});
-  assert.deepEqual(talk.thread(copied.rootKey).items, [
-    {type: 'sent', state: 'copied', id: undefined, text: 'в буфер', err: undefined},
-  ]);
 
   const first = talk.send({path: 'a.py', side: 'new', start: 10, end: 12, code: 'y', text: 'вопрос'});
   assert.ok(first.client_id);
@@ -549,26 +544,14 @@ test('snapshot отдаёт обсуждения, из которых createTalk
   const t2 = talk.fileThreads(0).find(t => t.id === 2);
   talk.setStatus(t2.key, 'resolved');
 
-  // Офлайн-фрагмент без сервера
-  talk.send({path: 'a.py', side: 'new', start: 1, end: 1, code: 'x', text: 'офлайн'}, {copied: true});
-
   // Снимок проходит через JSON, как в сохранённом файле
   const snap = JSON.parse(JSON.stringify(talk.snapshot()));
-  assert.equal(snap.length, 3);
-
-  // У офлайн-фрагмента нет фейкового h:<key> id
-  const offDisc = snap.find(d => d.text === 'офлайн');
-  assert.ok(offDisc);
-  assert.equal(offDisc.id, undefined);
+  assert.equal(snap.length, 2);
 
   // Снимок инициализирует новый экземпляр talk с тем же состоянием
   const restored = createTalk({files: initial.files, discussions: snap});
   const threads = restored.fileThreads(0);
-  assert.equal(threads.length, 3);
-
-  const rOff = threads.find(t => t.text === 'офлайн');
-  assert.ok(rOff);
-  assert.equal(rOff.items[0].state, 'copied');
+  assert.equal(threads.length, 2);
 
   const rAgent = threads.find(t => t.discussion === 'a:main-port');
   assert.ok(rAgent);

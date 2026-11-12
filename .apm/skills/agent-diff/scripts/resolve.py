@@ -98,9 +98,12 @@ def mr_info(root, kind, host, path, n):
 
 def resolve_mr(root, kind, host, path, n, remote, base):
     ref = f"refs/{kind}/{n}"
-    target_branch = mr_info(root, kind, host, path, n)
-    # PR может быть открыт не в ветку по умолчанию, поэтому база — из самого MR, если CLI её назвал
-    b = base or (f"{remote}/{target_branch}" if target_branch else default_branch(root, remote))
+    b = base
+    if not b:
+        # PR может быть открыт не в ветку по умолчанию, поэтому база — из самого MR, если CLI её назвал;
+        # с --base целевая ветка не нужна, и запрос к gh или glab лишний
+        target_branch = mr_info(root, kind, host, path, n)
+        b = f"{remote}/{target_branch}" if target_branch else default_branch(root, remote)
     head_ref = f"refs/pull/{n}/head" if kind == "pr" else f"refs/merge-requests/{n}/head"
     refspecs = [f"+{head_ref}:{ref}"]
     # Устаревшая база дала бы чужие коммиты из неё в карте MR

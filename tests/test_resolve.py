@@ -189,6 +189,7 @@ class PullRequest(Base):
         self.cli_answers("gh", {"baseRefName": "release"})
         old, *_ = resolve.resolve(self.work, "https://github.com/corp/app/pull/6", None, self.root)
         self.assertEqual(old, self.root)
+        self.assertEqual(self.cli_calls(), [])
 
     def test_explicit_remote_wins(self):
         _, head, title = resolve.resolve(self.work, "https://github.com/other/app/pull/6", "upstream", None)
@@ -227,6 +228,13 @@ class MergeRequest(Base):
         self.assertEqual((old, head), (self.main, self.feature))
         self.assertEqual(title, "MR !7 grp/sub/app: gl/main...refs/mr/7")
         self.assertEqual(self.cli_calls(), ["glab mr view 7 -R https://gitlab.example.com/grp/sub/app -F json"])
+
+    def test_explicit_base_does_not_call_cli(self):
+        self.cli_answers("glab", {"target_branch": "release"})
+        old, *_ = resolve.resolve(
+            self.work, "https://gitlab.example.com/grp/sub/app/-/merge_requests/7", None, self.root)
+        self.assertEqual(old, self.root)
+        self.assertEqual(self.cli_calls(), [])
 
 
 class Commit(Base):

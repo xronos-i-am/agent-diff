@@ -79,7 +79,7 @@ class Categories(unittest.TestCase):
         e = mechanics.Entry("A", None, "a", None)
         e.binary = True
         with mock.patch.object(mechanics, "CATEGORIES", ("read",)), self.assertRaises(KeyError):
-            mechanics.classify("", [e], mechanics.Moved([], []), "", "", False)
+            mechanics.classify("", [e], "", "", False)
 
 
 class AnnotationsShape(unittest.TestCase):

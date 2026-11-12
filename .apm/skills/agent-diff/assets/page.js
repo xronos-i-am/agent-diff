@@ -23,14 +23,11 @@ const fileOf = d => +d.id.slice(1);
 
 const ROLE = {read: 'читать', same: 'то же самое', differs: 'отличается'};
 const CATEGORY = {
-  renamed: 'Переименованы без правок',
-  copied: 'Скопированы без правок',
-  whitespace: 'Только пробелы и пустые строки',
-  formatting: 'Только форматирование (difftastic)',
-  moved: 'Только перенос кода',
+  renamed: 'Переименованы',
+  nocontent: 'Без содержимого',
   deleted: 'Удалены',
   binary: 'Бинарные',
-  generated: 'Lock-файлы и сгенерированные',
+  generated: 'Lock-файлы',
   read: 'Остальное',
 };
 
@@ -38,7 +35,8 @@ function stat(f) {
   let s = `+${f.add} −${f.del}`;
   if (f.moved_add || f.moved_del) s += ` · перенесено +${f.moved_add} −${f.moved_del}`;
   if (f.status === 'A') s += ' · новый';
-  if (f.status === 'R' && f.old !== f.new) s += ` · переименован, ${f.sim}%`;
+  if (f.status === 'R' && f.old !== f.new) s += ` · переименован, сходство ${f.sim}%`;
+  if (f.detail) s += ` · ${f.detail}`;
   return s;
 }
 

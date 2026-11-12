@@ -9,7 +9,7 @@ def stat(e, moved):
     return s
 
 
-def card_text(target, items, moved, pairs, groups, has_difft, min_lines):
+def card_text(target, items, moved, groups, has_difft):
     rows = []
     total_add = sum(e.add for e in items)
     total_del = sum(e.dele for e in items)
@@ -27,36 +27,19 @@ def card_text(target, items, moved, pairs, groups, has_difft, min_lines):
             for e in groups[key]:
                 rows.append(f"  {fmt(e)}")
 
-    section("renamed", "ПЕРЕИМЕНОВАНЫ БЕЗ ПРАВОК — смотреть не нужно", lambda e: e.label())
-    section("copied", "СКОПИРОВАНЫ БЕЗ ПРАВОК", lambda e: e.label())
-    section("whitespace", "ТОЛЬКО ПРОБЕЛЫ И ПУСТЫЕ СТРОКИ", lambda e: f"{e.label()}  {stat(e, moved)}")
-    section(
-        "formatting",
-        "ТОЛЬКО ФОРМАТИРОВАНИЕ — синтаксис не изменился (difftastic)",
-        lambda e: f"{e.label()}  {stat(e, moved)}",
-    )
-    section(
-        "moved", "ТОЛЬКО ПЕРЕНОС КОДА — все изменённые строки перенесены", lambda e: f"{e.label()}  {stat(e, moved)}"
-    )
-
-    if pairs:
-        rows.append(f"\nПЕРЕНЕСЁННЫЕ БЛОКИ ({len(pairs)}), от {min_lines} строк, отступ не учитывается")
-        for a, a1, a2, b, b1, b2, n in pairs:
-            where = f"{b}:{b1}–{b2}" if b != a else f":{b1}–{b2}"
-            rows.append(f"  {a}:{a1}–{a2} → {where}  ({n} стр.)")
+    section("renamed", "ПЕРЕИМЕНОВАНЫ — смотреть не нужно", lambda e: e.label())
+    section("nocontent", "БЕЗ СОДЕРЖИМОГО — смотреть не нужно", lambda e: f"{e.label()}  [{e.detail}]")
 
     section("binary", "БИНАРНЫЕ", lambda e: e.label())
-    section(
-        "generated", "LOCK-ФАЙЛЫ И СГЕНЕРИРОВАННЫЕ — смотреть не нужно", lambda e: f"{e.label()}  +{e.add} −{e.dele}"
-    )
+    section("generated", "LOCK-ФАЙЛЫ — смотреть не нужно", lambda e: f"{e.label()}  +{e.add} −{e.dele}")
     section("deleted", "УДАЛЕНЫ", lambda e: f"{e.label()}  {stat(e, moved)}")
 
     def read(e):
         mark = ""
         if e.status == "A":
             mark = "  [новый]"
-        elif e.status in "RC":
-            mark = f"  [{'переименован' if e.status == 'R' else 'скопирован'}, сходство {e.sim}%]"
+        elif e.status == "R":
+            mark = f"  [переименован, сходство {e.sim}%]"
         return f"{e.label()}  {stat(e, moved)}{mark}"
 
     section("read", "ОСТАЛЬНОЕ — читать", read)

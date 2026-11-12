@@ -126,11 +126,22 @@ def side_lines(patch):
     return lines
 
 
-def numbered(patch):
-    """Дифф с номерами строк обеих версий: агенту не нужно считать их по заголовкам @@."""
+def numbered(patch, marks=()):
+    """Дифф с номерами строк обеих версий: агенту не нужно считать их по заголовкам @@. marks — пометки
+    (сторона old или new, первая и последняя строка блока, текст): пометка встаёт отдельной строкой без номеров
+    над первой строкой блока, которая есть в патче, и номера не сдвигает."""
+    pending = list(marks)
     rows = []
     for sign, o, n, text in hunk_lines(patch):
         if sign in "-+ ":
+            for mark in [
+                m
+                for m in pending
+                if (m[0] == "old" and sign == "-" and m[1] <= o <= m[2])
+                or (m[0] == "new" and sign == "+" and m[1] <= n <= m[2])
+            ]:
+                pending.remove(mark)
+                rows.append(mark[3])
             rows.append(f"{o or '':>5} {n or '':>5} {text}")
         else:
             rows.append(text)

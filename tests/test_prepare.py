@@ -1,4 +1,4 @@
-"""Дифф файла для страницы и агента: смена одного отступа — контекст, кроме файлов, где отступ — синтаксис;
+"""Дифф файла для страницы и агента: смена одного отступа — контекст в любом файле;
 и правила аннотации проекта, которые находит --prepare."""
 
 import contextlib
@@ -20,7 +20,7 @@ import analysis
 import catalog
 import mechanics
 import prepare
-from patch import side_lines
+from patch import numbered, side_lines
 from resolve import resolve
 
 BEFORE = ["def run", "  if ready", "    first_step", "    second_step", "  end", "end"]
@@ -71,8 +71,90 @@ class PatchFor(unittest.TestCase):
             self.changed("run.rb"), ["-  if ready", "-    second_step", "-  end", "+  second_step_changed"]
         )
 
-    def test_indent_is_change_where_it_is_syntax(self):
-        self.assertIn("+  first_step", self.changed("run.py"))
+    def test_reindent_is_context_in_indent_syntax_too(self):
+        self.assertEqual(self.changed("run.py"), self.changed("run.rb"))
+
+
+class MovedMarks(unittest.TestCase):
+    """Пометки переноса в read.diff и other.diff: нумерация строк и патч страницы остаются прежними."""
+
+    BLOCK = tuple(f"shared_boilerplate_line_{i} = {i}" for i in range(4))
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="agent-diff-test-")
+        self.addCleanup(shutil.rmtree, self.tmp)
+        env = mock.patch.dict(
+            os.environ,
+            {
+                "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+            },
+        )
+        env.start()
+        self.addCleanup(env.stop)
+        self.repo = os.path.realpath(os.path.join(self.tmp, "repo"))
+        sh("git", "init", "-q", "-b", "main", self.repo)
+        self.commit(
+            {
+                "a.py": ["a_start = 1", *self.BLOCK, "a_end = 1"],
+                "b.py": ["b_start = 1", *self.BLOCK, "b_end = 1"],
+                "c.py": ["c_only = 1"],
+            }
+        )
+        self.commit(
+            {
+                "a.py": ["a_start = 1", "a_end = 1"],
+                "b.py": ["b_start = 1", "b_end = 1"],
+                "c.py": ["c_only = 1", *self.BLOCK],
+            }
+        )
+        data = analysis.Analysis(self.repo, resolve(self.repo, "HEAD~..HEAD", None, None), 30, 3).data()
+        out = os.path.join(self.tmp, "out")
+        prepare.prepare(self.repo, out, data)
+        self.data = data
+        with open(os.path.join(out, "read.diff")) as f:
+            self.read = f.read()
+
+    def commit(self, files):
+        for name, rows in files.items():
+            with open(os.path.join(self.repo, name), "w") as f:
+                f.write("\n".join(rows) + "\n")
+        sh("git", "add", "-A", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "c", cwd=self.repo)
+
+    def test_added_block_names_every_equal_source(self):
+        self.assertIn("# ↰ перенесено из a.py:2–5\n", self.read)
+        self.assertIn("# ↰ перенесено из b.py:2–5\n", self.read)
+        self.assertEqual(self.read.count("# ↰ перенесено из"), 2)
+
+    def test_removed_block_names_destination(self):
+        self.assertEqual(self.read.count("# ↳ перенесено в c.py:2–5"), 2)
+
+    def test_mark_stands_above_first_moved_line_and_does_not_shift_numbers(self):
+        rows = self.read.split("\n")
+        first = rows.index(f"    2       {self.BLOCK[0].join(['-', ''])}")
+        self.assertTrue(rows[first - 1].startswith("# ↳ перенесено в c.py:2–5"), rows[first - 1])
+        # Без пометок read.diff — те же строки с теми же номерами, что у патчей файлов
+        body = self.read.removeprefix(prepare.NUMBERED_HEADER)
+        plain = "\n".join(numbered(f["patch"]) for f in self.data["files"])
+        self.assertEqual("\n".join(r for r in body.split("\n") if not r.startswith("# ")), plain)
+
+    def test_page_patch_has_no_marks(self):
+        for f in self.data["files"]:
+            self.assertNotIn("перенесено из", f["patch"])
+            self.assertNotIn("перенесено в", f["patch"])
+
+    def test_header_describes_marks(self):
+        self.assertIn("↰", prepare.NUMBERED_HEADER)
+        self.assertIn("↳", prepare.NUMBERED_HEADER)
+
+    def test_map_card_has_no_moved_blocks_section(self):
+        self.assertNotIn("ПЕРЕНЕСЁННЫЕ БЛОКИ", self.data["card"])
+        self.assertIn("из них перенесено +4 −8", self.data["card"])
 
 
 class ProjectRules(unittest.TestCase):
@@ -168,7 +250,7 @@ class GeneratedFiles(unittest.TestCase):
         target = analysis.Analysis(self.repo, resolve(self.repo, "HEAD~..HEAD", None, None), 30, 3)
         data = target.data()
         self.assertEqual({f["new"]: f["category"] for f in data["files"]}, {"a.txt": "read", "uv.lock": "generated"})
-        self.assertIn("LOCK-ФАЙЛЫ И СГЕНЕРИРОВАННЫЕ", data["card"])
+        self.assertIn("LOCK-ФАЙЛЫ — смотреть не нужно", data["card"])
         self.assertIn("uv.lock  +2 −1\n", data["card"])
         out = os.path.join(self.tmp, "out")
         prepare.prepare(self.repo, out, data)
@@ -318,8 +400,8 @@ class Command(RepoCase):
         self.change(after=b"one\rtwo\rthree\n")
         r = self.tool("HEAD~..HEAD", "--prepare", os.path.join(self.tmp, "out"), cwd=self.repo)
         with open(os.path.join(self.tmp, "out", "read.diff"), newline="\n") as f:
-            self.assertEqual(len(f.readlines()), 10)
-        self.assertIn("read.diff, строк: 10\n", r.stdout)
+            self.assertEqual(len(f.readlines()), 13)
+        self.assertIn("read.diff, строк: 13\n", r.stdout)
 
     def test_diffs_are_split_by_category(self):
         self.commit("kept.txt", b"".join(b"line %d\n" % n for n in range(9)))
@@ -387,9 +469,9 @@ class Command(RepoCase):
         data, reading = self.prepared()
         f = self.submodule_file(data)
         self.assertEqual(f["lines"], [])
-        self.assertEqual(f["category"], "read")
+        self.assertEqual((f["category"], f["detail"]), ("nocontent", f"сабмодуль {'1' * 7} → {'2' * 7}"))
         self.assertIn(f"-Subproject commit {'1' * 40}\n+Subproject commit {'2' * 40}", f["patch"])
-        self.assertIn(f"+Subproject commit {'2' * 40}", reading)
+        self.assertNotIn("Subproject commit", reading)
 
     def test_user_diff_submodule_keeps_submodule_patch(self):
         sh("git", "config", "diff.submodule", "log", cwd=self.repo)
@@ -398,7 +480,8 @@ class Command(RepoCase):
         f = self.submodule_file(data)
         self.assertIn("diff --git a/sub b/sub", f["patch"])
         self.assertIn(f"-Subproject commit {'1' * 40}\n+Subproject commit {'2' * 40}", f["patch"])
-        self.assertIn(f"+Subproject commit {'2' * 40}", reading)
+        self.assertEqual(f["category"], "nocontent")
+        self.assertNotIn("Subproject commit", reading)
 
     def test_shifted_submodule_leaves_other_files_alone(self):
         """Обычный файл в том же MR разбирается как раньше: строки и патч на месте."""

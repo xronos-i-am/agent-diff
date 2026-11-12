@@ -46,7 +46,7 @@ class Base(unittest.TestCase):
     spaces.txt               только пробелы и пустые строки
     fmt.py                   только форматирование
     image.bin                бинарный
-    src.py → dst.py          блок BLOCK перенесён целиком
+    src.py → dst.py          блок BLOCK перенесён целиком: оба файла читаются
     host.py → nest.py        блок INDENTED перенесён с новым отступом, а в nest.py ещё удалён pass
     заметки.txt              правка в файле с не-ASCII именем
     """
@@ -237,19 +237,19 @@ class MovedAwkwardLines(unittest.TestCase):
         )
         items = mechanics.entries(self.repo, base, head, 30)
         moved = mechanics.moved_lines(self.repo, base, head, 30)
-        return {e.path: e for e in items}, moved, mechanics.classify(self.repo, items, moved, base, head, False)
+        return {e.path: e for e in items}, moved, mechanics.classify(self.repo, items, base, head, False)
 
     def test_file_with_space_in_path_is_moved(self):
         items, moved, groups = self.moved("my file.txt", "their file.txt")
         self.assertEqual(len(moved.old_lines(items["my file.txt"])), len(BLOCK))
         self.assertEqual(len(moved.new_lines(items["their file.txt"])), len(BLOCK))
-        self.assertEqual(sorted(e.path for e in groups["moved"]), ["my file.txt", "their file.txt"])
+        self.assertEqual(sorted(e.path for e in groups["read"]), ["my file.txt", "their file.txt"])
 
     def test_file_with_quoted_path_is_moved(self):
         name = 'tab\tname "q".txt'
         items, moved, groups = self.moved(name, "target.txt")
         self.assertEqual(len(moved.old_lines(items[name])), len(BLOCK))
-        self.assertEqual(sorted(e.path for e in groups["moved"]), sorted([name, "target.txt"]))
+        self.assertEqual(sorted(e.path for e in groups["read"]), sorted([name, "target.txt"]))
 
     def test_line_like_file_header_stays_in_hunk(self):
         block = ["-- first_moved_line_here", *BLOCK[:3]]
@@ -283,12 +283,23 @@ class Blocks(unittest.TestCase):
         news = [("c", 1, "x"), ("c", 2, "y"), ("c", 3, "p"), ("c", 4, "q")]
         self.assertEqual(mechanics.blocks(olds, news, 2), [("a", 1, 2, "c", 1, 2, 2), ("b", 7, 8, "c", 3, 4, 2)])
 
+    def test_equal_sources_are_all_paired(self):
+        """Одинаковый блок, удалённый в двух местах, связан с каждым из них, а не с первым найденным."""
+        olds = [("a", 1, "x"), ("a", 2, "y"), ("b", 7, "x"), ("b", 8, "y"), ("c", 3, "x")]
+        news = [("d", 5, "x"), ("d", 6, "y")]
+        self.assertEqual(mechanics.blocks(olds, news, 2), [("a", 1, 2, "d", 5, 6, 2), ("b", 7, 8, "d", 5, 6, 2)])
+
+    def test_overlapping_matches_in_one_run_are_one_source(self):
+        olds = [("a", 1, "x"), ("a", 2, "x"), ("a", 3, "x"), ("a", 4, "x")]
+        news = [("b", 1, "x"), ("b", 2, "x")]
+        self.assertEqual(mechanics.blocks(olds, news, 2), [("a", 1, 2, "b", 1, 2, 2), ("a", 3, 4, "b", 1, 2, 2)])
+
 
 class Classify(Base):
     def groups(self, has_difft):
         return {
             k: sorted(e.path for e in es)
-            for k, es in mechanics.classify(self.repo, self.items, self.moved, self.base, self.head, has_difft).items()
+            for k, es in mechanics.classify(self.repo, self.items, self.base, self.head, has_difft).items()
             if es
         }
 
@@ -299,31 +310,44 @@ class Classify(Base):
                 "renamed": ["renamed.txt"],
                 "deleted": ["removed.txt"],
                 "binary": ["image.bin"],
-                "whitespace": ["spaces.txt"],
-                "moved": ["dst.py", "host.py", "src.py"],
-                # В nest.py кроме перенесённого блока своя правка — удалён pass
-                "read": ["added.txt", "fmt.py", "logic.py", "nest.py", "new_name.py", "заметки.txt"],
+                "nocontent": ["spaces.txt"],
+                # Файлы с переносом читаются: в новом месте у кода другие импорты и область видимости
+                "read": [
+                    "added.txt",
+                    "dst.py",
+                    "fmt.py",
+                    "host.py",
+                    "logic.py",
+                    "nest.py",
+                    "new_name.py",
+                    "src.py",
+                    "заметки.txt",
+                ],
             },
         )
 
     @unittest.skipUnless(shutil.which("difft"), "нет difft")
-    def test_with_difft_formatting_is_separate(self):
+    def test_with_difft_formatting_is_nocontent(self):
         groups = self.groups(True)
-        self.assertEqual(groups["formatting"], ["fmt.py"])
-        self.assertEqual(groups["read"], ["added.txt", "logic.py", "nest.py", "new_name.py", "заметки.txt"])
+        self.assertEqual(groups["nocontent"], ["fmt.py", "spaces.txt"])
+        self.assertNotIn("fmt.py", groups["read"])
 
-    def test_deleted_file_moved_elsewhere_is_moved(self):
+    def test_notes_say_what_changed(self):
+        mechanics.classify(self.repo, self.items, self.base, self.head, False)
+        self.assertEqual(self.by_path["spaces.txt"].detail, "пробелы")
+        self.assertIsNone(self.by_path["logic.py"].detail)
+
+    def test_deleted_file_whose_code_moved_is_deleted(self):
         e = mechanics.Entry("D", "gone.py", None, None)
         e.dele = 4
-        moved = mechanics.Moved([("gone.py", n, f"line{n}") for n in range(1, 5)], [])
-        groups = mechanics.classify(self.repo, [e], moved, self.base, self.head, False)
-        self.assertEqual(groups["moved"], [e])
+        groups = mechanics.classify(self.repo, [e], self.base, self.head, False)
+        self.assertEqual(groups["deleted"], [e])
 
-    def test_added_empty_file_is_read(self):
-        e = mechanics.Entry("A", None, "empty.txt", None)
-        self.assertEqual(
-            mechanics.classify(self.repo, [e], mechanics.Moved([], []), self.base, self.head, False)["read"], [e]
-        )
+    def test_added_nonempty_file_is_read(self):
+        e = mechanics.Entry("A", None, "new.txt", None)
+        e.add = 1
+        e.new_mode = "100644"
+        self.assertEqual(mechanics.classify(self.repo, [e], self.base, self.head, False)["read"], [e])
 
     def test_lock_logs_and_generated_files_are_generated(self):
         paths = [
@@ -350,12 +374,170 @@ class Classify(Base):
             e = mechanics.Entry("M", path, path, None)
             e.add = e.dele = 2
             items.append(e)
-        groups = mechanics.classify(self.repo, items, mechanics.Moved([], []), self.base, self.head, False)
+        groups = mechanics.classify(self.repo, items, self.base, self.head, False)
         self.assertEqual(groups["generated"], items)
 
     def test_similar_names_are_not_generated(self):
         for path in ["lock.py", "locksmith.md", "app.js", "go.mod", "sum.go", "blog.txt", "log/a.py"]:
             self.assertFalse(mechanics.is_generated(path), path)
+
+
+class Fixture(unittest.TestCase):
+    """Два коммита на настоящем git: files(base) → files(head); разбор их диффа."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="agent-diff-test-")
+        self.addCleanup(shutil.rmtree, self.tmp)
+        env = mock.patch.dict(
+            os.environ,
+            {
+                "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+            },
+        )
+        env.start()
+        self.addCleanup(env.stop)
+        self.repo = os.path.join(self.tmp, "repo")
+        sh("git", "init", "-q", "-b", "main", self.repo)
+
+    def commit(self, files=None, remove=(), chmod=None, links=None, gitlinks=None):
+        Base.write(self.repo, files or {})
+        for name in remove:
+            os.remove(os.path.join(self.repo, name))
+        for name, mode in (chmod or {}).items():
+            os.chmod(os.path.join(self.repo, name), mode)
+        for name, target in (links or {}).items():
+            os.symlink(target, os.path.join(self.repo, name))
+        sh("git", "add", "-A", cwd=self.repo)
+        for name, sha in (gitlinks or {}).items():
+            sh("git", "update-index", "--add", "--cacheinfo", f"160000,{sha},{name}", cwd=self.repo)
+        sh("git", "commit", "-q", "--allow-empty", "-m", "c", cwd=self.repo)
+        return sh("git", "rev-parse", "HEAD", cwd=self.repo)
+
+    def run_classify(self, base, head, has_difft=False):
+        items = mechanics.entries(self.repo, base, head, 30)
+        groups = mechanics.classify(self.repo, items, base, head, has_difft)
+        return {e.path: e for e in items}, groups
+
+    def category(self, groups, path):
+        (key,) = [k for k, es in groups.items() if any(e.path == path for e in es)]
+        return key
+
+
+class WhitespaceRule(Fixture):
+    """Строки равны, если совпадают без пробелов по краям; пустые строки пропускаются, пробелы внутри значимы."""
+
+    def one(self, name, before, after, has_difft=False):
+        base = self.commit({name: before})
+        head = self.commit({name: after})
+        items, groups = self.run_classify(base, head, has_difft)
+        return self.category(groups, name), items[name].detail
+
+    def test_space_inside_line_is_an_edit(self):
+        self.assertEqual(self.one("a.txt", lines('print("a b")'), lines('print("ab")'))[0], "read")
+
+    def test_changed_spacing_inside_line_is_an_edit(self):
+        self.assertEqual(self.one("a.txt", lines("x = 1"), lines("x  =  1"))[0], "read")
+
+    def test_edges_and_blank_lines_are_whitespace(self):
+        before = lines("первая", "вторая")
+        after = lines("  первая  ", "", "", "вторая\t")
+        self.assertEqual(self.one("a.txt", before, after), ("nocontent", "пробелы"))
+
+    def test_indent_change_is_whitespace_in_any_format(self):
+        py = (lines("def f():", "    return 1"), lines("def f():", "        return 1"))
+        yml = (lines("a:", "  b: 1"), lines("a:", "    b: 1"))
+        make = (lines("all:", "\tgo build"), lines("all:", "    go build"))
+        tabs = (lines("if x:", "\ty = 1"), lines("if x:", "    y = 1"))
+        for name, (before, after) in {"m.py": py, "c.yml": yml, "Makefile": make, "t.py": tabs}.items():
+            with self.subTest(name):
+                self.assertEqual(self.one(name, before, after), ("nocontent", "пробелы"))
+
+    def test_without_difft_formatting_is_read_and_with_it_is_nocontent(self):
+        before, after = lines("def f(a,b):", "    return [a,b]"), lines("def f(a, b):", "    return [", "a,", "b,", "]")
+        self.assertEqual(self.one("f.py", before, after, has_difft=False)[0], "read")
+        if shutil.which("difft"):
+            self.assertEqual(self.one("g.py", before, after, has_difft=True), ("nocontent", "форматирование"))
+
+
+class NoContent(Fixture):
+    """Файлы, у которых нет содержимого для чтения: у каждого пометка, что поменялось."""
+
+    def test_each_kind_has_a_note(self):
+        sha1, sha2 = "1" * 40, "2" * 40
+        base = self.commit({"run.sh": lines("echo run"), "mod": lines("sub")}, gitlinks={"dep": sha1})
+        os.chmod(os.path.join(self.repo, "run.sh"), 0o644)
+        head = self.commit(
+            {"empty.txt": b""},
+            chmod={"run.sh": 0o755},
+            links={"link": "target/path.txt"},
+            gitlinks={"dep": sha2},
+        )
+        _, groups = self.run_classify(base, head)
+        self.assertEqual(
+            {k: sorted((e.path, e.detail) for e in es) for k, es in groups.items() if es},
+            {
+                "nocontent": [
+                    ("dep", f"сабмодуль {sha1[:7]} → {sha2[:7]}"),
+                    ("empty.txt", "пустой файл"),
+                    ("link", "симлинк → target/path.txt"),
+                    ("run.sh", "режим 644 → 755"),
+                ]
+            },
+        )
+
+    def test_new_submodule_is_read(self):
+        base = self.commit({"a.txt": lines("x")})
+        head = self.commit(gitlinks={"dep": "3" * 40})
+        _, groups = self.run_classify(base, head)
+        self.assertEqual([e.path for e in groups["read"]], ["dep"])
+
+    def test_mode_change_with_edit_is_read(self):
+        base = self.commit({"run.sh": lines("echo 1")})
+        head = self.commit({"run.sh": lines("echo 2")}, chmod={"run.sh": 0o755})
+        _, groups = self.run_classify(base, head)
+        self.assertEqual([e.path for e in groups["read"]], ["run.sh"])
+
+
+class Copies(Fixture):
+    def test_copy_of_unchanged_file_is_new(self):
+        text = lines(*[f"unique_line_{i} = {i}" for i in range(12)])
+        base = self.commit({"orig.py": text})
+        head = self.commit({"copy.py": text})
+        items, groups = self.run_classify(base, head)
+        self.assertEqual(items["copy.py"].status, "A")
+        self.assertEqual(self.category(groups, "copy.py"), "read")
+        self.assertNotIn("copied", groups)
+
+
+class RenameThreshold(Fixture):
+    """Порог переименований -M30% оставлен без замеров: оба случая — известное поведение, а не желаемое."""
+
+    def test_shared_license_glues_unrelated_files(self):
+        license_lines = [f"License clause number {i}: redistribution is permitted under conditions" for i in range(12)]
+        base = self.commit({"old_module.py": lines(*license_lines, *[f"old_code_{i}()" for i in range(8)])})
+        head = self.commit(
+            {"unrelated.py": lines(*license_lines, *[f"fresh_code_{i}()" for i in range(6)])}, remove=["old_module.py"]
+        )
+        items, groups = self.run_classify(base, head)
+        (e,) = items.values()
+        self.assertEqual((e.status, e.old, e.new), ("R", "old_module.py", "unrelated.py"))
+        self.assertGreaterEqual(e.sim, 30)
+        self.assertEqual(self.category(groups, "unrelated.py"), "read")
+
+    def test_rename_with_few_kept_lines_falls_apart(self):
+        kept = [f"kept_line_number_{i:02d} = {i}" for i in range(10)]
+        base = self.commit({"before.py": lines(*kept, *[f"dropped_line_number_{i:02d} = {i}" for i in range(30)])})
+        head = self.commit(
+            {"after.py": lines(*kept, *[f"another_line_number_{i:02d} = {i}" for i in range(30)])},
+            remove=["before.py"],
+        )
+        items, _ = self.run_classify(base, head)
+        self.assertEqual({(e.status, e.path) for e in items.values()}, {("D", "before.py"), ("A", "after.py")})
 
 
 if __name__ == "__main__":

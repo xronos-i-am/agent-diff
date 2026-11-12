@@ -13,7 +13,7 @@ from patch import parse_diff
 LEAD = re.compile(r"^\x1b\[([0-9;]*)m")
 OLD_MOVED, NEW_MOVED = "35", "36"
 # Заголовок каждой категории — в CATEGORY страницы: файл с ключом не оттуда пропал бы со страницы молча
-CATEGORIES = ("renamed", "copied", "whitespace", "formatting", "moved", "deleted", "binary", "generated", "read")
+CATEGORIES = ("renamed", "nocontent", "deleted", "binary", "generated", "read")
 MOVED_COLORS = [
     "color.diff.oldMoved=magenta",
     "color.diff.oldMovedAlternative=magenta",
@@ -52,6 +52,10 @@ def is_generated(path):
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in GENERATED_PATTERNS)
 
 
+ZERO_MODE = "000000"
+SYMLINK_MODE, SUBMODULE_MODE = "120000", "160000"
+
+
 class Entry:
     def __init__(self, status, old, new, sim):
         self.status, self.old, self.new, self.sim = status, old, new, sim
@@ -60,13 +64,18 @@ class Entry:
         # Сабмодуль (режим 160000) — ссылка на коммит другого репозитория: его объекта здесь нет,
         # и файл ни на одной из сторон прочитать нельзя
         self.submodule = False
+        # Режимы и сокращённые хеши объектов сторон из git diff --raw; у отсутствующей стороны режим 000000
+        self.old_mode = self.new_mode = ZERO_MODE
+        self.old_sha = self.new_sha = ""
+        # Что поменялось у файла категории nocontent: «пробелы», «режим 644 → 755», … У остальных None
+        self.detail = None
 
     @property
     def path(self):
         return self.new or self.old
 
     def label(self):
-        if self.status in "RC" and self.old != self.new:
+        if self.status == "R" and self.old != self.new:
             return f"{self.old} → {self.new}"
         return self.path
 
@@ -97,16 +106,17 @@ def entries(root, old, head, renames):
     raw = git(root, *DIFF, "-z", "--raw", f"-M{renames}%", old, head).stdout.split("\0")
     result, i = [], 0
     while i < len(raw) and raw[i]:
-        old_mode, new_mode, _, _, st = raw[i][1:].split(" ")
+        old_mode, new_mode, old_sha, new_sha, st = raw[i][1:].split(" ")
         kind, sim = st[0], int(st[1:]) if st[1:].isdigit() else None
-        if kind in "RC":
+        if kind == "R":
             e = Entry(kind, raw[i + 1], raw[i + 2], sim)
             i += 3
         else:
             path = raw[i + 1]
             e = Entry(kind, None if kind == "A" else path, None if kind == "D" else path, sim)
             i += 2
-        e.submodule = "160000" in (old_mode, new_mode)
+        e.submodule = SUBMODULE_MODE in (old_mode, new_mode)
+        e.old_mode, e.new_mode, e.old_sha, e.new_sha = old_mode, new_mode, old_sha, new_sha
         result.append(e)
 
     by_new = {e.path: e for e in result}
@@ -169,7 +179,9 @@ def runs(lines):
 
 
 def blocks(olds, news, min_lines):
-    """Пары «откуда → куда»: самые длинные совпадения новых отрезков со старыми."""
+    """Пары «откуда → куда»: самые длинные совпадения новых отрезков со старыми. При равной длине в пару
+    идёт каждый старый блок, а не первый найденный: одинаковый boilerplate, удалённый в двух местах,
+    не связывается с одним случайным источником."""
     old_runs = runs(olds)
     index = defaultdict(list)
     for r, run in enumerate(old_runs):
@@ -179,32 +191,48 @@ def blocks(olds, news, min_lines):
     for run in runs(news):
         i = 0
         while i < len(run):
-            best = (0, None, None)
+            best, found = 0, []
             for r, j in index.get(run[i][2], ()):
                 src = old_runs[r]
                 n = 0
                 while i + n < len(run) and j + n < len(src) and src[j + n][2] == run[i + n][2]:
                     n += 1
-                if n > best[0]:
-                    best = (n, r, j)
-            n, r, j = best
-            if n == 0:
+                if n > best:
+                    best, found = n, [(r, j)]
+                elif n == best:
+                    found.append((r, j))
+            if best == 0:
                 i += 1
                 continue
-            if n >= min_lines:
-                src = old_runs[r]
-                pairs.append((src[j][0], src[j][1], src[j + n - 1][1], run[i][0], run[i][1], run[i + n - 1][1], n))
-            i += n
+            if best >= min_lines:
+                # Совпадения внутри одного отрезка, наползающие друг на друга, — один и тот же источник
+                ends = {}
+                for r, j in found:
+                    if ends.get(r, -1) >= j:
+                        continue
+                    ends[r] = j + best - 1
+                    src = old_runs[r]
+                    pairs.append(
+                        (src[j][0], src[j][1], src[j + best - 1][1], run[i][0], run[i][1], run[i + best - 1][1], best)
+                    )
+            i += best
     return pairs
 
 
+def blob_lines(root, rev, path):
+    """Строки файла на ревизии, как текст."""
+    return git(root, "cat-file", "blob", f"{rev}:{path}", text=False).stdout.decode(errors="replace").split("\n")
+
+
+def significant(lines):
+    """Строки без пробельных символов по краям; пустые пропущены, пробелы внутри строки значимы."""
+    return [s for s in (line.strip() for line in lines) if s]
+
+
 def whitespace_only(root, e, old, head):
-    return (
-        git(
-            root, *DIFF, "--quiet", "-w", "--ignore-blank-lines", f"{old}:{e.old}", f"{head}:{e.new}", check=False
-        ).returncode
-        == 0
-    )
+    """Файлы совпадают построчно без пробелов по краям строк и без пустых строк: любая смена отступа
+    в любом формате — пробелы."""
+    return significant(blob_lines(root, old, e.old)) == significant(blob_lines(root, head, e.new))
 
 
 def formatting_only(root, e, old, head, tmp):
@@ -218,28 +246,53 @@ def formatting_only(root, e, old, head, tmp):
     return r.returncode == 0
 
 
-def classify(root, items, moved, old, head, has_difft):
+def short_mode(mode):
+    """Права файла: 100644 → 644."""
+    return mode[-3:]
+
+
+def nocontent_note(root, e, head):
+    """Пометка файла без содержимого — пустой файл, симлинк, сдвиг сабмодуля, смена режима — или None. Новый
+    сабмодуль — новая зависимость, и его читают."""
+    if e.submodule and e.status == "M":
+        return f"сабмодуль {e.old_sha[:7]} → {e.new_sha[:7]}"
+    if e.status == "A" and e.new_mode == SYMLINK_MODE:
+        target = git(root, "cat-file", "blob", f"{head}:{e.new}", text=False).stdout.decode(errors="replace")
+        return f"симлинк → {target.rstrip(chr(10))}"
+    if e.status == "A" and e.add + e.dele == 0:
+        return "пустой файл"
+    if e.status == "M" and e.add + e.dele == 0 and e.old_mode != e.new_mode:
+        return f"режим {short_mode(e.old_mode)} → {short_mode(e.new_mode)}"
+    return None
+
+
+def classify(root, items, old, head, has_difft):
+    """Категория каждого файла. Перенос кода категории не даёт: в новом месте у кода другие импорты,
+    область видимости и порядок выполнения, и файл с переносом читается, а перенесённые строки
+    страница подсвечивает."""
     groups = {k: [] for k in CATEGORIES}
     with tempfile.TemporaryDirectory() as tmp:
         for e in items:
             changed = e.add + e.dele
-            fully_moved = changed > 0 and moved.counts(e) == (e.add, e.dele)
             if is_generated(e.path):
                 groups["generated"].append(e)
             elif e.binary:
                 groups["binary"].append(e)
-            elif e.status in "RC" and changed == 0:
-                groups["renamed" if e.status == "R" else "copied"].append(e)
-            elif fully_moved:
-                groups["moved"].append(e)
+            elif e.status == "R" and changed == 0:
+                groups["renamed"].append(e)
             elif e.status == "D":
                 groups["deleted"].append(e)
-            elif e.status == "A" or e.submodule or changed == 0:
+            elif note := nocontent_note(root, e, head):
+                e.detail = note
+                groups["nocontent"].append(e)
+            elif e.status == "A" or changed == 0:
                 groups["read"].append(e)
             elif whitespace_only(root, e, old, head):
-                groups["whitespace"].append(e)
+                e.detail = "пробелы"
+                groups["nocontent"].append(e)
             elif has_difft and formatting_only(root, e, old, head, tmp):
-                groups["formatting"].append(e)
+                e.detail = "форматирование"
+                groups["nocontent"].append(e)
             else:
                 groups["read"].append(e)
     return groups

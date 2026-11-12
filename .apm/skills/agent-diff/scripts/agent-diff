@@ -96,7 +96,10 @@ def main():
         "-M", "--renames", type=int, default=30, help="порог сходства для переименований, %% (по умолчанию 30)"
     )
     p.add_argument(
-        "--min-lines", type=int, default=3, help="перенесённые блоки короче этого не выводятся (по умолчанию 3)"
+        "--min-lines",
+        type=int,
+        default=3,
+        help="перенесённые блоки короче этого не получают пометок и ссылок (по умолчанию 3)",
     )
     p.add_argument("--html", action="store_true", help="собрать страницу без комментариев и открыть")
     p.add_argument(

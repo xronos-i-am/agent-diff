@@ -10,41 +10,12 @@ from card import card_text
 from gitcmd import DIFF, git
 from mechanics import blocks, classify, entries, moved_lines
 
-# Файлы, где отступ — синтаксис: смена отступа в них — правка, и дифф её показывает
-INDENT_SYNTAX = {
-    ".py",
-    ".pyi",
-    ".yml",
-    ".yaml",
-    ".slim",
-    ".haml",
-    ".pug",
-    ".jade",
-    ".sass",
-    ".styl",
-    ".coffee",
-    ".nim",
-    ".fs",
-    ".fsx",
-    ".elm",
-    ".hs",
-    ".nix",
-    ".mk",
-}
-INDENT_SYNTAX_NAMES = {"Makefile", "GNUmakefile", "makefile"}
-
-
-def indent_syntax(path):
-    name = os.path.basename(path)
-    return name in INDENT_SYNTAX_NAMES or os.path.splitext(name)[1].lower() in INDENT_SYNTAX
-
 
 def patch_for(root, e, old, head, renames):
-    """Дифф файла для страницы и агента. Строка, у которой сменился только отступ, — контекст:
-    иначе блок, вложенный на уровень глубже, выглядит удалённым и написанным заново."""
+    """Дифф файла для страницы и агента. Строка, у которой сменился только отступ, — контекст в любом файле,
+    как и в классификации: иначе блок, вложенный на уровень глубже, выглядит удалённым и написанным заново."""
     paths = list(dict.fromkeys(p for p in (e.old, e.new) if p))
-    space = [] if any(indent_syntax(p) for p in paths) else ["--ignore-space-change"]
-    return git(root, *DIFF, "-U5", *space, f"-M{renames}%", old, head, "--", *paths).stdout
+    return git(root, *DIFF, "-U5", "--ignore-space-change", f"-M{renames}%", old, head, "--", *paths).stdout
 
 
 def head_lines(root, e, head, patch):
@@ -71,8 +42,8 @@ class Analysis:
         self.moved = moved_lines(root, target.old, target.head, renames)
         self.pairs = blocks(self.moved.olds, self.moved.news, min_lines)
         has_difft = shutil.which("difft") is not None
-        self.groups = classify(root, self.items, self.moved, target.old, target.head, has_difft)
-        self.card = card_text(target, self.items, self.moved, self.pairs, self.groups, has_difft, min_lines)
+        self.groups = classify(root, self.items, target.old, target.head, has_difft)
+        self.card = card_text(target, self.items, self.moved, self.groups, has_difft)
 
     def file(self, e, category, fresh):
         """Файл разбора: fresh — его строки, которых не было в разобранном снимке."""
@@ -90,6 +61,7 @@ class Analysis:
             "moved_add": moved_add,
             "moved_del": moved_del,
             "category": category,
+            "detail": e.detail,
             "patch": patch,
             "lines": head_lines(self.root, e, head, patch),
             "moved_old": self.moved.old_lines(e),

@@ -161,7 +161,7 @@ agent-diff 21                   # номер: PR или MR, найденный �
 
 ## Разработка
 
-Исходник скилла, его скриптов и ассетов — `.apm/skills/agent-diff/`, а скилла вычитки, у которого один `SKILL.md`, — `.apm/skills/agent-diff-read/`; плагин Claude Code отдаёт его же через `.claude-plugin/marketplace.json`, без копий. Скиллы в `.claude/skills/` и `.agents/skills/` собирает `make setup` — agent-diff из `.apm/`, dev-скиллы из `apm_modules/`, — и следующий `make setup` затирает правки в них. `apm_modules/` — dev-зависимости из `apm.yml` и их зависимости, а не код этого репозитория.
+Исходник скиллов пакета, их скриптов и ассетов — `.apm/skills/<скилл>/`; плагин Claude Code отдаёт их же через `.claude-plugin/marketplace.json`, без копий. Скиллы в `.claude/skills/` и `.agents/skills/` собирает `make setup` — скиллы пакета из `.apm/`, dev-скиллы из `apm_modules/`, — и следующий `make setup` затирает правки в них. `apm_modules/` — dev-зависимости из `apm.yml` и их зависимости, а не код этого репозитория.
 
 | Команда | Когда |
 | --- | --- |

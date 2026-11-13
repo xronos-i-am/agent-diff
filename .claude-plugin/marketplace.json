@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "agent-diff",
+  "description": "Скилл agent-diff: MR, PR и коммиты в браузере side-by-side с механикой и комментариями агента",
+  "owner": {
+    "name": "Sergei Malykh"
+  },
+  "plugins": [
+    {
+      "name": "agent-diff",
+      "description": "Открывает MR, PR, issue, коммит, ветку, тег или хеш в браузере side-by-side с механикой и комментариями агента к строкам",
+      "source": "./",
+      "strict": false,
+      "skills": ["./.apm/skills/agent-diff"]
+    }
+  ]
+}

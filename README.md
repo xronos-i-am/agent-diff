@@ -14,7 +14,18 @@
 
 ### Скилл
 
-В корне проекта — скилл запишется в его [`apm.yml`](https://github.com/microsoft/apm):
+Двумя способами на выбор — результат одинаков: скрипты и ассеты лежат рядом со `SKILL.md`.
+
+**Плагином Claude Code** — APM не нужен, Claude Code 2.1.275 или новее:
+
+```bash
+claude plugin marketplace add xronos-i-am/agent-diff
+claude plugin install agent-diff@agent-diff
+```
+
+То же в сессии: `/plugin marketplace add xronos-i-am/agent-diff`, затем `/plugin install agent-diff@agent-diff`. Скилл вызывается как `/agent-diff:agent-diff` — с именем плагина впереди, в отличие от `/agent-diff` после установки через APM; поведение то же. Обновить: `claude plugin marketplace update agent-diff`, затем `claude plugin update agent-diff@agent-diff`. Версия плагина — коммит маркетплейса, отдельного номера у неё нет.
+
+**Через APM** — в корне проекта скилл запишется в его [`apm.yml`](https://github.com/microsoft/apm):
 
 ```bash
 apm install xronos-i-am/agent-diff
@@ -134,7 +145,7 @@ agent-diff 21                   # номер: PR или MR, найденный �
 
 ## Разработка
 
-Исходник скилла, его скриптов и ассетов — `.apm/skills/agent-diff/`. Скиллы в `.claude/skills/` и `.agents/skills/` собирает `make setup` — agent-diff из `.apm/`, dev-скиллы из `apm_modules/`, — и следующий `make setup` затирает правки в них. `apm_modules/` — dev-зависимости из `apm.yml` и их зависимости, а не код этого репозитория.
+Исходник скилла, его скриптов и ассетов — `.apm/skills/agent-diff/`; плагин Claude Code отдаёт его же через `.claude-plugin/marketplace.json`, без копий. Скиллы в `.claude/skills/` и `.agents/skills/` собирает `make setup` — agent-diff из `.apm/`, dev-скиллы из `apm_modules/`, — и следующий `make setup` затирает правки в них. `apm_modules/` — dev-зависимости из `apm.yml` и их зависимости, а не код этого репозитория.
 
 | Команда | Когда |
 | --- | --- |

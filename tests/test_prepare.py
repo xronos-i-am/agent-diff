@@ -19,6 +19,8 @@ SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent
 sys.path.insert(0, SCRIPTS)
 import analysis
 import catalog
+import gitcmd
+import live
 import mechanics
 import page
 import prepare
@@ -159,8 +161,8 @@ class MovedMarks(unittest.TestCase):
         self.assertIn("из них перенесено +4 −8", self.data["card"])
 
 
-class ProjectRules(unittest.TestCase):
-    """Строка «правила проекта:» вывода --prepare: по ней агент читает файл правил перед аннотацией."""
+class RepoCase(unittest.TestCase):
+    """Репозиторий с одним коммитом и правкой a.txt в рабочем дереве, где запускается скрипт."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="agent-diff-test-")
@@ -189,6 +191,10 @@ class ProjectRules(unittest.TestCase):
         with open(os.path.join(self.repo, name), "w") as f:
             f.write(text)
 
+
+class ProjectRules(RepoCase):
+    """Строка «правила проекта:» вывода --prepare: по ней агент читает файл правил перед аннотацией."""
+
     def prepare(self):
         """Вывод --prepare и map.json разбора; запуск из подкаталога — правила ищутся от корня репозитория."""
         sub = os.path.join(self.repo, "docs")
@@ -215,6 +221,116 @@ class ProjectRules(unittest.TestCase):
         out, data = self.prepare()
         self.assertNotIn("правила проекта:", out)
         self.assertIsNone(data["rules"])
+
+
+class DocReading(RepoCase):
+    """Вычитка: --doc берёт файлы целиком из рабочего дерева, а правила проекта — свои."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("README.md", "# Один\n\nтекст\n")
+        self.write("docs/a.md", "# А\n")
+        self.write("docs/sub/b.md", "# Б\n")
+        self.write("notes.txt", "не документ\n")
+        self.write("ignored/x.md", "# игнор\n")
+        self.write(".gitignore", "ignored/\n")
+
+    def read(self, *args, cwd=None):
+        out = subprocess.run(
+            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--doc", *args, "--prepare", self.out()],
+            cwd=cwd or self.repo,
+            check=False,
+            capture_output=True,
+            text=True,
+            env=self.env,
+        )
+        data = None
+        if out.returncode == 0:
+            with open(os.path.join(self.out(), "map.json")) as f:
+                data = json.load(f)
+        return out, data
+
+    def out(self):
+        return os.path.join(self.tmp, "out")
+
+    def test_file_is_read_whole_with_uncommitted_changes(self):
+        out, data = self.read("a.txt", "README.md")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        files = {f["new"]: f for f in data["files"]}
+        # a.txt закоммичен со значением «один», а в дереве — «два»: берётся дерево, и все строки добавлены
+        self.assertEqual(files["a.txt"]["add"], 1)
+        self.assertEqual(files["a.txt"]["lines"], ["два"])
+        self.assertEqual((files["README.md"]["status"], files["README.md"]["del"]), ("A", 0))
+        self.assertEqual(files["README.md"]["lines"], ["# Один", "", "текст"])
+        self.assertEqual(data["live"]["doc"], ["a.txt", "README.md"])
+
+    def test_no_arguments_take_markdown_from_root_docs_and_apm_except_ignored(self):
+        out, data = self.read()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(sorted(f["new"] for f in data["files"]), ["README.md", "docs/a.md", "docs/sub/b.md"])
+        self.assertEqual(data["live"]["doc"], [])
+
+    def test_directory_is_recursive_and_mask_is_matched(self):
+        _, data = self.read("docs")
+        self.assertEqual(sorted(f["new"] for f in data["files"]), ["docs/a.md", "docs/sub/b.md"])
+        _, data = self.read("docs/*.md")
+        self.assertEqual([f["new"] for f in data["files"]], ["docs/a.md"])
+        _, data = self.read("**/b.md")
+        self.assertEqual([f["new"] for f in data["files"]], ["docs/sub/b.md"])
+
+    def test_paths_are_from_current_directory(self):
+        out, data = self.read("a.md", cwd=os.path.join(self.repo, "docs"))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual([f["new"] for f in data["files"]], ["docs/a.md"])
+
+    def test_missing_path_is_an_error(self):
+        out, _ = self.read("нет-такого.md")
+        self.assertEqual(out.returncode, gitcmd.USAGE)
+        self.assertIn("нет файлов", out.stderr)
+
+    def test_path_outside_repository_is_an_error(self):
+        out, _ = self.read("../чужой.md")
+        self.assertEqual(out.returncode, gitcmd.USAGE)
+
+    def test_snapshot_is_stable_and_follows_edits(self):
+        _, first = self.read("README.md")
+        _, same = self.read("README.md")
+        self.assertEqual(first["head"], same["head"])
+        self.write("README.md", "# Другой\n")
+        _, changed = self.read("README.md")
+        self.assertNotEqual(first["head"], changed["head"])
+
+    def test_rules_are_the_reading_ones(self):
+        self.write(prepare.RULES, "- правила разбора правок\n")
+        out, data = self.read("README.md")
+        self.assertIsNone(data["rules"])
+        self.write(prepare.READ_RULES, "- правила вычитки\n")
+        out, data = self.read("README.md")
+        self.assertEqual(data["rules"], prepare.READ_RULES)
+        self.assertIn("правила проекта:", out.stdout)
+
+    def test_several_paths_are_only_for_doc(self):
+        out = subprocess.run(
+            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "a", "b"],
+            cwd=self.repo,
+            check=False,
+            capture_output=True,
+            text=True,
+            env=self.env,
+        )
+        self.assertEqual(out.returncode, gitcmd.USAGE)
+
+    def test_paths_are_stored_from_the_root_for_the_server(self):
+        _, data = self.read("a.md", cwd=os.path.join(self.repo, "docs"))
+        self.assertEqual(data["live"]["doc"], ["docs/a.md"])
+
+    def test_server_refresh_picks_up_edits(self):
+        _, data = self.read("README.md")
+        self.write("README.md", "# Один\n\nправка\n")
+        live.refresh(self.out())
+        cur = live.load(self.out(), data["head"])
+        self.assertEqual(cur["files"][0]["lines"], ["# Один", "", "правка"])
+        self.assertEqual(cur["files"][0]["fresh"], [3])
 
 
 class Platform(unittest.TestCase):

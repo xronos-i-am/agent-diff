@@ -40,7 +40,50 @@ const createMarkup = (() => {
       }
     }
 
-    return {render, highlight};
+    // Блоки верхнего уровня документа для вычитки: у каждого номера первой и последней строки исходника (с 1) из
+    // token.map и своя разметка. Блок рендерится отдельно, а не весь документ разом: страница ставит его напротив
+    // первой строки блока. Front matter (--- в начале файла) — не markdown: он показывается как код
+    function blocks(text) {
+      const lines = String(text ?? '').split('\n');
+      const result = [];
+      let skip = 0;
+      if (lines[0] === '---') {
+        const close = lines.indexOf('---', 1);
+        if (close > 0) {
+          skip = close + 1;
+          result.push({
+            start: 1,
+            end: skip,
+            html: `<div class="md"><pre><code>${esc(lines.slice(0, skip).join('\n'))}</code></pre></div>`,
+          });
+        }
+      }
+      // Строки front matter заменены пустыми: номера token.map остаются номерами исходника
+      const body = [...lines.slice(0, skip).map(() => ''), ...lines.slice(skip)].join('\n');
+      let tokens;
+      try {
+        tokens = md.parse(body, {});
+      } catch {
+        return [...result, {start: skip + 1, end: lines.length, html: plain(lines.slice(skip).join('\n'))}];
+      }
+      let from = null;
+      let depth = 0;
+      tokens.forEach((t, i) => {
+        if (depth === 0) from = i;
+        depth += t.nesting;
+        if (depth !== 0) return;
+        const first = tokens[from];
+        if (!first.map) return;
+        result.push({
+          start: first.map[0] + 1,
+          end: first.map[1],
+          html: `<div class="md">${md.renderer.render(tokens.slice(from, i + 1), md.options, {})}</div>`,
+        });
+      });
+      return result;
+    }
+
+    return {render, highlight, blocks};
   }
 
   // Только для тестов node: на странице module нет

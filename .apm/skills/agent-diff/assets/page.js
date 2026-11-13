@@ -296,6 +296,7 @@ function drawDiff(i, el) {
   });
   ui.draw();
   ui.highlightCode();
+  if (isDoc(f)) renderDoc(f, el);
   decorate(i, el);
   expandControls(i, el);
   alignRows(el);
@@ -305,6 +306,37 @@ function drawDiff(i, el) {
       `<div class="file-cmts muted">Показано не всё: ещё ${f.truncated.hunks} ханков, ${f.truncated.lines} строк патча — ` +
         'файл сгенерирован, остальное смотрите в git diff</div>',
     );
+}
+
+// Вычитка: файл markdown, а не правка. Слева у него не пустота «старой версии», а отрендеренный текст, справа — исходник
+const isDoc = f => D.live?.doc != null && /\.(md|markdown)$/i.test(f.new || '') && f.lines?.length > 0;
+
+// Каждый блок markdown встаёт в левую колонку напротив первой строки своего исходника; короткая сторона добивается
+// пустотой выравниванием строк. Строка слева помнит строки исходника блока: по ним выделение в рендере
+// становится фрагментом на new:-строки
+function renderDoc(f, el) {
+  const sides = el.querySelectorAll('.d2h-file-side-diff');
+  if (sides.length < 2) return;
+  const L = [...sides[0].querySelectorAll('tbody tr')];
+  const R = [...sides[1].querySelectorAll('tbody tr')];
+  if (L.length !== R.length) return;
+  const rowOf = new Map();
+  R.forEach((tr, k) => {
+    const n = lineNum(tr);
+    if (n !== null) rowOf.set(n, k);
+  });
+  for (const b of markup.blocks(f.lines.join('\n'))) {
+    const k = rowOf.get(b.start);
+    if (k === undefined) continue;
+    const tr = L[k];
+    tr.classList.add('doc-row');
+    tr.dataset.from = b.start;
+    tr.dataset.to = b.end;
+    tr.lastElementChild.innerHTML = `<div class="doc-cell">${b.html}</div>`;
+  }
+  // hljs вшит в бандл diff2html и глобально не выставлен: берётся из экземпляра, как ниже у комментариев
+  const h = new Diff2HtmlUI(document.createElement('div'), '').hljs;
+  if (h) markup.highlight(sides[0], h);
 }
 
 // Колонки — две таблицы, и перенесённая строка одной выше своей пары в другой: пара встаёт на высоту большей
@@ -930,6 +962,32 @@ function pick() {
   const sideIdx = panes.indexOf(pane);
   const all = [...pane.querySelectorAll('tbody tr')];
   const [i1, i2] = [all.indexOf(a), all.indexOf(b)].sort((x, y) => x - y);
+  // Выделение в рендере вычитки — это строки исходника тех блоков, которых оно коснулось: фрагмент встаёт на
+  // new:-строки и рисуется под ними справа, а слева остаётся рендер
+  if (sideIdx === 0 && block.querySelector('.doc-row')) {
+    const hit = all.slice(i1, i2 + 1).filter(tr => tr.dataset.from);
+    if (!hit.length) return null;
+    const start = +hit[0].dataset.from;
+    const end = +hit[hit.length - 1].dataset.to;
+    const rall = [...panes[1].querySelectorAll('tbody tr')];
+    const rrows = rall.filter(tr => {
+      const n = lineNum(tr);
+      return n !== null && n >= start && n <= end;
+    });
+    if (!rrows.length) return null;
+    return {
+      ...talk.select({
+        file: +block.id.slice(1),
+        side: 'new',
+        start,
+        end,
+        code: rrows.map(tr => tr.querySelector('.d2h-code-line-ctn')?.textContent || '').join('\n'),
+      }),
+      rows: [...hit, ...rrows],
+      other: pane,
+      all: rall,
+    };
+  }
   const rows = all.slice(i1, i2 + 1).filter(tr => lineNum(tr) !== null);
   if (!rows.length) return null;
   const file = +block.id.slice(1);

@@ -741,3 +741,24 @@ button:disabled {
   border-radius: 6px;
   padding: 8px 12px;
 }
+
+/* Вычитка: слева отрендеренный markdown вместо пустой стороны «старой версии». Блок встаёт напротив первой строки
+   исходника и тянет строку на свою высоту */
+.diff tr.doc-row td {
+  background: transparent !important;
+  vertical-align: top;
+}
+.diff .doc-cell {
+  padding: 0 0.75em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.diff .doc-cell .md > :first-child {
+  margin-top: 0;
+}
+.diff .doc-cell .md > :last-child {
+  margin-bottom: 0;
+}
+.diff .doc-cell {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}

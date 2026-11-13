@@ -24,6 +24,12 @@
 Основная ветка — <remote>/HEAD; если задача сделана от другой ветки, задайте её:
 git remote set-head origin <ветка>.
 
+  agent-diff --doc [ПУТЬ|КАТАЛОГ|МАСКА ...]
+                                вычитка файлов целиком, а не правок: каждый файл рабочего дерева против пустого
+                                дерева, с незакоммиченным; каталоги — рекурсивно, маски — docs/*.md или
+                                **/SKILL.md; без путей — *.md из корня, docs/ и .apm/; игнорируемое не берётся.
+                                Остальные ключи — как у цели: --doc README.md --prepare
+
   agent-diff <цель> --prepare [DIR]
                                 данные страницы и дифф с номерами строк для агента; без DIR —
                                 в каталоге, который скрипт выбирает по цели
@@ -58,6 +64,7 @@ git remote set-head origin <ветка>.
 """
 
 import argparse
+import hashlib
 import os
 import re
 import sys
@@ -75,7 +82,7 @@ from ask import ask, withdraw
 from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, check_git, repo_root
 from page import render_page
 from prepare import prepare
-from resolve import resolve, short_target
+from resolve import doc_specs, resolve, resolve_doc, short_target
 from server import NEXT_WAIT, next_notes, open_page, send_reply, serve, start, stop
 
 
@@ -95,9 +102,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument(
         "target",
-        nargs="?",
+        nargs="*",
         help="ссылка на issue, MR, PR или коммит, номер, ветка, тег, хеш или диапазон A...B / A..B; "
-        "без цели — рабочее дерево",
+        "без цели — рабочее дерево; с --doc — пути, каталоги и маски файлов",
+    )
+    p.add_argument(
+        "--doc",
+        action="store_true",
+        help="вычитка файлов целиком: цель — пути, каталоги и маски, без них — *.md из корня, docs/ и .apm/",
     )
     p.add_argument(
         "-M", "--renames", type=int, default=30, help="порог сходства для переименований, %% (по умолчанию 30)"
@@ -160,6 +172,11 @@ def main():
     )
     p.add_argument("--no-open", action="store_true", help="не открывать страницу в браузере")
     args = p.parse_args()
+    if not args.doc and len(args.target) > 1:
+        p.error(f"лишние аргументы: {' '.join(args.target[1:])}; цель одна — а несколько путей только с --doc")
+    # Дальше без --doc цель — одна строка или None, а с --doc — список путей
+    if not args.doc:
+        args.target = args.target[0] if args.target else None
     if args.wait is not None and not (args.next or args.reply):
         p.error("--wait — только с --next или --reply")
     if args.wait is not None and args.wait <= 0:
@@ -225,10 +242,19 @@ def main():
         die(os_error(e), ENV)
 
 
+def doc_name(specs):
+    """Имя каталога вычитки: пути человека и хеш всех, чтобы разные наборы не делили каталог."""
+    digest = hashlib.sha1("\0".join(specs).encode()).hexdigest()[:6]
+    return f"doc-{(specs[0] if specs else 'all')[:30]}-{digest}"
+
+
 def analysis(args):
     """Разбор цели: карта в stdout, а с --prepare — каталог разметки."""
     root = repo_root(".")
-    target = resolve(root, args.target)
+    if args.doc:
+        # Пути от корня: от них же сервер страницы заново выбирает файлы, а своего текущего каталога у него нет
+        args.target = doc_specs(root, args.target)
+    target = resolve_doc(root, args.target) if args.doc else resolve(root, args.target)
     result = Analysis(root, target, args.renames, args.min_lines)
     if not result.items:
         print(f"{target.title}: изменений нет")
@@ -240,18 +266,24 @@ def analysis(args):
 
     path = args.prepare
     if not path and args.prepare is not None:
-        name = re.sub(r"[^\w.-]+", "_", f"{os.path.basename(root)}-{short_target(args.target)}")
+        name = re.sub(
+            r"[^\w.-]+",
+            "_",
+            f"{os.path.basename(root)}-{doc_name(args.target) if args.doc else short_target(args.target)}",
+        )
         path = os.path.join(tempfile.gettempdir(), "agent-diff", name)
     if path:
         path = os.path.abspath(path)
         # Рабочее дерево меняется и после разбора: сервер страницы снимает его заново теми же параметрами
         live = (
             None
-            if args.target
+            if args.target and not args.doc
             else {
                 "root": root,
                 "renames": args.renames,
                 "min_lines": args.min_lines,
+                # Пути и маски вычитки: сервер заново выбирает по ним файлы, и новый файл по маске попадает на страницу
+                **({"doc": args.target} if args.doc else {}),
             }
         )
         rules = prepare(root, path, result.data(), live)

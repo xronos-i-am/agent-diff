@@ -467,6 +467,9 @@ def prepare_cmd(path):
         return None
     args = [TOOL]
     args += ["-M", str(cfg["renames"]), "--min-lines", str(cfg["min_lines"]), "--prepare", path]
+    # Вычитка — те же файлы и маски, что у первого разбора; пути после `--`, чтобы имя файла не стало ключом
+    if cfg.get("doc") is not None:
+        args += ["--doc", "--", *cfg["doc"]]
     return f"cd {shlex.quote(cfg['root'])} && {shlex.join(args)}"
 
 

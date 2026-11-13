@@ -431,6 +431,92 @@ def resolve_worktree(root):
     )
 
 
+# Что вычитывать без аргументов: *.md из корня и рекурсивно из docs/ и .apm/
+DOC_DEFAULTS = (":(glob)*.md", ":(glob)docs/**/*.md", ":(glob).apm/**/*.md")
+GLOB_CHARS = re.compile(r"[*?\[]")
+
+
+def doc_specs(root, specs):
+    """Пути, каталоги и маски из аргументов — от текущего каталога — как пути от корня репозитория: сервер страницы
+    выбирает файлы заново из другого каталога, и пути от текущего дали бы ему другие файлы или ошибку."""
+    result = []
+    for spec in specs:
+        full = os.path.abspath(spec)
+        # Симлинк самого файла остаётся файлом (CLAUDE.md → AGENTS.md), а симлинки каталогов раскрываются, как у root
+        rel = os.path.relpath(os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full)), root)
+        if rel == ".." or rel.startswith(f"..{os.sep}"):
+            raise GitError(f"{spec} вне репозитория {root}; дайте путь или маску внутри него", USAGE)
+        result.append(rel)
+    return result
+
+
+def doc_pathspec(root, spec):
+    """Pathspec git для пути, каталога или маски от корня репозитория."""
+    if GLOB_CHARS.search(spec):
+        return f":(glob){spec}"
+    return f":(literal){spec}{'/' if os.path.isdir(os.path.join(root, spec)) else ''}"
+
+
+def doc_files(root, specs):
+    """Файлы вычитки по путям от корня (doc_specs): отслеживаемые и новые, кроме игнорируемых, в порядке аргументов; без аргументов — DOC_DEFAULTS.
+    Аргумент, под который не попал ни один файл, — ошибка: опечатка в пути не должна давать молча другой набор."""
+    pathspecs = [doc_pathspec(root, s) for s in specs] if specs else list(DOC_DEFAULTS)
+    files = []
+    for spec, pathspec in zip(specs or pathspecs, pathspecs, strict=True):
+        found = [
+            f
+            for f in git(root, "ls-files", "-z", "-co", "--exclude-standard", "--", pathspec).stdout.split("\0")
+            if f and os.path.lexists(os.path.join(root, f))
+        ]
+        if specs and not found:
+            raise GitError(f"по {spec} нет файлов: проверьте путь или маску", USAGE)
+        files += [f for f in found if f not in files]
+    return files
+
+
+def doc_snapshot(root, files):
+    """Коммит без родителя с файлами вычитки такими, какие они в рабочем дереве, вместе с незакоммиченными правками.
+    Собирается во временном индексе, как snapshot; дата фиксирована, и те же файлы дают тот же хеш."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "index"), "GIT_LITERAL_PATHSPECS": "1"}
+        # Порциями: список файлов каталога не должен упереться в предел длины команды
+        for i in range(0, len(files), 200):
+            git(root, "add", "-f", "-A", "--", *files[i : i + 200], env=env)
+        tree = git(root, "write-tree", env=env).stdout.strip()
+    date = git(root, "log", "-1", "--format=@%ct +0000", "HEAD", check=False).stdout.strip() or "@0 +0000"
+    env = {**os.environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
+    return git(
+        root,
+        "-c",
+        "user.name=agent-diff",
+        "-c",
+        "user.email=agent-diff@localhost",
+        "commit-tree",
+        tree,
+        "-m",
+        "файлы вычитки",
+        env=env,
+    ).stdout.strip()
+
+
+def resolve_doc(root, specs):
+    """Вычитка файлов целиком: база — пустое дерево, голова — снимок выбранных файлов рабочего дерева, и все их
+    строки попадают в дифф как добавленные."""
+    files = doc_files(root, specs)
+    if not files:
+        raise GitError("нет файлов для вычитки: без аргументов берутся *.md из корня, docs/ и .apm/", USAGE)
+    head = doc_snapshot(root, files)
+    title = f"Вычитка: {files[0]}" if len(files) == 1 else f"Вычитка: файлов {len(files)}"
+    return Target(empty_tree(root), head, title, f"файлов {len(files)}, рабочее дерево")
+
+
+def resolve_live(cfg):
+    """Цель живого разбора по его настройкам: файлы вычитки или рабочее дерево."""
+    if cfg.get("doc") is not None:
+        return resolve_doc(cfg["root"], cfg["doc"])
+    return resolve(cfg["root"], None)
+
+
 def short_target(target):
     """Ссылка — как issue-<N>, pr-<N>, mr-<N> или commit-<хеш>, без цели — worktree, остальное — как есть:
     имя разбора — то, что ввёл человек."""

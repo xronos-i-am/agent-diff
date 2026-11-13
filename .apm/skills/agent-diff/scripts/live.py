@@ -6,7 +6,7 @@ import catalog
 import onto
 from analysis import Analysis
 from delta import delta
-from resolve import resolve
+from resolve import resolve_live
 
 
 def load(path, analyzed):
@@ -26,7 +26,7 @@ def refresh(path):
     cur = load(path, m["head"])
     shown = cur["head"] if cur else m["head"]
     root = cfg["root"]
-    target = resolve(root, None)
+    target = resolve_live(cfg)
     if target.head == shown:
         return False
     if target.head == m["head"]:

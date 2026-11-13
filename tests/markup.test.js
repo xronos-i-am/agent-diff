@@ -4,7 +4,7 @@ const {test} = require('node:test');
 const markdownit = require('./vendor/markdown-it.min.js');
 const {createMarkup} = require('../.apm/skills/agent-diff/assets/markup.js');
 
-const {render, highlight} = createMarkup(markdownit);
+const {render, highlight, blocks} = createMarkup(markdownit);
 
 test('блок кода несёт язык в классе, код внутри экранирован', () => {
   const html = render('```python\nprint("<b>")\n```');
@@ -72,4 +72,38 @@ test('подсвечиваются только блоки с известным
   const hljs = {getLanguage: l => (l === 'js' ? {} : undefined), highlightElement: el => done.push(el)};
   highlight({querySelectorAll: () => blocks}, hljs);
   assert.deepEqual(done, [blocks[0]]);
+});
+
+test('blocks: блок несёт строки исходника с 1 и свою разметку', () => {
+  const text = '# Заголовок\n\nабзац\nвторая строка\n\n- а\n- б\n\n```js\nx\n```\n';
+  const found = blocks(text).map(b => [b.start, b.end]);
+  assert.deepEqual(found, [
+    [1, 1],
+    [3, 4],
+    [6, 8],
+    [9, 11],
+  ]);
+  const [h, p, ul, code] = blocks(text);
+  assert.match(h.html, /<h1>Заголовок<\/h1>/);
+  assert.match(p.html, /абзац<br>\nвторая строка/);
+  assert.match(ul.html, /<ul>[\s\S]*<li>б<\/li>/);
+  assert.match(code.html, /language-js/);
+});
+
+test('blocks: front matter — код, а номера строк после него остаются номерами исходника', () => {
+  const found = blocks('---\nname: x\n---\n\nтекст\n');
+  assert.deepEqual(
+    found.map(b => [b.start, b.end]),
+    [
+      [1, 3],
+      [5, 5],
+    ],
+  );
+  assert.match(found[0].html, /<pre><code>---\nname: x\n---<\/code><\/pre>/);
+  assert.doesNotMatch(found[0].html, /<h2>|<hr>/);
+});
+
+test('blocks: сырой HTML не исполняется, пустой текст — без блоков', () => {
+  assert.doesNotMatch(blocks('<script>x</script>')[0].html, /<script>/);
+  assert.deepEqual(blocks(''), []);
 });

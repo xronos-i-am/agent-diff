@@ -459,15 +459,13 @@ def wants_reply(r):
 
 
 def prepare_cmd(path):
-    """Команда --prepare повторного анализа: те же цель, база и пороги, что у разбора path, и тот же каталог.
+    """Команда --prepare повторного анализа: те же цель и пороги, что у разбора path, и тот же каталог.
     По памяти агент мог бы их спутать, а --prepare без каталога положил бы данные мимо страницы.
     None — разбор не живой: повторного анализа у него нет."""
     cfg = catalog.read_analysis(path).get("live")
     if not cfg:
         return None
     args = [TOOL]
-    if cfg.get("base"):
-        args += ["--base", cfg["base"]]
     args += ["-M", str(cfg["renames"]), "--min-lines", str(cfg["min_lines"]), "--prepare", path]
     return f"cd {shlex.quote(cfg['root'])} && {shlex.join(args)}"
 

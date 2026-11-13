@@ -547,7 +547,7 @@ class ExchangeTest(unittest.TestCase):
                 [
                     "◆ agent-diff #1 · повторный анализ",
                     "  человек просит разобрать рабочее дерево заново",
-                    f"  разобрать заново: cd '{root}' && {TOOL} --base dev -M 50 --min-lines 5 --prepare {self.dir}",
+                    f"  разобрать заново: cd '{root}' && {TOOL} -M 50 --min-lines 5 --prepare {self.dir}",
                 ]
             ),
         )

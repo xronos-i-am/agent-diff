@@ -114,7 +114,7 @@ class MovedMarks(unittest.TestCase):
                 "c.py": ["c_only = 1", *self.BLOCK],
             }
         )
-        data = analysis.Analysis(self.repo, resolve(self.repo, "HEAD~..HEAD", None, None), 30, 3).data()
+        data = analysis.Analysis(self.repo, resolve(self.repo, "HEAD~..HEAD"), 30, 3).data()
         out = os.path.join(self.tmp, "out")
         prepare.prepare(self.repo, out, data)
         self.data = data
@@ -344,7 +344,7 @@ class GeneratedFiles(unittest.TestCase):
         sh("git", "commit", "-q", "-m", "c", cwd=self.repo)
 
     def test_lock_file_goes_to_other_diff_and_card_shows_counts(self):
-        target = analysis.Analysis(self.repo, resolve(self.repo, "HEAD~..HEAD", None, None), 30, 3)
+        target = analysis.Analysis(self.repo, resolve(self.repo, "HEAD~..HEAD"), 30, 3)
         data = target.data()
         self.assertEqual({f["new"]: f["category"] for f in data["files"]}, {"a.txt": "read", "uv.lock": "generated"})
         self.assertIn("LOCK-ФАЙЛЫ — смотреть не нужно", data["card"])
@@ -402,7 +402,7 @@ class RepoCase(unittest.TestCase):
         return self.mechanics(target).data()
 
     def mechanics(self, target):
-        return analysis.Analysis(self.repo, resolve(self.repo, target, None, None), 30, 3)
+        return analysis.Analysis(self.repo, resolve(self.repo, target), 30, 3)
 
 
 class Decoding(RepoCase):
@@ -436,6 +436,26 @@ class Analysis(RepoCase):
         self.assertEqual(buf.getvalue(), "")
         self.assertTrue(data["card"].startswith("HEAD~..HEAD\n"))
         self.assertIn("ОСТАЛЬНОЕ — читать (1)\n  a.txt  +1 −1\n", data["card"])
+
+    def test_range_line_is_in_card_and_data(self):
+        self.change()
+        data = self.analysis("HEAD~..HEAD")
+        self.assertIn("диапазон: HEAD~..HEAD (", data["card"])
+        self.assertTrue(data["range"].startswith("HEAD~..HEAD ("))
+
+    def test_env_lists_only_problems(self):
+        self.change()
+        with mock.patch.object(analysis.shutil, "which", return_value=None):
+            result = self.mechanics("HEAD~..HEAD")
+        self.assertEqual([e["code"] for e in result.data()["env"]], ["no-difft"])
+        self.assertEqual(
+            result.env_text,
+            "\nокружение:\n  difft не найден — файлы с одним форматированием остались в «читать»\n",
+        )
+        self.assertNotIn("difft", result.card)
+        with mock.patch.object(analysis.shutil, "which", return_value="/usr/bin/difft"):
+            result = self.mechanics("HEAD~..HEAD")
+        self.assertEqual((result.data()["env"], result.env_text), ([], ""))
 
     def test_repo_name_is_of_root_not_of_current_directory(self):
         self.change()
@@ -644,8 +664,7 @@ class Command(RepoCase):
         self.assertEqual(r.returncode, 4)
         self.assertEqual(
             r.stderr.strip(),
-            "agent-diff: в репозитории нет remote для github.com/other/repo; "
-            "запустите в клоне github.com/other/repo или укажите --remote",
+            "agent-diff: в репозитории нет remote для github.com/other/repo; запустите в клоне github.com/other/repo",
         )
 
     def test_permission_denied(self):

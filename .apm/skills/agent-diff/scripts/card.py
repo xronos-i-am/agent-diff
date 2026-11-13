@@ -9,17 +9,16 @@ def stat(e, moved):
     return s
 
 
-def card_text(target, items, moved, groups, has_difft):
+def card_text(target, items, moved, groups):
     rows = []
     total_add = sum(e.add for e in items)
     total_del = sum(e.dele for e in items)
     rows.append(target.title)
+    rows.append(f"диапазон: {target.span}")
     rows.append(
         f"{target.old[:10]}..{target.head[:10]} — файлов {len(items)}, +{total_add} −{total_del}, "
         f"из них перенесено +{len(moved.news)} −{len(moved.olds)}"
     )
-    if not has_difft:
-        rows.append("difft не найден — проверка «только форматирование» пропущена")
 
     def section(key, header, fmt):
         if groups[key]:

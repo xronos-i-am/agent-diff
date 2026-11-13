@@ -3,7 +3,7 @@
 или форматирование, а какие остаются читать.
 
   agent-diff https://github.com/owner/repo/pull/6
-                                PR #6 против его целевой ветки, из remote с этим репозиторием
+                                PR #6 от основной ветки, из remote с этим репозиторием
   agent-diff https://gitlab.example.com/group/project/-/merge_requests/123
                                 MR !123 так же
   agent-diff https://github.com/owner/repo/commit/<sha>
@@ -11,16 +11,18 @@
   agent-diff https://github.com/owner/repo/issues/19
                                 issue (и …/-/issues/19 в GitLab): PR или MR, который его закрывает; нескольких
                                 — список ссылок, никакого — коммиты из ленты issue
-  agent-diff 21                 номер, ветка, тег или хеш: PR или MR, который найдёт gh или glab; иначе ветка
-  agent-diff feature/login      от ветки по умолчанию, а тег и хеш — один коммит против первого родителя
+  agent-diff 21                 номер, ветка, тег или хеш: номер — сначала PR или MR (git ls-remote у upstream,
+  agent-diff feature/login      origin и остальных remote), иначе ветка от основной ветки, а тег и хеш —
+                                один коммит против первого родителя
   agent-diff main...feature     от merge-base до feature
   agent-diff A..B               от A до B
-  agent-diff                    на ветке задачи — все её коммиты от общего предка с веткой по умолчанию
-                                и незакоммиченное, с индексом и новыми файлами; на ветке по умолчанию
+  agent-diff                    на ветке задачи — все её коммиты от общего предка с основной веткой
+                                и незакоммиченное, с индексом и новыми файлами; на основной ветке
                                 (или в detached HEAD) — только незакоммиченное; в worktree — коммиты
                                 от общего предка с веткой основного чекаута
-  agent-diff --base master      коммиты ветки от общего предка с master и незакоммиченное поверх них
-                                (базу также можно задать через git config agent-diff.base)
+
+Основная ветка — <remote>/HEAD; если задача сделана от другой ветки, задайте её:
+git remote set-head origin <ветка>.
 
   agent-diff <цель> --prepare [DIR]
                                 данные страницы и дифф с номерами строк для агента; без DIR —
@@ -70,7 +72,7 @@ if sys.platform.startswith("win"):
 import catalog
 from analysis import Analysis
 from ask import ask, withdraw
-from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, repo_root
+from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, check_git, repo_root
 from page import render_page
 from prepare import prepare
 from resolve import resolve, short_target
@@ -96,12 +98,6 @@ def main():
         nargs="?",
         help="ссылка на issue, MR, PR или коммит, номер, ветка, тег, хеш или диапазон A...B / A..B; "
         "без цели — рабочее дерево",
-    )
-    p.add_argument("--remote", help="remote MR (по умолчанию тот, на чей репозиторий указывает ссылка, иначе origin)")
-    p.add_argument(
-        "--base",
-        help="база вместо ветки по умолчанию remote или ветки основного чекаута; без цели — "
-        "разбор от общего предка с базой до рабочего дерева, и в основном чекауте",
     )
     p.add_argument(
         "-M", "--renames", type=int, default=30, help="порог сходства для переименований, %% (по умолчанию 30)"
@@ -177,6 +173,7 @@ def main():
         p.error("--line — положительный номер строки")
 
     try:
+        check_git()
         if args.ask:
             text = " ".join(args.ask[1:]).strip() or ("" if sys.stdin.isatty() else sys.stdin.read().strip())
             if not text:
@@ -231,7 +228,7 @@ def main():
 def analysis(args):
     """Разбор цели: карта в stdout, а с --prepare — каталог разметки."""
     root = repo_root(".")
-    target = resolve(root, args.target, args.remote, args.base)
+    target = resolve(root, args.target)
     result = Analysis(root, target, args.renames, args.min_lines)
     if not result.items:
         print(f"{target.title}: изменений нет")
@@ -239,6 +236,7 @@ def analysis(args):
         sys.exit(NOTHING)
 
     print(result.card, end="")
+    print(result.env_text, end="")
 
     path = args.prepare
     if not path and args.prepare is not None:
@@ -252,7 +250,6 @@ def analysis(args):
             if args.target
             else {
                 "root": root,
-                "base": args.base,
                 "renames": args.renames,
                 "min_lines": args.min_lines,
             }

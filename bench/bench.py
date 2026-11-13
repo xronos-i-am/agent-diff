@@ -132,7 +132,7 @@ def prepare_steps(repo, review):
     wrap(analysis, "moved_lines", "moved_lines")
     wrap(analysis, "entries", "entries")
     root = repo_root(repo)
-    target = resolve(root, None, None, "main")
+    target = resolve(root, None)
     t = time.perf_counter()
     result = analysis.Analysis(root, target, 50, 3)
     analyzed = time.perf_counter() - t
@@ -170,7 +170,7 @@ def main():
         print(f"репозиторий: {a.tracked} файлов, MR {a.files} файлов, lock {a.lock_lines} строк (собран за {t:.1f} с)")
 
         # --prepare как человек: отдельный процесс
-        cmd = [sys.executable, "-B", TOOL, "--base", "main", "--prepare", review]
+        cmd = [sys.executable, "-B", TOOL, "--prepare", review]
         t, r = timed(lambda: subprocess.run(cmd, check=False, cwd=repo, capture_output=True, text=True))
         if r.returncode != 0:
             sys.exit(f"--prepare упал: {r.stderr or r.stdout}")

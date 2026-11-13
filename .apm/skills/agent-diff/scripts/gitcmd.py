@@ -1,6 +1,7 @@
 """Запуск git в каталоге root: пути без кавычек в выводе, дифф без внешних программ и с префиксами a/ и b/
 при любых настройках человека, ошибка — исключение GitError."""
 
+import re
 import subprocess
 
 GIT = ["git", "-c", "core.quotepath=false"]
@@ -17,6 +18,23 @@ class GitError(Exception):
     def __init__(self, message, code=DATA):
         super().__init__(message)
         self.code = code
+
+
+MIN_GIT = (2, 31)
+
+
+def check_git():
+    """git ≥ 2.31: rev-parse --path-format=absolute на старом не падает, а печатает флаг как путь."""
+    try:
+        r = subprocess.run(["git", "--version"], capture_output=True, text=True, check=False)
+    except OSError:
+        raise GitError("не нашёл git; поставьте git ≥ 2.31", ENV) from None
+    m = re.search(r"(\d+)\.(\d+)", r.stdout)
+    if not m:
+        raise GitError(f"не разобрал версию git: {r.stdout.strip()}; нужен git ≥ 2.31", ENV)
+    found = (int(m[1]), int(m[2]))
+    if found < MIN_GIT:
+        raise GitError(f"нужен git ≥ {MIN_GIT[0]}.{MIN_GIT[1]}, стоит {found[0]}.{found[1]}", ENV)
 
 
 def decode(data):

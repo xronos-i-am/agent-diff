@@ -12,8 +12,10 @@ from collections import namedtuple
 
 from gitcmd import ENV, USAGE, GitError, git, out
 
-# База, голова и заголовок карты
-Target = namedtuple("Target", "old head title")
+# База, голова, заголовок карты и строка диапазона — что именно разобрано
+Target = namedtuple("Target", "old head title span")
+# Пустое дерево: у корневого коммита нет родителя, и все его файлы — новые
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 # Хвосты вроде /files, /diffs, ?…, #… после номера или хеша отбрасываются. Коммит внутри PR
 # стоит раньше PR: ссылка …/pull/6/commits/<sha> ведёт на коммит, а не на весь PR
@@ -33,6 +35,8 @@ REMOTE_URL = re.compile(r"^(?:[a-z][a-z+]*://)?(?:[^@/]+@)?(?P<host>[^/:]+)(?::\
 
 
 def default_branch(root, remote=None):
+    """Основная ветка — <remote>/HEAD того remote, где лежит цель, иначе origin или первого remote, иначе
+    main или master. Ветка от ветки решается через git remote set-head, а не ключом."""
     target_remote = remote
     if not target_remote:
         remotes = out(root, "remote").split()
@@ -45,11 +49,32 @@ def default_branch(root, remote=None):
             if git(root, "rev-parse", "--verify", "-q", f"{target_remote}/{name}", check=False).returncode == 0:
                 return f"{target_remote}/{name}"
     if remote:
-        raise GitError(f"не нашёл ветку по умолчанию {remote}; укажите --base")
+        raise GitError(f"не нашёл основную ветку {remote}; задайте её: git remote set-head {remote} <ветка>")
     for name in ("main", "master"):
         if git(root, "rev-parse", "--verify", "-q", name, check=False).returncode == 0:
             return name
     return None
+
+
+def need_default_branch(root, what, remote=None):
+    b = default_branch(root, remote)
+    if not b:
+        raise GitError(f"не нашёл основную ветку для {what}; задайте её: git remote set-head <remote> <ветка>")
+    return b
+
+
+def empty_tree(root):
+    """Пустое дерево, записанное в репозиторий: без записи git diff не знает его хеша."""
+    return out(root, "hash-object", "-w", "-t", "tree", os.devnull)
+
+
+def short(root, sha):
+    """Уникальный префикс хеша, не короче 7 знаков."""
+    return "пусто" if sha == EMPTY_TREE else out(root, "rev-parse", "--short=7", sha)
+
+
+def span(root, label, old, head):
+    return f"{label} ({short(root, old)}..{short(root, head)})"
 
 
 def parse_link(target):
@@ -82,7 +107,7 @@ def remote_for(root, host, path):
         # GitHub и GitLab не различают регистр в пути репозитория
         if any(h == host.lower() and p.lower() == path.lower() for h, p in remote_repos(root, remote)):
             return remote
-    raise GitError(f"в репозитории нет remote для {host}/{path}; запустите в клоне {host}/{path} или укажите --remote")
+    raise GitError(f"в репозитории нет remote для {host}/{path}; запустите в клоне {host}/{path}")
 
 
 def parse_pages(text):
@@ -113,42 +138,31 @@ def cli_json(root, cmd):
         return None
 
 
-def mr_cmd(kind, host, path, n, fields):
-    """Команда просмотра PR (fields — поля --json gh) или MR (glab отдаёт все поля сам)."""
-    if kind == "pr":
-        return ["gh", "pr", "view", n, "-R", f"{host}/{path}", "--json", fields]
-    return ["glab", "mr", "view", n, "-R", f"https://{host}/{path}", "-F", "json"]
+def merge_commit_of(root, head, base):
+    """Коммит слияния, у которого второй родитель — head, если head уже в base и слит merge-коммитом, иначе None.
+    Fast-forward, squash и rebase второго родителя не дают."""
+    for line in out(root, "log", "--merges", "--ancestry-path", "--reverse", "--format=%H %P", f"{head}..{base}").split(
+        "\n"
+    ):
+        if not line:
+            continue
+        sha, *parents = line.split()
+        if len(parents) == 2 and parents[1] == head:
+            return sha, parents
+    return None
 
 
-def mr_info(root, kind, host, path, n):
-    """Целевая ветка MR или PR и коммит слияния, если он влит, из gh или glab; без CLI или при его ошибке — {}."""
-    data = cli_json(root, mr_cmd(kind, host, path, n, "baseRefName,state,mergeCommit"))
-    if not isinstance(data, dict):
-        return {}
-    if kind == "pr":
-        merged, merge = data.get("state") == "MERGED", (data.get("mergeCommit") or {}).get("oid")
-        return {"base": data.get("baseRefName"), "merge": merge if merged else None}
-    merged = data.get("state") == "merged"
-    return {"base": data.get("target_branch"), "merge": data.get("merge_commit_sha") if merged else None}
+def head_name(root, remote, head, fallback):
+    """Голова MR — ветка remote на том же коммите, если есть, иначе PR #N или MR !N."""
+    names = out(root, "for-each-ref", "--format=%(refname:short)", "--points-at", head, f"refs/remotes/{remote}/")
+    names = [n for n in sorted(names.split()) if n != remote and not n.endswith("/HEAD")]
+    return names[0] if names else fallback
 
 
-def merge_parents(root, remote, sha):
-    """Родители коммита слияния, если он есть локально или у remote, иначе None."""
-    if not local_commit(root, sha):
-        git(root, "fetch", "-q", remote, sha, check=False)
-    if not local_commit(root, sha):
-        return None
-    return out(root, "rev-list", "--parents", "-n1", sha).split()[1:]
-
-
-def resolve_mr(root, kind, host, path, n, remote, base):
+def resolve_mr(root, kind, path, n, remote):
+    """MR или PR без CLI: голова — fetch refs/pull/N/head или refs/merge-requests/N/head, база — основная ветка remote."""
     ref = f"refs/{kind}/{n}"
-    b = base
-    # PR может быть открыт не в ветку по умолчанию, поэтому база — из самого MR, если CLI её назвал;
-    # с --base целевая ветка не нужна, и запрос к gh или glab лишний
-    info = {} if base else mr_info(root, kind, host, path, n)
-    if not b:
-        b = f"{remote}/{info['base']}" if info.get("base") else default_branch(root, remote)
+    b = need_default_branch(root, f"{'PR' if kind == 'pr' else 'MR'} {n}", remote)
     head_ref = f"refs/pull/{n}/head" if kind == "pr" else f"refs/merge-requests/{n}/head"
     refspecs = [f"+{head_ref}:{ref}"]
     # Устаревшая база дала бы чужие коммиты из неё в карте MR
@@ -157,13 +171,20 @@ def resolve_mr(root, kind, host, path, n, remote, base):
         refspecs.append(f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}")
     git(root, "fetch", "-q", remote, *refspecs)
     label = f"PR #{n}" if kind == "pr" else f"MR !{n}"
-    # Влитый merge-коммитом MR уже лежит в целевой ветке, и от неё голова давала бы пустой разбор:
-    # база — первый родитель слияния, голова — последний коммит MR. Squash и rebase родителя не добавляют
-    parents = merge_parents(root, remote, info["merge"]) if info.get("merge") else None
-    if parents and len(parents) == 2:
-        short = info["merge"][:10]
-        return Target(parents[0], parents[1], f"{label} {path}: {short}^1...{short}^2")
-    return Target(out(root, "merge-base", b, ref), out(root, "rev-parse", ref), f"{label} {path}: {b}...{ref}")
+    head = out(root, "rev-parse", ref)
+    title = f"{label} {path}"
+    # Влитый merge-коммитом MR уже лежит в основной ветке, и от неё голова давала бы пустой разбор:
+    # база — первый родитель слияния, голова — последний коммит MR
+    if git(root, "merge-base", "--is-ancestor", head, b, check=False).returncode == 0:
+        found = merge_commit_of(root, head, b)
+        if found:
+            merge, parents = found
+            # merge^1...merge^2: от общего предка, а не от первого родителя, иначе коммиты основной ветки,
+            # ушедшей вперёд за время жизни MR, попали бы в разбор как удалённые
+            old = out(root, "merge-base", parents[0], parents[1])
+            return Target(old, head, title, f"{label} влит в {short(root, merge)}")
+    old = out(root, "merge-base", b, ref)
+    return Target(old, head, title, span(root, f"{b}...{head_name(root, remote, head, label)}", old, head))
 
 
 def local_commit(root, sha):
@@ -171,35 +192,29 @@ def local_commit(root, sha):
     return r.stdout.strip() if r.returncode == 0 else None
 
 
-def fetch_commit(root, host, path, sha, remote):
+def fetch_commit(root, host, path, sha):
     """Коммит из ссылки: локальный, а иначе из remote репозитория ссылки."""
     head = local_commit(root, sha)
     if head:
         return head
-    remote = remote or remote_for(root, host, path)
+    remote = remote_for(root, host, path)
     # Сокращённый хеш git fetch не принимает, а полный GitHub и GitLab отдают и вне веток
     if git(root, "fetch", "-q", remote, sha, check=False).returncode != 0 or not (head := local_commit(root, sha)):
         raise GitError(f"нет коммита {sha} ни локально, ни в {remote}; дайте полный хеш")
     return head
 
 
-def commit_target(root, head, label, base):
-    """Коммит против первого родителя или --base; label — как разбор назван в подписи."""
-    if base:
-        old, b = out(root, "merge-base", base, head), base
-    else:
-        old = local_commit(root, f"{head}^")
-        if not old:
-            raise GitError(f"у коммита {head[:10]} нет родителя; укажите --base")
-        b = f"{head[:10]}^"
-    return Target(old, head, f"{label}: {b}..{head[:10]}")
+def commit_target(root, head, label, title):
+    """Коммит против первого родителя, а корневой — против пустого дерева."""
+    old = local_commit(root, f"{head}^") or empty_tree(root)
+    return Target(old, head, title, label)
 
 
-def resolve_commit(root, host, path, sha, remote, base):
-    """Коммит против первого родителя или --base. Коммит, который
-    уже есть локально, remote не нужен: история та же, что в ссылке."""
-    head = fetch_commit(root, host, path, sha, remote)
-    return commit_target(root, head, f"Коммит {head[:10]} {path}", base)
+def resolve_commit(root, host, path, sha):
+    """Коммит против первого родителя. Коммиту, который уже есть локально, remote не нужен:
+    история та же, что в ссылке."""
+    head = fetch_commit(root, host, path, sha)
+    return commit_target(root, head, f"коммит {short(root, head)}", f"Коммит {head[:10]} {path}")
 
 
 ISSUE_CLI = {"gh_issue": "gh", "gl_issue": "glab"}
@@ -245,7 +260,7 @@ def issue_commits(kind, data):
     return list(dict.fromkeys(shas))
 
 
-def resolve_issue(root, kind, host, path, n, remote, base):
+def resolve_issue(root, kind, host, path, n):
     """Issue → закрывающий PR или MR; несколько — ошибка со списком; ни одного — коммиты из ленты issue."""
     cli = ISSUE_CLI[kind]
     if not shutil.which(cli):
@@ -258,7 +273,7 @@ def resolve_issue(root, kind, host, path, n, remote, base):
         raise GitError(f"{cli} не вернул закрывающих issue {n} PR или MR: проверьте доступ к {host}/{path}", ENV)
     prs = issue_prs(kind, data)
     if len(prs) == 1:
-        found = resolve(root, prs[0][0], remote, base)
+        found = resolve(root, prs[0][0])
         return found._replace(title=f"Issue #{n} → {found.title}")
     if prs:
         lines = "\n".join(f"  {url} — {state}" for url, state in prs)
@@ -273,40 +288,68 @@ def resolve_issue(root, kind, host, path, n, remote, base):
             "диапазон A...B или запустите без цели",
             USAGE,
         )
-    first, last = (fetch_commit(root, host, path, sha, remote) for sha in (shas[0], shas[-1]))
-    old = out(root, "merge-base", base, last) if base else local_commit(root, f"{first}^")
-    if not old:
-        raise GitError(f"у коммита {shas[0]} нет родителя; укажите --base")
-    return Target(old, last, f"Issue #{n} {path}: {(base or first[:10] + '^')}..{last[:10]}")
+    first, last = (fetch_commit(root, host, path, sha) for sha in (shas[0], shas[-1]))
+    old = local_commit(root, f"{first}^") or empty_tree(root)
+    return Target(old, last, f"Issue #{n} {path}", span(root, f"issue #{n}", old, last))
 
 
-def find_review(root, arg, remote):
-    """Ссылка на PR или MR, который gh или glab находит по аргументу в репозитории remote, иначе None."""
-    repos = remote_repos(root, remote or "origin")
-    if not repos:
-        return None
-    host, path = repos[0]
-    kind = "pr" if host == "github.com" else "mr"
-    data = cli_json(root, mr_cmd(kind, host, path, arg, "url"))
-    return (data.get("url") or data.get("web_url")) if isinstance(data, dict) else None
+def review_ref(root, n):
+    """Вид и remote, у которого есть PR или MR с этим номером: git ls-remote по очереди у upstream, origin и остальных
+    remote, первое совпадение. Какая ссылка нашлась, такой и вид. Сбой ls-remote — ошибка, а не «не нашлось»."""
+    remotes = out(root, "remote").split()
+    ordered = [r for r in ("upstream", "origin") if r in remotes] + [
+        r for r in remotes if r not in ("upstream", "origin")
+    ]
+    pull, mr = f"refs/pull/{n}/head", f"refs/merge-requests/{n}/head"
+    for remote in ordered:
+        r = git(root, "ls-remote", remote, pull, mr, check=False)
+        if r.returncode != 0:
+            raise GitError(f"git ls-remote {remote} не ответил: {r.stderr.strip()}", ENV)
+        refs = [line.split("\t")[1] for line in r.stdout.splitlines() if "\t" in line]
+        if pull in refs:
+            return "pr", remote
+        if mr in refs:
+            return "mr", remote
+    return None
 
 
-def resolve_bare(root, arg, remote, base):
-    """Номер, ветка, тег или хеш: PR или MR, который находит CLI, иначе ветка от ветки по умолчанию,
-    а тег и хеш — как один коммит."""
-    url = find_review(root, arg, remote)
-    if url:
-        return resolve(root, url, remote, base)
-    for ref in (f"refs/heads/{arg}", f"refs/remotes/{remote or 'origin'}/{arg}", f"refs/remotes/{arg}"):
-        if git(root, "rev-parse", "--verify", "-q", ref, check=False).returncode == 0:
-            b = base or default_branch(root, remote)
-            if not b:
-                raise GitError(f"не нашёл ветку по умолчанию для {arg}; укажите --base")
-            return Target(out(root, "merge-base", b, ref), out(root, "rev-parse", ref), f"ветка {arg}: {b}...{arg}")
+def repo_path(root, remote):
+    """Путь репозитория remote для заголовка, а у локального remote — его имя."""
+    repos = remote_repos(root, remote)
+    return repos[0][1] if repos else remote
+
+
+def branch_target(root, arg):
+    """Локальная ветка или ветка remote от основной ветки; None — такой ветки нет."""
+    remotes = out(root, "remote").split()
+    for ref in (f"refs/heads/{arg}", f"refs/remotes/origin/{arg}", f"refs/remotes/{arg}"):
+        if git(root, "rev-parse", "--verify", "-q", ref, check=False).returncode != 0:
+            continue
+        name = ref[len("refs/") :]
+        remote = ref.split("/")[2] if ref.startswith("refs/remotes/") and ref.split("/")[2] in remotes else None
+        b = need_default_branch(root, f"ветки {arg}", remote)
+        old, head = out(root, "merge-base", b, ref), out(root, "rev-parse", ref)
+        shown = name[len("heads/") :] if name.startswith("heads/") else name[len("remotes/") :]
+        return Target(old, head, f"Ветка {arg}", span(root, f"{b}...{shown}", old, head))
+    return None
+
+
+def resolve_bare(root, arg):
+    """Номер, ветка, тег или хеш. Голый номер — сначала MR или PR по git ls-remote; ветка — от основной ветки,
+    без CLI; тег и хеш — один коммит против первого родителя."""
+    if arg.isdigit():
+        found = review_ref(root, arg)
+        if found:
+            kind, remote = found
+            return resolve_mr(root, kind, repo_path(root, remote), arg, remote)
+    found = branch_target(root, arg)
+    if found:
+        return found
     head = local_commit(root, arg)
     if head:
-        is_tag = git(root, "rev-parse", "--verify", "-q", f"refs/tags/{arg}", check=False).returncode == 0
-        return commit_target(root, head, f"тег {arg}" if is_tag else f"Коммит {head[:10]}", base)
+        if git(root, "rev-parse", "--verify", "-q", f"refs/tags/{arg}", check=False).returncode == 0:
+            return commit_target(root, head, f"тег {arg} ({short(root, head)})", f"Тег {arg}")
+        return commit_target(root, head, f"коммит {short(root, head)}", f"Коммит {head[:10]}")
     raise GitError(
         f"{arg} — не ссылка и не диапазон; дайте ссылку на issue, MR, PR или коммит, диапазон A...B, "
         "ветку, тег или хеш либо запустите без цели",
@@ -361,35 +404,31 @@ def main_checkout_branch(root):
     return None
 
 
-def resolve_worktree(root, base):
-    """Рабочее дерево без цели. На ветке по умолчанию (или в отсоединённом HEAD) — только незакоммиченные
-    правки поверх HEAD. На отдельной ветке — все её коммиты от общего предка с веткой по умолчанию
-    и незакоммиченное. В worktree — коммиты от общего предка с веткой основного чекаута."""
+def resolve_worktree(root):
+    """Рабочее дерево без цели. На основной ветке (или в отсоединённом HEAD) — только незакоммиченные правки
+    поверх HEAD. На отдельной ветке — все её коммиты от общего предка с основной веткой и незакоммиченное.
+    В worktree — коммиты от общего предка с веткой основного чекаута."""
     git_dir, common_dir = out(root, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").split("\n")
     head = snapshot(root)
     branch = out(root, "branch", "--show-current")
-    base = base or git(root, "config", "agent-diff.base", check=False).stdout.strip() or None
-    if base:
-        b = base
-        label = (
-            f"worktree {branch or 'HEAD'}"
-            if git_dir != common_dir
-            else (f"ветка {branch}" if branch else "рабочее дерево")
-        )
-        return Target(out(root, "merge-base", b, "HEAD"), head, f"{label}: {b}...{head[:10]}")
     if git_dir != common_dir:
         b = main_checkout_branch(root)
         if not b:
-            raise GitError("основной чекаут не на ветке — не знаю, куда вольётся worktree; укажите --base")
+            raise GitError("основной чекаут не на ветке — не знаю, куда вольётся worktree; переключите его на ветку")
         branch = branch or "HEAD"
-        return Target(out(root, "merge-base", b, "HEAD"), head, f"worktree {branch}: {b}...{head[:10]}")
+        return Target(
+            out(root, "merge-base", b, "HEAD"), head, f"Worktree {branch}", f"{b}...{branch} + незакоммиченное"
+        )
     def_b = default_branch(root)
     rem = def_b.split("/", 1)[0] if def_b and "/" in def_b else ""
     def_name = def_b[len(rem) + 1 :] if rem and def_b.startswith(f"{rem}/") else def_b
     if not branch or not def_b or branch == def_name:
-        return Target(out(root, "rev-parse", "HEAD"), head, f"рабочее дерево: HEAD..{head[:10]}")
-    b = def_b
-    return Target(out(root, "merge-base", b, "HEAD"), head, f"ветка {branch}: {b}...{head[:10]}")
+        return Target(
+            out(root, "rev-parse", "HEAD"), head, "Рабочее дерево", f"{branch or def_name or 'HEAD'} + незакоммиченное"
+        )
+    return Target(
+        out(root, "merge-base", def_b, "HEAD"), head, f"Ветка {branch}", f"{def_b}...{branch} + незакоммиченное"
+    )
 
 
 def short_target(target):
@@ -405,23 +444,25 @@ def short_target(target):
     return f"{kind}-{ident[:10] if kind == 'commit' else ident}"
 
 
-def resolve(root, target, remote, base):
+def resolve(root, target):
     """Цель разбора из ссылки, диапазона, номера, ветки, тега, хеша или рабочего дерева."""
     if not target:
-        return resolve_worktree(root, base)
+        return resolve_worktree(root)
     link = parse_link(target)
     if link and link[0] == "commit":
-        return resolve_commit(root, *link[1:], remote, base)
+        return resolve_commit(root, *link[1:])
     if link and link[0] in ISSUE_CLI:
         kind, host, path, n = link
-        return resolve_issue(root, kind, host, path, n, remote, base)
+        return resolve_issue(root, kind, host, path, n)
     if link:
         kind, host, path, n = link
-        return resolve_mr(root, kind, host, path, n, remote or remote_for(root, host, path), base)
+        return resolve_mr(root, kind, path, n, remote_for(root, host, path))
     if "..." in target:
         b, h = target.split("...", 1)
-        return Target(out(root, "merge-base", b or "HEAD", h or "HEAD"), out(root, "rev-parse", h or "HEAD"), target)
+        old, head = out(root, "merge-base", b or "HEAD", h or "HEAD"), out(root, "rev-parse", h or "HEAD")
+        return Target(old, head, target, span(root, target, old, head))
     if ".." in target:
         b, h = target.split("..", 1)
-        return Target(out(root, "rev-parse", b or "HEAD"), out(root, "rev-parse", h or "HEAD"), target)
-    return resolve_bare(root, target, remote, base)
+        old, head = out(root, "rev-parse", b or "HEAD"), out(root, "rev-parse", h or "HEAD")
+        return Target(old, head, target, span(root, target, old, head))
+    return resolve_bare(root, target)

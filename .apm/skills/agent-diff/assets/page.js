@@ -1256,11 +1256,17 @@ function build(prev) {
   const app = document.getElementById('app');
   const total = D.files.reduce((s, f) => [s[0] + f.add, s[1] + f.del], [0, 0]);
   let h =
-    `<h1>${esc(D.title)}</h1><div class="meta">${esc(D.repo)} · ${D.old.slice(0, 10)}..${D.head.slice(0, 10)}` +
+    `<h1>${esc(D.title)}</h1><div class="meta">${esc(D.repo)} · ${esc(D.range || `${D.old.slice(0, 10)}..${D.head.slice(0, 10)}`)}` +
     ` · файлов ${D.files.length}, +${total[0]} −${total[1]}` +
     (D.rules ? ` · правила проекта: <code>${esc(D.rules)}</code>` : '') +
     `</div>`;
   if (A.summary) h += `<div class="summary">${md(A.summary)}</div>`;
+  // Только проблемы: без них блока нет
+  if (D.env?.length)
+    h +=
+      `<div class="box" id="env"><h3>${ic('⚠')} Окружение</h3><ul>` +
+      D.env.map(e => `<li>${esc(e.problem)} — ${esc(e.impact)}</li>`).join('') +
+      `</ul></div>`;
   const placed = new Set(A.groups.flatMap(g => g.files.map(x => x.file)));
   const unplaced = D.files.map((_f, i) => i).filter(i => !placed.has(i) && D.files[i].category in CATEGORY);
   h +=

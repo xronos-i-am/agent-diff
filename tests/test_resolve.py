@@ -12,6 +12,7 @@ from unittest import mock
 # __pycache__ рядом с resolve.py попал бы в установленный скилл
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts"))
+import gitcmd
 import resolve
 
 # Ответ — файл <имя>.json: объект отдаётся на любой вызов, а список пар [подстрока, ответ] — на первый вызов,
@@ -96,6 +97,8 @@ class Base(unittest.TestCase):
         cls.m1 = commit(src, "m.txt", "1")
         cls.m2 = commit(src, "m.txt", "2")
         sh("git", "checkout", "-q", "-b", "trunk", cls.main, cwd=src)
+        # Основная ветка ушла вперёд, пока MR жил: её коммит не должен попасть в разбор влитого MR
+        commit(src, "t.txt", "1")
         sh("git", "merge", "-q", "--no-ff", "-m", "Merge PR 9", "merged", cwd=src)
         cls.merge = sh("git", "rev-parse", "HEAD", cwd=src)
         sh("git", "checkout", "-q", "-b", "trunk2", cls.main, cwd=src)
@@ -233,153 +236,128 @@ class ParseLink(unittest.TestCase):
         self.assertEqual(resolve.short_target(None), "worktree")
 
 
+def s7(sha):
+    return sha[:7]
+
+
+def calls_to_cli(test):
+    return test.cli_calls()
+
+
 class PullRequest(Base):
+    def set_head(self, remote, branch):
+        sh("git", "remote", "set-head", remote, branch, cwd=self.work)
+
     def test_link_picks_remote_of_repository_not_origin(self):
-        self.cli_answers("gh", {"baseRefName": "main"})
-        old, head, title = resolve.resolve(self.work, "https://github.com/corp/app/pull/6/files", None, None)
-        self.assertEqual((old, head), (self.main, self.feature))
-        self.assertEqual(title, "PR #6 corp/app: upstream/main...refs/pr/6")
-        self.assertEqual(self.cli_calls(), ["gh pr view 6 -R github.com/corp/app --json baseRefName,state,mergeCommit"])
+        t = resolve.resolve(self.work, "https://github.com/corp/app/pull/6/files")
+        self.assertEqual((t.old, t.head), (self.main, self.feature))
+        self.assertEqual(t.title, "PR #6 corp/app")
+        self.assertEqual(t.span, f"upstream/main...PR #6 ({s7(self.main)}..{s7(self.feature)})")
+
+    def test_cli_is_never_called(self):
+        resolve.resolve(self.work, "https://github.com/corp/app/pull/6")
+        resolve.resolve(self.work, "6")
+        self.assertEqual(self.cli_calls(), [])
+
+    def test_head_is_named_by_remote_branch_at_same_commit(self):
+        sh("git", "fetch", "-q", "upstream", f"+{self.feature}:refs/remotes/upstream/feature-2", cwd=self.work)
+        t = resolve.resolve(self.work, "https://github.com/corp/app/pull/6")
+        self.assertEqual(t.span, f"upstream/main...upstream/feature-2 ({s7(self.main)}..{s7(self.feature)})")
 
     def test_path_case_does_not_matter(self):
-        _old, head, *_ = resolve.resolve(self.work, "https://github.com/Corp/App/pull/6", None, None)
-        self.assertEqual(head, self.feature)
+        self.assertEqual(resolve.resolve(self.work, "https://github.com/Corp/App/pull/6").head, self.feature)
 
     def test_merged_by_merge_commit_shows_its_commits(self):
-        answer = {"baseRefName": "trunk", "state": "MERGED", "mergeCommit": {"oid": self.merge}}
-        self.cli_answers("gh", answer)
-        old, head, title = resolve.resolve(self.work, "https://github.com/corp/app/pull/9", None, None)
-        self.assertEqual((old, head), (self.main, self.m2))
-        self.assertEqual(title, f"PR #9 corp/app: {self.merge[:10]}^1...{self.merge[:10]}^2")
+        self.set_head("upstream", "trunk")
+        t = resolve.resolve(self.work, "https://github.com/corp/app/pull/9")
+        self.assertEqual((t.old, t.head), (self.main, self.m2))
+        self.assertEqual(t.span, f"PR #9 влит в {s7(self.merge)}")
 
     def test_merged_by_squash_is_unchanged(self):
-        answer = {"baseRefName": "trunk2", "state": "MERGED", "mergeCommit": {"oid": self.squash}}
-        self.cli_answers("gh", answer)
-        old, head, title = resolve.resolve(self.work, "https://github.com/corp/app/pull/10", None, None)
-        self.assertEqual((old, head), (self.main, self.m2))
-        self.assertEqual(title, "PR #10 corp/app: upstream/trunk2...refs/pr/10")
+        self.set_head("upstream", "trunk2")
+        t = resolve.resolve(self.work, "https://github.com/corp/app/pull/10")
+        self.assertEqual((t.old, t.head), (self.main, self.m2))
+        self.assertEqual(t.span, f"upstream/trunk2...PR #10 ({s7(self.main)}..{s7(self.m2)})")
 
-    def test_base_comes_from_pr_target_branch(self):
-        self.cli_answers("gh", {"baseRefName": "release"})
-        old, head, title = resolve.resolve(self.work, "https://github.com/corp/app/pull/8", None, None)
-        self.assertEqual((old, head), (self.release, self.pr8))
-        self.assertEqual(title, "PR #8 corp/app: upstream/release...refs/pr/8")
+    def test_fast_forward_has_no_changes(self):
+        # Голова в основной ветке, merge-коммита нет
+        sh("git", "update-ref", "refs/pull/11/head", self.main, cwd=self.hub)
+        self.addCleanup(sh, "git", "update-ref", "-d", "refs/pull/11/head", cwd=self.hub)
+        t = resolve.resolve(self.work, "https://github.com/corp/app/pull/11")
+        self.assertEqual(t.old, t.head)
 
-    def test_without_cli_base_is_default_branch(self):
-        with mock.patch.object(resolve.shutil, "which", return_value=None):
-            old, head, _ = resolve.resolve(self.work, "https://github.com/corp/app/pull/6", None, None)
-        self.assertEqual((old, head), (self.main, self.feature))
-        self.assertEqual(self.cli_calls(), [])
-
-    def test_failing_cli_is_like_no_cli(self):
-        old, head, _ = resolve.resolve(self.work, "https://github.com/corp/app/pull/6", None, None)
-        self.assertEqual((old, head), (self.main, self.feature))
-
-    def test_explicit_base_wins(self):
-        self.cli_answers("gh", {"baseRefName": "release"})
-        old, *_ = resolve.resolve(self.work, "https://github.com/corp/app/pull/6", None, self.root)
-        self.assertEqual(old, self.root)
-        self.assertEqual(self.cli_calls(), [])
-
-    def test_explicit_remote_wins(self):
-        _, head, title = resolve.resolve(self.work, "https://github.com/other/app/pull/6", "upstream", None)
-        self.assertEqual(head, self.feature)
-        self.assertTrue(title.startswith("PR #6 other/app: upstream/"))
+    def test_base_is_main_branch_of_remote_not_pr_target(self):
+        self.set_head("upstream", "release")
+        t = resolve.resolve(self.work, "https://github.com/corp/app/pull/8")
+        self.assertEqual((t.old, t.head), (self.release, self.pr8))
+        self.assertTrue(t.span.startswith("upstream/release...PR #8"))
 
     def test_stale_base_is_fetched(self):
         sh("git", "update-ref", "refs/remotes/upstream/main", self.root, cwd=self.work)
-        old, *_ = resolve.resolve(self.work, "https://github.com/corp/app/pull/6", None, None)
+        old = resolve.resolve(self.work, "https://github.com/corp/app/pull/6").old
         self.assertEqual(old, self.main)
         self.assertEqual(sh("git", "rev-parse", "upstream/main", cwd=self.work), self.main)
 
     def test_link_to_other_repository_names_it(self):
-        msg = self.fails("https://github.com/other/repo/pull/1", None, None)
+        msg = self.fails("https://github.com/other/repo/pull/1")
         self.assertEqual(
             msg,
-            "в репозитории нет remote для github.com/other/repo; "
-            "запустите в клоне github.com/other/repo или укажите --remote",
+            "в репозитории нет remote для github.com/other/repo; запустите в клоне github.com/other/repo",
         )
-
-    def test_cli_runs_in_repository_not_in_current_directory(self):
-        self.cli_answers("gh", {"baseRefName": "main"})
-        resolve.resolve(self.work, "https://github.com/corp/app/pull/6", None, None)
-        with open(os.environ["FAKE_LOG"] + ".cwd") as f:
-            self.assertEqual(f.read().strip(), os.path.realpath(self.work))
 
 
 class MergeRequest(Base):
     def test_link_with_nested_groups(self):
-        self.cli_answers("glab", {"target_branch": "main"})
-        old, head, title = resolve.resolve(
-            self.work, "https://gitlab.example.com/grp/sub/app/-/merge_requests/7/diffs", None, None
-        )
-        self.assertEqual((old, head), (self.main, self.feature))
-        self.assertEqual(title, "MR !7 grp/sub/app: gl/main...refs/mr/7")
-        self.assertEqual(self.cli_calls(), ["glab mr view 7 -R https://gitlab.example.com/grp/sub/app -F json"])
+        t = resolve.resolve(self.work, "https://gitlab.example.com/grp/sub/app/-/merge_requests/7/diffs")
+        self.assertEqual((t.old, t.head), (self.main, self.feature))
+        self.assertEqual(t.title, "MR !7 grp/sub/app")
+        self.assertEqual(t.span, f"gl/main...MR !7 ({s7(self.main)}..{s7(self.feature)})")
+        self.assertEqual(self.cli_calls(), [])
 
     def test_merged_by_merge_commit_shows_its_commits(self):
-        self.cli_answers("glab", {"target_branch": "trunk", "state": "merged", "merge_commit_sha": self.merge})
-        old, head, title = resolve.resolve(
-            self.work, "https://gitlab.example.com/grp/sub/app/-/merge_requests/9", None, None
-        )
-        self.assertEqual((old, head), (self.main, self.m2))
-        self.assertEqual(title, f"MR !9 grp/sub/app: {self.merge[:10]}^1...{self.merge[:10]}^2")
-
-    def test_explicit_base_does_not_call_cli(self):
-        self.cli_answers("glab", {"target_branch": "release"})
-        old, *_ = resolve.resolve(
-            self.work, "https://gitlab.example.com/grp/sub/app/-/merge_requests/7", None, self.root
-        )
-        self.assertEqual(old, self.root)
-        self.assertEqual(self.cli_calls(), [])
+        sh("git", "remote", "set-head", "gl", "trunk", cwd=self.work)
+        t = resolve.resolve(self.work, "https://gitlab.example.com/grp/sub/app/-/merge_requests/9")
+        self.assertEqual((t.old, t.head), (self.main, self.m2))
+        self.assertEqual(t.span, f"MR !9 влит в {s7(self.merge)}")
 
 
 class Commit(Base):
     def test_local_commit_against_parent(self):
-        old, head, title = resolve.resolve(self.work, f"https://github.com/corp/app/commit/{self.main[:7]}", None, None)
-        self.assertEqual((old, head), (self.root, self.main))
-        self.assertEqual(title, f"Коммит {self.main[:10]} corp/app: {self.main[:10]}^..{self.main[:10]}")
+        t = resolve.resolve(self.work, f"https://github.com/corp/app/commit/{self.main[:7]}")
+        self.assertEqual((t.old, t.head), (self.root, self.main))
+        self.assertEqual(t.title, f"Коммит {self.main[:10]} corp/app")
+        self.assertEqual(t.span, f"коммит {s7(self.main)}")
 
     def test_missing_commit_is_fetched_from_remote_of_repository(self):
         # feature есть только в refs/pull/6/head хостинга: ни в ветках, ни в клоне его нет
         sh("git", "config", "uploadpack.allowAnySHA1InWant", "true", cwd=self.hub)
-        old, head, *_ = resolve.resolve(
-            self.work, f"https://github.com/corp/app/pull/6/commits/{self.feature}", None, None
-        )
-        self.assertEqual((old, head), (self.feature1, self.feature))
+        t = resolve.resolve(self.work, f"https://github.com/corp/app/pull/6/commits/{self.feature}")
+        self.assertEqual((t.old, t.head), (self.feature1, self.feature))
 
     def test_missing_short_hash_asks_for_full(self):
-        msg = self.fails(f"https://github.com/corp/app/commit/{self.feature[:7]}", None, None)
+        msg = self.fails(f"https://github.com/corp/app/commit/{self.feature[:7]}")
         self.assertEqual(msg, f"нет коммита {self.feature[:7]} ни локально, ни в upstream; дайте полный хеш")
 
-    def test_explicit_base(self):
-        old, head, _title = resolve.resolve(
-            self.work, f"https://github.com/corp/app/commit/{self.main}", None, self.root
-        )
-        self.assertEqual((old, head), (self.root, self.main))
-
-    def test_root_commit_needs_base(self):
-        msg = self.fails(f"https://github.com/corp/app/commit/{self.root}", None, None)
-        self.assertIn("нет родителя; укажите --base", msg)
+    def test_root_commit_is_against_empty_tree(self):
+        t = resolve.resolve(self.work, f"https://github.com/corp/app/commit/{self.root}")
+        self.assertEqual((t.old, t.head), (resolve.EMPTY_TREE, self.root))
+        files = sh("git", "diff", "--name-only", t.old, t.head, cwd=self.work)
+        self.assertEqual(files, "a.txt")
 
     def test_gitlab_commit(self):
-        old, head, title = resolve.resolve(
-            self.work, f"https://gitlab.example.com/grp/sub/app/-/commit/{self.main}", None, None
-        )
-        self.assertEqual((old, head), (self.root, self.main))
-        self.assertIn(" grp/sub/app: ", title)
+        t = resolve.resolve(self.work, f"https://gitlab.example.com/grp/sub/app/-/commit/{self.main}")
+        self.assertEqual((t.old, t.head), (self.root, self.main))
+        self.assertIn(" grp/sub/app", t.title)
 
 
 class Range(Base):
     def test_ranges(self):
-        self.assertEqual(
-            resolve.resolve(self.work, f"{self.release}...{self.main}", None, None),
-            (self.root, self.main, f"{self.release}...{self.main}"),
-        )
-        self.assertEqual(
-            resolve.resolve(self.work, f"{self.root}..{self.main}", None, None),
-            (self.root, self.main, f"{self.root}..{self.main}"),
-        )
+        t = resolve.resolve(self.work, f"{self.release}...{self.main}")
+        self.assertEqual((t.old, t.head), (self.root, self.main))
+        self.assertEqual(t.span, f"{self.release}...{self.main} ({s7(self.root)}..{s7(self.main)})")
+        t = resolve.resolve(self.work, f"{self.root}..{self.main}")
+        self.assertEqual((t.old, t.head), (self.root, self.main))
+        self.assertEqual(t.span, f"{self.root}..{self.main} ({s7(self.root)}..{s7(self.main)})")
 
 
 class Issue(Base):
@@ -395,35 +373,33 @@ class Issue(Base):
 
     def test_github_single_pr_is_resolved_as_pr(self):
         self.closed_by(self.pr(6, "MERGED"))
-        self.cli_answers("gh", {"baseRefName": "main"}, "pr view")
-        old, head, title = resolve.resolve(self.work, self.GH, None, None)
-        self.assertEqual((old, head), (self.main, self.feature))
-        self.assertEqual(title, "Issue #19 → PR #6 corp/app: upstream/main...refs/pr/6")
+        t = resolve.resolve(self.work, self.GH)
+        self.assertEqual((t.old, t.head), (self.main, self.feature))
+        self.assertEqual(t.title, "Issue #19 → PR #6 corp/app")
+        self.assertTrue(t.span.startswith("upstream/main...PR #6"))
         self.assertIn("gh api graphql", self.cli_calls()[0])
 
     def test_github_pr_closed_without_merge_does_not_count(self):
         self.closed_by(self.pr(8, "CLOSED"), self.pr(6, "OPEN"))
-        _, head, _ = resolve.resolve(self.work, self.GH, None, None)
-        self.assertEqual(head, self.feature)
+        self.assertEqual(resolve.resolve(self.work, self.GH).head, self.feature)
 
     def test_github_several_prs_are_listed(self):
         self.closed_by(self.pr(6, "OPEN"), self.pr(8, "MERGED"))
-        msg = self.fails(self.GH, None, None)
+        msg = self.fails(self.GH)
         self.assertIn("несколько PR или MR", msg)
         self.assertIn("  https://github.com/corp/app/pull/6 — открыт", msg)
         self.assertIn("  https://github.com/corp/app/pull/8 — влит", msg)
 
     def test_github_merged_pr_is_resolved_by_its_commits(self):
         self.closed_by({"url": "https://github.com/corp/app/pull/9", "state": "MERGED"})
-        answer = {"baseRefName": "trunk", "state": "MERGED", "mergeCommit": {"oid": self.merge}}
-        self.cli_answers("gh", answer, "pr view")
-        old, head, title = resolve.resolve(self.work, self.GH, None, None)
-        self.assertEqual((old, head), (self.main, self.m2))
-        self.assertTrue(title.startswith("Issue #19 → PR #9 corp/app: "))
+        sh("git", "remote", "set-head", "upstream", "trunk", cwd=self.work)
+        t = resolve.resolve(self.work, self.GH)
+        self.assertEqual((t.old, t.head), (self.main, self.m2))
+        self.assertTrue(t.title.startswith("Issue #19 → PR #9 corp/app"))
 
     def test_github_failing_timeline_is_error(self):
         self.closed_by()
-        self.assertIn("не вернул ленту", self.fails(self.GH, None, None))
+        self.assertIn("не вернул ленту", self.fails(self.GH))
 
     def test_github_commits_from_timeline_when_no_prs(self):
         self.closed_by()
@@ -434,20 +410,20 @@ class Issue(Base):
             {"event": "referenced", "commit_id": self.feature},
         ]
         self.cli_answers("gh", events, "/timeline")
-        old, head, title = resolve.resolve(self.work, self.GH, None, None)
-        self.assertEqual((old, head), (self.main, self.feature))
-        self.assertEqual(title, f"Issue #19 corp/app: {self.feature1[:10]}^..{self.feature[:10]}")
+        t = resolve.resolve(self.work, self.GH)
+        self.assertEqual((t.old, t.head), (self.main, self.feature))
+        self.assertEqual(t.span, f"issue #19 ({s7(self.main)}..{s7(self.feature)})")
 
     def test_github_nothing_found_suggests_link(self):
         self.closed_by()
         self.cli_answers("gh", [], "/timeline")
-        msg = self.fails(self.GH, None, None)
+        msg = self.fails(self.GH)
         self.assertIn("нет закрывающих PR или MR и упомянутых коммитов", msg)
         self.assertIn("дайте ссылку на PR, MR или коммит, диапазон A...B или запустите без цели", msg)
 
     def test_github_without_cli_is_error(self):
         with mock.patch.object(resolve.shutil, "which", return_value=None):
-            msg = self.fails(self.GH, None, None)
+            msg = self.fails(self.GH)
         self.assertIn("без gh не разобрать", msg)
 
     def test_gitlab_single_mr_is_resolved_as_mr(self):
@@ -456,10 +432,9 @@ class Issue(Base):
             [{"web_url": "https://gitlab.example.com/grp/sub/app/-/merge_requests/7", "state": "opened"}],
             "closed_by",
         )
-        self.cli_answers("glab", {"target_branch": "main"}, "mr view")
-        old, head, title = resolve.resolve(self.work, self.GL, None, None)
-        self.assertEqual((old, head), (self.main, self.feature))
-        self.assertEqual(title, "Issue #19 → MR !7 grp/sub/app: gl/main...refs/mr/7")
+        t = resolve.resolve(self.work, self.GL)
+        self.assertEqual((t.old, t.head), (self.main, self.feature))
+        self.assertEqual(t.title, "Issue #19 → MR !7 grp/sub/app")
         self.assertIn("projects/grp%2Fsub%2Fapp/issues/19/closed_by", self.cli_calls()[0])
 
     def test_gitlab_several_mrs_skip_closed_and_are_listed(self):
@@ -469,7 +444,7 @@ class Issue(Base):
             {"web_url": "https://gitlab.example.com/grp/sub/app/-/merge_requests/9", "state": "closed"},
         ]
         self.cli_answers("glab", mrs, "closed_by")
-        msg = self.fails(self.GL, None, None)
+        msg = self.fails(self.GL)
         self.assertIn("merge_requests/7 — открыт", msg)
         self.assertIn("merge_requests/8 — влит", msg)
         self.assertNotIn("merge_requests/9", msg)
@@ -483,82 +458,68 @@ class Issue(Base):
             {"system": True, "body": f"mentioned in commit {self.feature}"},
         ]
         self.cli_answers("glab", notes, "/notes")
-        old, head, _ = resolve.resolve(self.work, self.GL, None, None)
-        self.assertEqual((old, head), (self.main, self.feature))
+        t = resolve.resolve(self.work, self.GL)
+        self.assertEqual((t.old, t.head), (self.main, self.feature))
 
     def test_gitlab_without_cli_is_error(self):
         with mock.patch.object(resolve.shutil, "which", return_value=None):
-            msg = self.fails(self.GL, None, None)
+            msg = self.fails(self.GL)
         self.assertIn("без glab не разобрать", msg)
 
 
 class Bare(Base):
-    """Голый аргумент: сначала PR или MR из CLI, потом ветка, тег и хеш."""
+    """Голый аргумент: сначала MR или PR по git ls-remote, потом ветка, тег и хеш; CLI не зовётся."""
 
-    def test_number_goes_to_pr_of_remote(self):
-        self.cli_answers("gh", {"url": "https://github.com/corp/app/pull/6", "baseRefName": "main"})
-        old, head, title = resolve.resolve(self.work, "6", "upstream", None)
-        self.assertEqual((old, head), (self.main, self.feature))
-        self.assertEqual(title, "PR #6 corp/app: upstream/main...refs/pr/6")
-        self.assertEqual(self.cli_calls()[0], "gh pr view 6 -R github.com/corp/app --json url")
+    def test_number_finds_pr_of_upstream_in_fork_clone(self):
+        t = resolve.resolve(self.work, "6")
+        self.assertEqual((t.old, t.head), (self.main, self.feature))
+        self.assertEqual(t.title, "PR #6 corp/app")
+        self.assertEqual(self.cli_calls(), [])
 
-    def test_gitlab_remote_asks_glab(self):
-        self.cli_answers("glab", {"web_url": "https://gitlab.example.com/grp/sub/app/-/merge_requests/7"})
-        old, head, _ = resolve.resolve(self.work, "7", "gl", None)
-        self.assertEqual((old, head), (self.main, self.feature))
-        self.assertEqual(self.cli_calls()[0], "glab mr view 7 -R https://gitlab.example.com/grp/sub/app -F json")
+    def test_number_kind_follows_found_ref(self):
+        t = resolve.resolve(self.work, "7")
+        self.assertEqual(t.title, "MR !7 corp/app")
+        self.assertEqual(t.head, self.feature)
 
-    def test_default_remote_is_origin(self):
-        self.fails("6", None, None)
-        self.assertEqual(self.cli_calls(), ["gh pr view 6 -R github.com/me/app --json url"])
+    def test_failing_ls_remote_is_error(self):
+        sh("git", "remote", "set-url", "upstream", "/нет/такого/репозитория", cwd=self.work)
+        self.assertIn("ls-remote upstream", self.fails("6"))
 
-    def test_branch_without_pr_is_its_commits_from_default_branch(self):
+    def test_unknown_number_goes_on_as_branch_tag_hash(self):
+        self.assertIn("не ссылка и не диапазон", self.fails("999"))
+
+    def test_branch_without_pr_is_its_commits_from_main_branch(self):
         sh("git", "checkout", "-q", "-b", "feature/login", "origin/main", cwd=self.work)
         mine = commit(self.work, "f.txt", "1")
         sh("git", "checkout", "-q", "main", cwd=self.work)
-        old, head, title = resolve.resolve(self.work, "feature/login", None, None)
-        self.assertEqual((old, head), (self.main, mine))
-        self.assertEqual(title, "ветка feature/login: origin/main...feature/login")
+        t = resolve.resolve(self.work, "feature/login")
+        self.assertEqual((t.old, t.head), (self.main, mine))
+        self.assertEqual(t.span, f"origin/main...feature/login ({s7(self.main)}..{s7(mine)})")
+        self.assertEqual(self.cli_calls(), [])
 
-    def test_remote_branch_without_pr(self):
-        old, head, title = resolve.resolve(self.work, "upstream/release", None, None)
-        self.assertEqual((old, head), (self.root, self.release))
-        self.assertEqual(title, "ветка upstream/release: origin/main...upstream/release")
+    def test_remote_branch_is_from_main_branch_of_its_remote(self):
+        t = resolve.resolve(self.work, "upstream/release")
+        self.assertEqual((t.old, t.head), (self.root, self.release))
+        self.assertTrue(t.span.startswith("upstream/main...upstream/release"))
 
     def test_remote_branch_by_short_name(self):
-        _, head, _ = resolve.resolve(self.work, "release", None, None)
-        self.assertEqual(head, self.release)
-
-    def test_branch_with_pr_is_resolved_as_pr(self):
-        self.cli_answers("gh", {"url": "https://github.com/corp/app/pull/8", "baseRefName": "release"})
-        old, head, _ = resolve.resolve(self.work, "release", "upstream", None)
-        self.assertEqual((old, head), (self.release, self.pr8))
+        self.assertEqual(resolve.resolve(self.work, "release").head, self.release)
 
     def test_hash_is_one_commit_against_first_parent(self):
-        old, head, title = resolve.resolve(self.work, self.main[:8], None, None)
-        self.assertEqual((old, head), (self.root, self.main))
-        self.assertEqual(title, f"Коммит {self.main[:10]}: {self.main[:10]}^..{self.main[:10]}")
+        t = resolve.resolve(self.work, self.main[:8])
+        self.assertEqual((t.old, t.head), (self.root, self.main))
+        self.assertEqual(t.span, f"коммит {s7(self.main)}")
+        self.assertEqual(self.cli_calls(), [])
 
     def test_tag_is_one_commit_against_first_parent(self):
         sh("git", "tag", "-a", "-m", "v1", "v1", self.main, cwd=self.work)
-        old, head, title = resolve.resolve(self.work, "v1", None, None)
-        self.assertEqual((old, head), (self.root, self.main))
-        self.assertEqual(title, f"тег v1: {self.main[:10]}^..{self.main[:10]}")
-
-    def test_without_cli_argument_goes_on_as_branch(self):
-        with mock.patch.object(resolve.shutil, "which", return_value=None):
-            _, head, _ = resolve.resolve(self.work, "release", None, None)
-        self.assertEqual(head, self.release)
-        self.assertEqual(self.cli_calls(), [])
-
-    def test_gitlab_without_cli_argument_goes_on_as_branch(self):
-        with mock.patch.object(resolve.shutil, "which", return_value=None):
-            _, head, _ = resolve.resolve(self.work, "release", "gl", None)
-        self.assertEqual(head, self.release)
+        t = resolve.resolve(self.work, "v1")
+        self.assertEqual((t.old, t.head), (self.root, self.main))
+        self.assertEqual(t.span, f"тег v1 ({s7(self.main)})")
         self.assertEqual(self.cli_calls(), [])
 
     def test_other_strings_are_not_links(self):
-        msg = self.fails("нет-такого", None, None)
+        msg = self.fails("нет-такого")
         self.assertIn("нет-такого — не ссылка и не диапазон", msg)
         self.assertIn("ветку, тег или хеш", msg)
 
@@ -576,7 +537,7 @@ class WorkTree(Base):
     """Без цели: в основном чекауте клона work — незакоммиченные правки, в worktree — ещё и его коммиты."""
 
     def test_clean_checkout_has_no_changes(self):
-        old, head, _title = resolve.resolve(self.work, None, None, None)
+        old, head, *_ = resolve.resolve(self.work, None)
         self.assertEqual((old, head), (self.main, self.main))
 
     def test_snapshot_takes_index_unstaged_and_untracked_but_not_ignored(self):
@@ -587,26 +548,25 @@ class WorkTree(Base):
         write(self.work, "new.txt", "1")
         write(self.work, "debug.log", "1")
         status = sh("git", "status", "--porcelain", cwd=self.work)
-        old, head, title = resolve.resolve(self.work, None, None, None)
+        old, head, *_ = resolve.resolve(self.work, None)
         self.assertEqual(old, self.main)
         self.assertEqual(sh("git", "rev-parse", f"{head}^", cwd=self.work), self.main)
         self.assertEqual(sorted(tree(self.work, head)), [".gitignore", "a.txt", "new.txt", "staged.txt"])
         self.assertEqual(sh("git", "show", f"{head}:a.txt", cwd=self.work), "правка")
-        self.assertEqual(title, f"рабочее дерево: HEAD..{head[:10]}")
         # Настоящий индекс и рабочее дерево остались как были
         self.assertEqual(sh("git", "status", "--porcelain", cwd=self.work), status)
 
     def test_same_tree_gives_same_snapshot(self):
         # Сервер по хешу снимка узнаёт, что рабочее дерево изменилось: время снимка в хеш не входит
         write(self.work, "a.txt", "правка")
-        _, first, *_ = resolve.resolve(self.work, None, None, None)
+        _, first, *_ = resolve.resolve(self.work, None)
         # Второй снимок — будто позже: git берёт текущее время из этих переменных
         later = "@2000000000 +0000"
         with mock.patch.dict(os.environ, {"GIT_AUTHOR_DATE": later, "GIT_COMMITTER_DATE": later}):
-            _, second, *_ = resolve.resolve(self.work, None, None, None)
+            _, second, *_ = resolve.resolve(self.work, None)
         self.assertEqual(first, second)
         write(self.work, "a.txt", "ещё правка")
-        _, third, *_ = resolve.resolve(self.work, None, None, None)
+        _, third, *_ = resolve.resolve(self.work, None)
         self.assertNotEqual(first, third)
 
     def test_branch_of_main_checkout_shows_its_commits(self):
@@ -614,32 +574,26 @@ class WorkTree(Base):
         sh("git", "checkout", "-q", "-b", "feature", "origin/main", cwd=self.work)
         mine = commit(self.work, "f.txt", "1")
         write(self.work, "f.txt", "2")
-        old, head, title = resolve.resolve(self.work, None, None, None)
-        self.assertEqual(old, self.main)
-        self.assertEqual(sh("git", "rev-parse", f"{head}^", cwd=self.work), mine)
-        self.assertEqual(title, f"ветка feature: origin/main...{head[:10]}")
+        t = resolve.resolve(self.work, None)
+        self.assertEqual(t.old, self.main)
+        self.assertEqual(sh("git", "rev-parse", f"{t.head}^", cwd=self.work), mine)
+        self.assertEqual(t.span, "origin/main...feature + незакоммиченное")
 
     def test_main_checkout_on_default_branch_shows_only_uncommitted(self):
         # На ветке по умолчанию — только незакоммиченное поверх HEAD
         commit(self.work, "a.txt", "3")
         write(self.work, "a.txt", "правка")
-        old, head, title = resolve.resolve(self.work, None, None, None)
-        self.assertNotEqual(old, head)
-        self.assertEqual(sh("git", "rev-parse", "HEAD", cwd=self.work), old)
-        self.assertEqual(title, f"рабочее дерево: HEAD..{head[:10]}")
+        t = resolve.resolve(self.work, None)
+        self.assertNotEqual(t.old, t.head)
+        self.assertEqual(sh("git", "rev-parse", "HEAD", cwd=self.work), t.old)
+        self.assertEqual(t.span, "main + незакоммиченное")
 
     def test_detached_head_shows_only_uncommitted(self):
         sh("git", "checkout", "-q", "--detach", self.main, cwd=self.work)
         write(self.work, "a.txt", "правка")
-        old, head, title = resolve.resolve(self.work, None, None, None)
-        self.assertEqual(old, self.main)
-        self.assertEqual(title, f"рабочее дерево: HEAD..{head[:10]}")
-
-    def test_config_base(self):
-        sh("git", "config", "agent-diff.base", self.root, cwd=self.work)
-        commit(self.work, "a.txt", "3")
-        old, *_ = resolve.resolve(self.work, None, None, None)
-        self.assertEqual(old, self.root)
+        t = resolve.resolve(self.work, None)
+        self.assertEqual(t.old, self.main)
+        self.assertEqual(t.span, "main + незакоммиченное")
 
     def add_worktree(self):
         worktree = self.work + "-wt"
@@ -653,33 +607,48 @@ class WorkTree(Base):
         mine = commit(worktree, "w.txt", "1")
         commit(self.work, "a.txt", "после worktree")
         write(worktree, "w.txt", "2")
-        old, head, title = resolve.resolve(worktree, None, None, None)
-        self.assertEqual(old, local)
-        self.assertEqual(sh("git", "rev-parse", f"{head}^", cwd=worktree), mine)
-        self.assertEqual(title, f"worktree wt: main...{head[:10]}")
+        t = resolve.resolve(worktree, None)
+        self.assertEqual(t.old, local)
+        self.assertEqual(sh("git", "rev-parse", f"{t.head}^", cwd=worktree), mine)
+        self.assertEqual(t.span, "main...wt + незакоммиченное")
 
     def test_clean_worktree_shows_its_commits(self):
         worktree = self.add_worktree()
         mine = commit(worktree, "w.txt", "1")
-        old, head, *_ = resolve.resolve(worktree, None, None, None)
+        old, head, *_ = resolve.resolve(worktree, None)
         self.assertEqual((old, head), (self.main, mine))
 
-    def test_detached_main_checkout_refuses_and_asks_for_base(self):
-        # Worktree вливается в ветку основного чекаута: ветка по умолчанию remote дала бы чужие коммиты
+    def test_detached_main_checkout_refuses(self):
+        # Worktree вливается в ветку основного чекаута: основная ветка remote дала бы чужие коммиты
         worktree = self.add_worktree()
         sh("git", "checkout", "-q", "--detach", self.root, cwd=self.work)
-        mine = commit(worktree, "w.txt", "1")
-        msg = self.fails(None, None, None, root=worktree)
-        self.assertIn("не на ветке", msg)
-        self.assertIn("--base", msg)
-        old, head, title = resolve.resolve(worktree, None, None, self.root)
-        self.assertEqual((old, head), (self.root, mine))
-        self.assertEqual(title, f"worktree wt: {self.root}...{mine[:10]}")
+        commit(worktree, "w.txt", "1")
+        self.assertIn("не на ветке", self.fails(None, root=worktree))
 
-    def test_explicit_base_wins(self):
-        commit(self.work, "a.txt", "3")
-        old, *_ = resolve.resolve(self.work, None, None, self.root)
-        self.assertEqual(old, self.root)
+
+class Removed(Base):
+    def test_base_and_remote_keys_are_gone(self):
+        script = os.path.join(os.path.dirname(resolve.__file__), "agent-diff")
+        text = sh(sys.executable, "-B", script, "--help")
+        for word in ("--base", "--remote", "agent-diff.base"):
+            self.assertNotIn(word, text)
+
+
+class GitVersion(unittest.TestCase):
+    def check(self, text):
+        done = subprocess.CompletedProcess([], 0, stdout=text)
+        with mock.patch.object(gitcmd.subprocess, "run", return_value=done):
+            gitcmd.check_git()
+
+    def test_old_git_fails_with_env_code(self):
+        with self.assertRaises(gitcmd.GitError) as e:
+            self.check("git version 2.30.2\n")
+        self.assertEqual(str(e.exception), "нужен git ≥ 2.31, стоит 2.30")
+        self.assertEqual(e.exception.code, gitcmd.ENV)
+
+    def test_new_git_passes(self):
+        self.check("git version 2.43.0\n")
+        self.check("git version 2.31.0\n")
 
 
 class Help(unittest.TestCase):

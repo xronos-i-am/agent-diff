@@ -10,6 +10,12 @@ from card import card_text
 from gitcmd import DIFF, git
 from mechanics import blocks, classify, entries, moved_lines, pmap
 
+NO_DIFFT = {
+    "code": "no-difft",
+    "problem": "difft не найден",
+    "impact": "файлы с одним форматированием остались в «читать»",
+}
+
 
 def patch_for(root, e, old, head, renames):
     """Дифф файла для страницы и агента. Строка, у которой сменился только отступ, — контекст в любом файле,
@@ -43,7 +49,12 @@ class Analysis:
         self.pairs = blocks(self.moved.olds, self.moved.news, min_lines)
         has_difft = shutil.which("difft") is not None
         self.groups = classify(root, self.items, target.old, target.head, has_difft)
-        self.card = card_text(target, self.items, self.moved, self.groups, has_difft)
+        self.card = card_text(target, self.items, self.moved, self.groups)
+        # Только проблемы: без них ни на странице, ни в терминале окружения нет
+        self.env = [] if has_difft else [NO_DIFFT]
+        self.env_text = (
+            "".join(["\nокружение:\n", *(f"  {e['problem']} — {e['impact']}\n" for e in self.env)]) if self.env else ""
+        )
 
     def file(self, e, category, fresh):
         """Файл разбора: fresh — его строки, которых не было в разобранном снимке."""
@@ -77,6 +88,8 @@ class Analysis:
         category = {id(e): k for k, es in self.groups.items() for e in es}
         return {
             "title": self.target.title,
+            "range": self.target.span,
+            "env": self.env,
             "repo": os.path.basename(self.root),
             "old": self.target.old,
             "head": self.target.head,

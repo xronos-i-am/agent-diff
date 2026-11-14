@@ -1,12 +1,6 @@
 extends:
   - apm_modules/xronos-i-am/skill-kit/kit/lefthook.yml
 
-remotes:
-  - git_url: git@github.com:xronos-i-am/writing-instructions
-    ref: v0.2.9
-    configs:
-      - lefthook-remote.yml
-
 # Линтеры по застейдженным файлам правят их и заново стейджат, как в gp: проверка без записи — make lint
 pre-commit:
   jobs:

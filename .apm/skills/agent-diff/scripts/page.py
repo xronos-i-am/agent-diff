@@ -11,6 +11,7 @@ import sys
 import catalog
 import discussions
 import live
+import schema
 from analysis import file_key
 from patch import side_lines, trim
 
@@ -53,52 +54,30 @@ CHROME_FLAGS = [
 ]
 
 
+class FormError(ValueError):
+    """Аннотация нарушает схему: lines — все нарушения строками «<место>: <что не так>»."""
+
+    def __init__(self, name, lines):
+        self.lines = lines
+        super().__init__(
+            f"{name}: " + "; ".join(lines) + "; исправьте аннотацию по схеме assets/annotations.schema.json"
+        )
+
+
 def check_annotations(path, ann):
-    """Проверяет форму annotations.json; не та форма — ValueError с путём к файлу и номером записи."""
-    name = catalog.annotations_file(path)
-    hint = "исправьте аннотацию по шаблону"
-    if not isinstance(ann, dict):
-        raise ValueError(f"{name}: корень — не объект; {hint}")
-    if not isinstance(ann.get("summary", ""), str):
-        raise ValueError(f"{name}: summary — не строка; {hint}")
-    groups = ann.get("groups", [])
-    if not isinstance(groups, list):
-        raise ValueError(f"{name}: groups — не список; {hint}")
-    for i, g in enumerate(groups):
-        if not isinstance(g, dict):
-            raise ValueError(f"{name}: groups[{i}] (запись #{i + 1}) — не объект; {hint}")
-        if not isinstance(g.get("theme", ""), str):
-            raise ValueError(f"{name}: groups[{i}].theme (запись #{i + 1}) — не строка; {hint}")
-        items = g.get("files", [])
-        if not isinstance(items, list):
-            raise ValueError(f"{name}: groups[{i}].files (запись #{i + 1}) — не список; {hint}")
-        for j, item in enumerate(items):
-            if not isinstance(item, dict) or not isinstance(item.get("path"), (str, type(None))):
-                raise ValueError(f"{name}: groups[{i}].files[{j}] (запись #{j + 1}) — не объект файла; {hint}")
-    comments = ann.get("comments", [])
-    if not isinstance(comments, list):
-        raise ValueError(f"{name}: comments — не список; {hint}")
-    for i, c in enumerate(comments):
-        if (
-            not isinstance(c, dict)
-            or not isinstance(c.get("path"), (str, type(None)))
-            or not isinstance(c.get("line"), (int, type(None)))
-            or isinstance(c.get("line"), bool)
-        ):
-            raise ValueError(f"{name}: comments[{i}] (запись #{i + 1}) — не объект комментария; {hint}")
-        cid = c.get("id")
-        # С ~ начинается запасной ключ комментария без id: явный id с ним совпал бы
-        if cid is not None and (not isinstance(cid, str) or not cid or cid.startswith("~")):
-            raise ValueError(f"{name}: comments[{i}].id (запись #{i + 1}) — не непустая строка без ~ в начале; {hint}")
+    """Проверяет форму annotations.json по схеме; не та форма — FormError со всеми нарушениями."""
+    lines = schema.validate(ann)
+    if lines:
+        raise FormError(catalog.annotations_file(path), lines)
 
 
 def scattered_themes(groups):
-    """Предупреждения о темах, группы которых идут не подряд: страница считает их разными темами."""
+    """Нарушения: темы, группы которых идут не подряд, — страница считает их разными темами."""
     done, last, warnings = set(), "", []
-    for g in groups:
+    for i, g in enumerate(groups):
         theme = g["theme"]
         if theme and theme != last and theme in done:
-            warnings.append(f"группы темы «{theme}» идут не подряд: сгруппируйте их рядом")
+            warnings.append(f"groups[{i}].theme: группы темы «{theme}» идут не подряд — сгруппируйте их рядом")
             done.discard(theme)
         if theme:
             done.add(theme)
@@ -112,7 +91,7 @@ def load_annotations(path, files):
     warnings = []
     # Пока агент пишет новую аннотацию, страница показывает разбор без неё
     if catalog.annotations_stale(path):
-        warnings.append("annotations.json от прошлого разбора — запиши аннотацию заново")
+        warnings.append("annotations.json: от прошлого разбора — запиши аннотацию заново")
     else:
         ann = catalog.read_annotations(path)
         if ann is not None:
@@ -139,14 +118,14 @@ def load_annotations(path, files):
         }, warnings
 
     seen, groups = set(), []
-    for g in ann.get("groups", []):
+    for gi, g in enumerate(ann.get("groups", [])):
         entries_ = []
-        for item in g.get("files", []):
+        for fi, item in enumerate(g.get("files", [])):
             i = by_path.get(item.get("path"))
             if i is None:
-                warnings.append(f"группа «{g.get('title')}»: в MR нет файла {item.get('path')}")
+                warnings.append(f"groups[{gi}].files[{fi}]: в MR нет файла {item.get('path')}")
             elif i in seen:
-                warnings.append(f"файл в двух группах: {item.get('path')}")
+                warnings.append(f"groups[{gi}].files[{fi}]: файл {item.get('path')} уже в другой группе")
             else:
                 seen.add(i)
                 entries_.append({"file": i, "role": item.get("role", "read"), "note": item.get("note", "")})
@@ -162,7 +141,8 @@ def load_annotations(path, files):
     lost = [i for i in reading if i not in seen]
     if lost:
         warnings.append(
-            f"файлы «читать» без группы ({len(lost)}): " + ", ".join(files[i]["new"] or files[i]["old"] for i in lost)
+            f"groups: файлы «читать» без группы ({len(lost)}): "
+            + ", ".join(files[i]["new"] or files[i]["old"] for i in lost)
         )
         groups.append(
             {
@@ -176,22 +156,22 @@ def load_annotations(path, files):
     lines = {}
     comments = []
     ids = set()
-    for c in ann.get("comments", []):
+    for ci, c in enumerate(ann.get("comments", [])):
         p = c.get("path")
         i = by_path.get(p)
         if i is None:
-            warnings.append(f"комментарий к файлу, которого нет в MR: {p}:{c.get('line')}")
+            warnings.append(f"comments[{ci}]: файла {p} нет в MR")
             continue
         side = "old" if c.get("side") == "old" else "new"
         if i not in lines:
             lines[i] = side_lines(files[i]["patch"])
         line, lost = c.get("line"), False
         if line is not None and line not in lines[i][side]:
-            warnings.append(f"{p}:{line} ({side}) нет в диффе — комментарий ушёл в шапку файла")
+            warnings.append(f"comments[{ci}]: {p}:{line} ({side}) нет в диффе — комментарий ушёл в шапку файла")
             line, lost = None, True
         cid = discussions.comment_id(c)
         if cid in ids and c.get("id") is not None:
-            warnings.append(f"два комментария с id {cid} — дай каждому свой id")
+            warnings.append(f"comments[{ci}].id: два комментария с id {cid} — дай каждому свой id")
         # Одинаковые комментарии старой аннотации без id различает номер повтора: предупреждать о них не о чем
         base, n = cid, 1
         while cid in ids:
@@ -300,11 +280,12 @@ def open_window(cmd):
     return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
-def render_page(path, need_annotations=False):
-    """Собирает страницу в памяти, печатает и возвращает предупреждения: проверка аннотации, файлов не пишет."""
-    _, warnings = build_page(path)
+def violations(path, need_annotations=False):
+    """Нарушения аннотации строками «<место>: <что не так>»: форма по схеме и привязка к диффу. Файлов не пишет."""
+    try:
+        _, found = build_page(path)
+    except FormError as e:
+        return list(e.lines)
     if need_annotations and not catalog.has_annotations(path):
-        warnings.append("нет annotations.json — запиши аннотацию")
-    for w in warnings:
-        print(f"!!! {w}")
-    return warnings
+        found.append("annotations.json: нет файла — запиши аннотацию")
+    return found

@@ -104,11 +104,21 @@ class AnnotationsShape(unittest.TestCase):
         self.check_fails('{"summary":\n', "строка 2")
 
     def test_invalid_shapes_raise_value_error_with_path_and_record_index(self):
-        self.check_fails([], "не объект")
-        self.check_fails({"comments": "x"}, "comments")
-        self.check_fails({"comments": [{"path": "a"}, 1]}, "comments[1]")
-        self.check_fails({"groups": [1]}, "groups[0]")
-        self.check_fails({"groups": [{"files": [1]}]}, "groups[0].files[0]")
+        self.check_fails([], "корень: ожидался object")
+        self.check_fails({"summary": "", "groups": [], "comments": "x"}, "comments: ожидался array")
+        self.check_fails({"summary": "", "groups": [], "comments": [{"path": "a"}, 1]}, "comments[1]")
+        self.check_fails({"summary": "", "groups": [1]}, "groups[0]")
+        self.check_fails({"summary": "", "groups": [{"title": "", "files": [1]}]}, "groups[0].files[0]")
+
+    def test_all_violations_are_listed_with_place(self):
+        bad = {"summary": 1, "groups": [{"title": "g", "files": [{"path": "a", "role": "x"}]}]}
+        with open(self.ann_file, "w") as f:
+            json.dump(bad, f)
+        with self.assertRaises(page.FormError) as e:
+            page.load_annotations(self.dir, [])
+        self.assertEqual(len(e.exception.lines), 2)
+        self.assertTrue(e.exception.lines[0].startswith("summary: "))
+        self.assertTrue(e.exception.lines[1].startswith("groups[0].files[0].role: "))
 
 
 class WindowCmd(unittest.TestCase):
@@ -219,7 +229,7 @@ class Themes(unittest.TestCase):
 
     def test_theme_must_be_a_string(self):
         with self.assertRaises(ValueError):
-            page.check_annotations("x", {"groups": [{"theme": 5}]})
+            page.check_annotations("x", {"summary": "", "groups": [{"title": "", "files": [], "theme": 5}]})
 
 
 if __name__ == "__main__":

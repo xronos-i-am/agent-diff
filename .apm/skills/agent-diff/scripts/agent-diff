@@ -33,7 +33,7 @@ git remote set-head origin <ветка>.
   agent-diff <цель> --prepare [DIR]
                                 данные страницы и дифф с номерами строк для агента; без DIR —
                                 в каталоге, который скрипт выбирает по цели
-  agent-diff --render DIR       проверка аннотации DIR/annotations.json: предупреждения `!!!`, файлов не пишет
+  agent-diff --render DIR       проверка аннотации DIR/annotations.json: нарушения — строками в stderr, код 1; файлов не пишет
   agent-diff --serve DIR        та же страница с сервера: выделенный фрагмент уходит агенту;
                                 сервер уходит в фон, когда слушает порт, и гаснет сам, когда
                                 страница закрыта; --foreground — без фона
@@ -57,7 +57,7 @@ git remote set-head origin <ветка>.
 
 Коды выхода:
   0  успех
-  1  изменений нет (или у --render есть предупреждения по аннотации)
+  1  изменений нет (или у --render и --serve есть нарушения в аннотации)
   2  ошибка аргументов
   3  ошибка окружения или инструмента
   4  ошибка git или данных
@@ -80,7 +80,7 @@ import catalog
 from analysis import Analysis
 from ask import ask, withdraw
 from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, check_git, repo_root
-from page import render_page
+from page import violations
 from prepare import prepare
 from resolve import doc_specs, resolve, resolve_doc, short_target
 from server import NEXT_WAIT, next_notes, open_page, send_reply, serve, start, stop
@@ -130,7 +130,7 @@ def main():
     p.add_argument(
         "--render",
         metavar="DIR",
-        help="проверить аннотацию из DIR: страница собирается в памяти, предупреждения — в stdout",
+        help="проверить аннотацию из DIR: страница собирается в памяти, нарушения — в stderr, код 1",
     )
     p.add_argument("--serve", metavar="DIR", help="отдавать страницу из DIR и принимать фрагменты для агента")
     p.add_argument("--foreground", action="store_true", help="--serve без фона: отдавать страницу из этого процесса")
@@ -206,7 +206,9 @@ def main():
             return
         if args.render:
             # Код выхода — итог проверки аннотации: агент правит её, пока --render не завершится с 0
-            if render_page(args.render, need_annotations=True):
+            found = violations(args.render, need_annotations=True)
+            if found:
+                print("\n".join(found), file=sys.stderr)
                 sys.exit(NOTHING)
             return
         if args.serve and args.foreground:

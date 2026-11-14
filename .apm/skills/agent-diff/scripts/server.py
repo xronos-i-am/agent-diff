@@ -20,8 +20,8 @@ import urllib.request
 import catalog
 import discussions
 import live
-from gitcmd import DATA, ENV, OK, USAGE
-from page import LAUNCHERS, build_page, open_window, page_data, window_cmd
+from gitcmd import DATA, ENV, NOTHING, OK, USAGE
+from page import LAUNCHERS, build_page, open_window, page_data, violations, window_cmd
 
 SERVER_GONE = "сервер страницы погас"
 
@@ -302,6 +302,11 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
     sys.stdout.reconfigure(line_buffering=True)
     # SIGTERM до первого файла каталога: без обработчика finally не убрал бы server.url, и next ждал бы погасший сервер
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    # Неверная аннотация страницу не открывает: те же нарушения, что у --render, и сервер не стартует
+    found = violations(path)
+    if found:
+        print("\n".join(found), file=sys.stderr)
+        sys.exit(NOTHING)
     try:
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError as e:
@@ -343,9 +348,6 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
         catalog.write_url(path, url)
         ready = os.fdopen(ready_fd, "w") if ready_fd is not None else sys.stdout
         with contextlib.redirect_stdout(ready):
-            _, warnings = build_page(path)
-            for w in warnings:
-                print(f"!!! {w}")
             # Без браузера строка «откройте адрес вручную» нужна при старте: start повторяет только его вывод
             cmd = window_cmd(url) if open_browser else None
             print(f"страница: {url}", flush=True)
@@ -404,7 +406,7 @@ def start(path, open_browser, port, idle_minutes=30):
     proc.wait()
     print(shown + catalog.read_log(path), end="", file=sys.stderr)
     print(f"лог: {catalog.log_file(path)}", file=sys.stderr)
-    return proc.returncode if proc.returncode in (USAGE, ENV, DATA) else ENV
+    return proc.returncode if proc.returncode in (NOTHING, USAGE, ENV, DATA) else ENV
 
 
 def stop(path):

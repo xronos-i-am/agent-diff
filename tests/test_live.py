@@ -311,7 +311,7 @@ class LiveTest(unittest.TestCase):
         self.prepare()
         data, warnings = page_data(self.dir)
         self.assertEqual(data["ann"]["comments"], [])
-        self.assertEqual(warnings, ["annotations.json от прошлого разбора — запиши аннотацию заново"])
+        self.assertEqual(warnings, ["annotations.json: от прошлого разбора — запиши аннотацию заново"])
 
     def test_link_review_is_not_live(self):
         self.write("a.py", self.lines("line1 FIX"))

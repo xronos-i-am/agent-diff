@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "annotations.json agent-diff",
+  "description": "Аннотация MR: суть, группы файлов в порядке чтения и комментарии к строкам. Форму проверяет agent-diff --render; шаблон — annotations.json рядом.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "groups"],
+  "properties": {
+    "$schema": {"type": "string", "description": "Ссылка на эту схему: редактор проверяет форму по ней."},
+    "summary": {"type": "string", "description": "Суть MR о поведении системы, а не о файлах."},
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "files"],
+        "properties": {
+          "theme": {"type": "string", "description": "Тема: группы одной темы идут подряд, а порядок чтения становится вложенным."},
+          "title": {"type": "string", "description": "Идея группы."},
+          "description": {"type": "string", "description": "Что меняется в группе."},
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path"],
+              "properties": {
+                "path": {"type": "string"},
+                "role": {
+                  "enum": ["read", "same", "differs"],
+                  "description": "read — образец группы или файл со своей правкой, same — повтор образца, differs — повтор с отступлением. Без role — read."
+                },
+                "note": {"type": "string"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "comments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "line", "text"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[^~].*$",
+            "description": "Короткое слово о сути изменения; с ~ начинается запасной ключ комментария без id. Без id комментарий не держит обсуждение при правках."
+          },
+          "path": {"type": "string"},
+          "side": {"enum": ["old", "new"], "description": "Без side — new."},
+          "line": {"type": ["integer", "null"], "minimum": 1, "description": "Номер строки на стороне side; null — комментарий к файлу целиком."},
+          "text": {"type": "string"}
+        }
+      }
+    }
+  }
+}

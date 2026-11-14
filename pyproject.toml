@@ -15,9 +15,9 @@ requires-python = ">=3.9"
 [project.scripts]
 agent-diff = "agent_diff:main"
 
-# make bench: браузер для замера страницы
+# make bench: браузер для замера страницы; make test: jsonschema, с которым tests/test_schema.py сверяет свой валидатор
 [dependency-groups]
-dev = ["playwright>=1.49"]
+dev = ["playwright>=1.49", "jsonschema>=4"]
 
 # Версия одна — в apm.yml: её поднимает make release
 [tool.hatch.version]

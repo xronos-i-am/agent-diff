@@ -822,14 +822,46 @@ class Command(RepoCase):
         out = os.path.join(self.tmp, "out")
         self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
         ann = catalog.annotations_file(out)
-        for text, detail in (('{"summary":', "строка 1"), ('{"groups": [{"files": [1]}]}', "groups[0].files[0]")):
-            with open(ann, "w") as f:
-                f.write(text)
-            r = self.tool("--render", out, cwd=self.repo)
-            self.assertEqual(r.returncode, 4)
-            self.assertTrue(r.stderr.startswith(f"agent-diff: {ann}: "), r.stderr)
-            self.assertIn(detail, r.stderr)
-            self.assertNotIn("Traceback", r.stderr)
+        with open(ann, "w") as f:
+            f.write('{"summary":')
+        r = self.tool("--render", out, cwd=self.repo)
+        self.assertEqual(r.returncode, 4)
+        self.assertTrue(r.stderr.startswith(f"agent-diff: {ann}: "), r.stderr)
+        self.assertIn("строка 1", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_render_lists_every_violation_in_stderr_with_exit_1(self):
+        self.change()
+        out = os.path.join(self.tmp, "out")
+        self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
+        with open(catalog.annotations_file(out), "w") as f:
+            json.dump({"summary": 1, "groups": [{"title": "g", "files": [{"path": "a", "role": "x"}]}]}, f)
+        r = self.tool("--render", out, cwd=self.repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout, "")
+        self.assertEqual(len(r.stderr.strip().split("\n")), 2, r.stderr)
+        self.assertIn("summary: ожидался string", r.stderr)
+        self.assertIn("groups[0].files[0].role: ", r.stderr)
+        self.assertNotIn("!!!", r.stderr)
+
+    def test_render_without_annotations_is_a_violation(self):
+        self.change()
+        out = os.path.join(self.tmp, "out")
+        self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
+        r = self.tool("--render", out, cwd=self.repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr.strip(), "annotations.json: нет файла — запиши аннотацию")
+
+    def test_serve_refuses_wrong_annotation_with_the_same_list(self):
+        self.change()
+        out = os.path.join(self.tmp, "out")
+        self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
+        with open(catalog.annotations_file(out), "w") as f:
+            json.dump({"summary": 1, "groups": []}, f)
+        r = self.tool("--serve", out, "--no-open", cwd=self.repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("summary: ожидался string", r.stderr)
+        self.assertFalse(catalog.has_url(out))
 
     def test_target_error_is_message(self):
         self.commit("a.txt", b"one\n")

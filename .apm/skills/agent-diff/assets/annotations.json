@@ -1,4 +1,5 @@
 {
+  "$schema": "annotations.schema.json",
   "summary": "<суть MR>",
   "groups": [
     {

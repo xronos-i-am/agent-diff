@@ -24,8 +24,8 @@ setup:
 
 # Тесты лежат вне .apm/skills, поэтому в установленный скилл не попадают
 test:
-	@command -v node >/dev/null || { echo "make test: нет node — поставьте его: make setup" >&2; exit 1; }
-	python3 -B -m unittest discover -q -s tests
+	@for t in node uv; do command -v $$t >/dev/null || { echo "make test: нет $$t — поставьте его: make setup" >&2; exit 1; }; done
+	uv run --only-group dev python -B -m unittest discover -q -s tests
 	node --test --test-reporter=dot tests/hunks.test.js tests/markup.test.js tests/talk.test.js tests/toc.test.js
 
 # Те же проверки, что pre-commit в lefthook.yml, по всему репозиторию; правила — в pyproject.toml и biome.jsonc.

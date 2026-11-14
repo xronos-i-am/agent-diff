@@ -94,15 +94,28 @@ Linux и macOS. Windows не поддерживается: `agent-diff` на н�
 
 Скилл вызывает тот же скрипт ключом `--doc`: `agent-diff --doc README.md docs/ --prepare`.
 
+## Ревью ветки
+
+Замечания `code-review` по текущей ветке можно смотреть и обсуждать на той же странице `agent-diff`. Скилл `agent-diff-review` ставится вместе с `agent-diff`:
+
+```
+/agent-diff-review                         # ревью текущей ветки от основной ветки
+/agent-diff-review docs/spec.md            # любой текст передаётся в code-review как указание на спеку или фокус
+```
+
+Скилл работает только по текущей ветке с чистым рабочим деревом (если есть незакоммиченные правки, сначала попросит закоммитить их), запускает `code-review` от базы ветки, переносит Находки с `⚠ Standards:` и `⚠ Spec:` в свой `annotations.json` в отдельном каталоге и открывает страницу. Код до открытия страницы не правится: человек сам решает по веткам обсуждения на странице, какие правки принять.
+
+Скилл вызывает тот же скрипт ключом `--review`: `agent-diff --review --prepare`.
+
 ## Свои правила разбора
 
 Подача аннотации — в каком порядке идут группы, как пишутся суть, описания и комментарии — задаётся файлом правил, обычным markdown. Скилл оставляет за собой минимум, с которым разбор самодостаточен, а остальное лежит в образце, который можно скопировать и поправить.
 
 `--prepare` берёт первый найденный файл и всегда печатает его путь строкой `правила аннотации:`:
 
-1. файл проекта `docs/agents/agent-diff-annotations.md` (для вычитки — `docs/agents/agent-diff-read-annotations.md`);
-2. личный файл `${XDG_CONFIG_HOME:-~/.config}/agent-diff/annotations.md` (для вычитки — `read-annotations.md`);
-3. образец `assets/rules.md` скилла: [для разбора](.apm/skills/agent-diff/assets/rules.md), [для вычитки](.apm/skills/agent-diff-read/assets/rules.md).
+1. файл проекта `docs/agents/agent-diff-annotations.md` (для вычитки — `docs/agents/agent-diff-read-annotations.md`, для ревью — `docs/agents/agent-diff-review-annotations.md`);
+2. личный файл `${XDG_CONFIG_HOME:-~/.config}/agent-diff/annotations.md` (для вычитки — `read-annotations.md`, для ревью — `review-annotations.md`);
+3. образец `assets/rules.md` скилла: [для разбора](.apm/skills/agent-diff/assets/rules.md), [для вычитки](.apm/skills/agent-diff-read/assets/rules.md), [для ревью](.apm/skills/agent-diff-review/assets/rules.md).
 
 Файлы не сливаются: берётся один целиком. Без копий разбор идёт по образцу и получает его улучшения с новой версией скилла; при противоречии файл побеждает [правила скилла](.apm/skills/agent-diff/SKILL.md#аннотация), а шаги и контракт со страницей остаются за скиллом. Правка файла действует со следующего разбора, коммитить её не нужно.
 

@@ -356,6 +356,63 @@ class DocReading(RepoCase):
         self.assertEqual(cur["files"][0]["fresh"], [3])
 
 
+class ReviewMode(RepoCase):
+    """Ревью: --review даёт свой каталог, свои правила подачи и запрещает цель и --doc."""
+
+    def tool(self, *args, tmpdir=None):
+        env = dict(self.env, TMPDIR=tmpdir) if tmpdir else self.env
+        return subprocess.run(
+            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), *args],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+
+    def test_review_uses_its_own_rules_hierarchy(self):
+        self.write(rules.CHANGES.project, "- правила разбора правок\n")
+        self.write(rules.READING.project, "- правила вычитки\n")
+        out_dir = os.path.join(self.tmp, "out")
+        r = self.tool("--review", "--prepare", out_dir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = catalog.read_analysis(out_dir)
+        self.assertEqual(data["rules"], os.path.realpath(rules.REVIEW.sample))
+        self.assertIn(f"правила аннотации: {os.path.realpath(rules.REVIEW.sample)}\n", r.stdout)
+
+        personal = os.path.join(self.tmp, "config", "agent-diff", rules.REVIEW.personal)
+        os.makedirs(os.path.dirname(personal), exist_ok=True)
+        with open(personal, "w") as f:
+            f.write("- личные правила ревью\n")
+        r = self.tool("--review", "--prepare", out_dir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"правила аннотации: {os.path.realpath(personal)}\n", r.stdout)
+
+        self.write(rules.REVIEW.project, "- проектные правила ревью\n")
+        r = self.tool("--review", "--prepare", out_dir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        project = os.path.join(os.path.realpath(self.repo), rules.REVIEW.project)
+        self.assertIn(f"правила аннотации: {project}\n", r.stdout)
+
+    def test_review_prepare_uses_isolated_default_dir_and_sets_live_flag(self):
+        tmpdir = os.path.join(self.tmp, "t")
+        os.makedirs(tmpdir)
+        plain = self.tool("--prepare", tmpdir=tmpdir)
+        review = self.tool("--review", "--prepare", tmpdir=tmpdir)
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertEqual(review.returncode, 0, review.stderr)
+        plain_dir = re.search(r"\nкаталог: (.+)\n", plain.stdout).group(1)
+        review_dir = re.search(r"\nкаталог: (.+)\n", review.stdout).group(1)
+        self.assertNotEqual(plain_dir, review_dir)
+        self.assertIn("-review-", os.path.basename(review_dir))
+        data = catalog.read_analysis(review_dir)
+        self.assertTrue(data["live"]["review"])
+
+    def test_review_rejects_target_and_doc(self):
+        self.assertEqual(self.tool("--review", "HEAD").returncode, gitcmd.USAGE)
+        self.assertEqual(self.tool("--review", "--doc").returncode, gitcmd.USAGE)
+
+
 class Platform(unittest.TestCase):
     """Windows не поддерживается: сообщение при запуске, а не traceback на import fcntl."""
 

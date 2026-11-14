@@ -472,6 +472,8 @@ def prepare_cmd(path):
     # Вычитка — те же файлы и маски, что у первого разбора; пути после `--`, чтобы имя файла не стало ключом
     if cfg.get("doc") is not None:
         args += ["--doc", "--", *cfg["doc"]]
+    elif cfg.get("review"):
+        args.append("--review")
     return f"cd {shlex.quote(cfg['root'])} && {shlex.join(args)}"
 
 

@@ -11,6 +11,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SETUP = os.path.join(ROOT, ".apm", "skills", "agent-diff-setup", "scripts", "agent-diff-setup")
 SAMPLE = os.path.join(ROOT, ".apm", "skills", "agent-diff", "assets", "rules.md")
 READ_SAMPLE = os.path.join(ROOT, ".apm", "skills", "agent-diff-read", "assets", "rules.md")
+REVIEW_SAMPLE = os.path.join(ROOT, ".apm", "skills", "agent-diff-review", "assets", "rules.md")
 
 
 class Setup(unittest.TestCase):
@@ -39,17 +40,20 @@ class Setup(unittest.TestCase):
         for name, sample, dest in (
             ("annotations", SAMPLE, "docs/agents/agent-diff-annotations.md"),
             ("read-annotations", READ_SAMPLE, "docs/agents/agent-diff-read-annotations.md"),
+            ("review-annotations", REVIEW_SAMPLE, "docs/agents/agent-diff-review-annotations.md"),
         ):
             out = self.run_setup(name, "--to", "project")
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertEqual(self.read(os.path.join(self.repo, dest)), self.read(sample))
 
     def test_personal_copy(self):
-        out = self.run_setup("read-annotations", "--to", "personal")
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(
-            self.read(os.path.join(self.tmp, "config", "agent-diff", "read-annotations.md")), self.read(READ_SAMPLE)
-        )
+        for name, sample, dest in (
+            ("read-annotations", READ_SAMPLE, "read-annotations.md"),
+            ("review-annotations", REVIEW_SAMPLE, "review-annotations.md"),
+        ):
+            out = self.run_setup(name, "--to", "personal")
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(self.read(os.path.join(self.tmp, "config", "agent-diff", dest)), self.read(sample))
 
     def test_existing_copy_is_not_overwritten_without_replace(self):
         dest = os.path.join(self.repo, "docs", "agents", "agent-diff-annotations.md")

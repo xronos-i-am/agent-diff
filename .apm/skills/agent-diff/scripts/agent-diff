@@ -29,6 +29,9 @@ git remote set-head origin <ветка>.
                                 дерева, с незакоммиченным; каталоги — рекурсивно, маски — docs/*.md или
                                 **/SKILL.md; без путей — *.md из корня, docs/ и .apm/; игнорируемое не берётся.
                                 Остальные ключи — как у цели: --doc README.md --prepare
+  agent-diff --review --prepare [DIR]
+                                ревью текущей ветки: отдельный каталог и правила подачи для agent-diff-review;
+                                цель не принимает и с --doc несовместим
 
   agent-diff <цель> --prepare [DIR]
                                 данные страницы и дифф с номерами строк для агента; без DIR —
@@ -112,6 +115,11 @@ def main():
         help="вычитка файлов целиком: цель — пути, каталоги и маски, без них — *.md из корня, docs/ и .apm/",
     )
     p.add_argument(
+        "--review",
+        action="store_true",
+        help="ревью текущей ветки: отдельный каталог и правила подачи для agent-diff-review",
+    )
+    p.add_argument(
         "-M", "--renames", type=int, default=30, help="порог сходства для переименований, %% (по умолчанию 30)"
     )
     p.add_argument(
@@ -172,6 +180,10 @@ def main():
     )
     p.add_argument("--no-open", action="store_true", help="не открывать страницу в браузере")
     args = p.parse_args()
+    if args.review and args.doc:
+        p.error("--review и --doc нельзя вместе")
+    if args.review and args.target:
+        p.error("--review проверяет только текущую ветку, без цели")
     if not args.doc and len(args.target) > 1:
         p.error(f"лишние аргументы: {' '.join(args.target[1:])}; цель одна — а несколько путей только с --doc")
     # Дальше без --doc цель — одна строка или None, а с --doc — список путей
@@ -268,11 +280,10 @@ def analysis(args):
 
     path = args.prepare
     if not path and args.prepare is not None:
-        name = re.sub(
-            r"[^\w.-]+",
-            "_",
-            f"{os.path.basename(root)}-{doc_name(args.target) if args.doc else short_target(args.target)}",
-        )
+        slug = doc_name(args.target) if args.doc else short_target(args.target)
+        if args.review:
+            slug = f"review-{slug}"
+        name = re.sub(r"[^\w.-]+", "_", f"{os.path.basename(root)}-{slug}")
         path = os.path.join(tempfile.gettempdir(), "agent-diff", name)
     if path:
         path = os.path.abspath(path)
@@ -286,6 +297,7 @@ def analysis(args):
                 "min_lines": args.min_lines,
                 # Пути и маски вычитки: сервер заново выбирает по ним файлы, и новый файл по маске попадает на страницу
                 **({"doc": args.target} if args.doc else {}),
+                **({"review": True} if args.review else {}),
             }
         )
         rules = prepare(root, path, result.data(), live)

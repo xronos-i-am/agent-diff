@@ -31,10 +31,17 @@ READING = Kind(
     os.path.join(SKILLS, "agent-diff-read", "assets", "rules.md"),
     "agent-diff-read",
 )
+# Ревью ветки: Находки code-review в аннотации, поэтому свои правила подачи
+REVIEW = Kind(
+    "docs/agents/agent-diff-review-annotations.md",
+    "review-annotations.md",
+    os.path.join(SKILLS, "agent-diff-review", "assets", "rules.md"),
+    "agent-diff-review",
+)
 
 
-def kind(reading):
-    return READING if reading else CHANGES
+def kind(mode="changes"):
+    return {"changes": CHANGES, "reading": READING, "review": REVIEW}[mode]
 
 
 def config_dir():
@@ -46,11 +53,11 @@ def missing_sample(k):
     return f"нет образца правил аннотации {os.path.normpath(k.sample)}: поставьте скилл {k.skill} целиком"
 
 
-def find(root, reading=False):
+def find(root, mode="changes"):
     """Путь первого найденного файла правил: проекта root, личный, образец. Правка файла действует со следующего
     разбора без коммита, а MR по ссылке или диапазону, который их правит, разбирается по правилам рабочего дерева,
     а не своим. Образца нет — SystemExit с тем, что поставить."""
-    k = kind(reading)
+    k = kind(mode)
     for path in (os.path.join(root, k.project), os.path.join(config_dir(), k.personal), k.sample):
         if os.path.isfile(path):
             return os.path.realpath(path)

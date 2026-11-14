@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Копирует образец правил подачи аннотации из assets скиллов agent-diff и agent-diff-read.
+"""Копирует образец правил подачи аннотации из assets скиллов agent-diff, agent-diff-read и agent-diff-review.
 
   agent-diff-setup annotations --to project|personal [--replace]
   agent-diff-setup read-annotations --to project|personal [--replace]
+  agent-diff-setup review-annotations --to project|personal [--replace]
   agent-diff-setup tools
 
 project — docs/agents/ репозитория, в котором запущена команда; personal — ${XDG_CONFIG_HOME:-~/.config}/agent-diff/.
@@ -23,6 +24,11 @@ except ImportError:
     sys.exit("agent-diff-setup: нет скилла agent-diff рядом: поставьте пакет agent-diff целиком")
 
 DIFFERS = 2
+SAMPLES = {
+    "annotations": rules.CHANGES,
+    "read-annotations": rules.READING,
+    "review-annotations": rules.REVIEW,
+}
 # Необязательные утилиты: что даёт каждая, когда она есть
 TOOLS = (
     ("difft", "difftastic: файлы, где поменялось только форматирование, уходят в механику, а не в «читать»"),
@@ -38,7 +44,7 @@ def tools():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("sample", choices=("annotations", "read-annotations", "tools"))
+    ap.add_argument("sample", choices=(*SAMPLES, "tools"))
     ap.add_argument("--to", choices=("project", "personal"))
     ap.add_argument("--replace", action="store_true", help="заменить существующую копию")
     args = ap.parse_args()
@@ -46,7 +52,7 @@ def main():
         return tools()
     if not args.to:
         ap.error("--to обязателен: project или personal")
-    k = rules.kind(args.sample == "read-annotations")
+    k = SAMPLES[args.sample]
     if not os.path.isfile(k.sample):
         sys.exit(f"agent-diff-setup: {rules.missing_sample(k)}")
     if args.to == "project":

@@ -566,6 +566,20 @@ class ExchangeTest(unittest.TestCase):
         out, _ = self.tool("--next", self.dir).communicate(timeout=5)
         self.assertIn(f"  разобрать заново: cd /r && {TOOL} -M 30 --min-lines 3 --prepare {self.dir}\n", out)
 
+    def test_reanalysis_command_keeps_review_flag(self):
+        with open(catalog.analysis_file(self.dir), "w") as f:
+            json.dump(
+                {
+                    "title": "t",
+                    "files": [],
+                    "live": {"root": "/r", "renames": 30, "min_lines": 3, "review": True},
+                },
+                f,
+            )
+        self.queue({"id": 1, "kind": "reanalyze"})
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        self.assertIn(f"  разобрать заново: cd /r && {TOOL} -M 30 --min-lines 3 --prepare {self.dir} --review\n", out)
+
     def test_reply_to_unknown_fragment_fails(self):
         r = subprocess.run(
             [sys.executable, "-B", TOOL, "--reply", self.dir, "7"],

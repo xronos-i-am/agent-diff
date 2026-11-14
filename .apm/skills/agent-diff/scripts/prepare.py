@@ -30,11 +30,20 @@ def marks(f, pairs):
     return result
 
 
+def rules_mode(live):
+    """Вид правил подачи по параметрам живого режима: вычитка, ревью ветки или разбор правок."""
+    if live and live.get("doc") is not None:
+        return "reading"
+    if live and live.get("review"):
+        return "review"
+    return "changes"
+
+
 def prepare(root, path, data, live=None):
     """Пишет в каталог разметки разбор data. live — как снова снять рабочее дерево: с ним сервер показывает правки
     после разбора, а без него разбор ссылки или диапазона не меняется. Возвращает путь к файлу правил аннотации."""
     data["live"] = live
-    data["rules"] = rules.find(root, bool(live) and live.get("doc") is not None)
+    data["rules"] = rules.find(root, rules_mode(live))
     pairs = data["pairs"]
     reading = [numbered(f["patch"], marks(f, pairs)) for f in data["files"] if f["category"] == "read"]
     other = [numbered(f["patch"], marks(f, pairs)) for f in data["files"] if f["category"] != "read" and f["patch"]]

@@ -3,7 +3,7 @@ extends:
 
 remotes:
   - git_url: git@github.com:xronos-i-am/writing-instructions
-    ref: v0.2.8
+    ref: v0.2.9
     configs:
       - lefthook-remote.yml
 

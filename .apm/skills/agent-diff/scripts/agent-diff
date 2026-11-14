@@ -292,8 +292,7 @@ def analysis(args):
             f"дифф для агента: {catalog.read_diff_file(path)}, строк: {catalog.read_diff_lines(path)}\n"
             f"дифф механики и удалённых: {catalog.other_diff_file(path)}"
         )
-        if rules:
-            print(f"правила проекта: {os.path.join(root, rules)}")
+        print(f"правила аннотации: {rules}")
 
 
 if __name__ == "__main__":

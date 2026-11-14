@@ -9,15 +9,36 @@ const fileToc = (() => {
   const dirOf = path => path.slice(0, path.lastIndexOf('/') + 1);
   const baseOf = path => path.slice(path.lastIndexOf('/') + 1);
 
+  // Нумерация групп: без темы — 1, 2; группы одной темы подряд — 1.1, 1.2 под номером темы. Тема, чьи группы
+  // прервала другая, начинается заново. theme стоит у первой группы темы: страница и панель рисуют по нему заголовок
+  function outline(groups) {
+    let top = 0;
+    let sub = 0;
+    let last = '';
+    return groups.map(g => {
+      const theme = g.theme || '';
+      const first = Boolean(theme) && theme !== last;
+      if (!theme || first) {
+        top += 1;
+        sub = 0;
+      }
+      sub += 1;
+      last = theme;
+      return {label: theme ? `${top}.${sub}` : `${top}`, theme: first ? theme : '', top: first ? top : 0};
+    });
+  }
+
   // Порядок чтения: сначала группы аннотации с номером, как h2 страницы, потом категории механики по порядку страницы.
   // Файл, который стоит в группе, в механике не повторяется; пустая категория не показывается.
   // categories — ключи категорий в порядке страницы
   function reading(files, groups, categories) {
     const placed = new Set(groups.flatMap(g => g.files.map(x => x.file)));
+    const numbers = outline(groups);
     const sections = groups.map((g, k) => ({
       kind: 'group',
       key: `g${k}`,
-      title: `${k + 1}. ${g.title}`,
+      theme: numbers[k].theme ? `${numbers[k].top}. ${numbers[k].theme}` : '',
+      title: `${numbers[k].label}. ${g.title}`,
       target: `g${k}`,
       files: g.files.map(x => x.file),
     }));
@@ -70,7 +91,7 @@ const fileToc = (() => {
   }
 
   // Только для тестов node: на странице module нет
-  const api = {reading, tree};
+  const api = {outline, reading, tree};
   if (typeof module !== 'undefined') module.exports = api;
   return api;
 })();

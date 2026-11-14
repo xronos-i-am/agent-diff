@@ -18,7 +18,7 @@ sys.path.insert(0, SCRIPTS)
 # Паузы опроса сервера — ожидание без проверки: в тестах их нет, и подпроцессы наследуют переменную
 os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
 import live
-import prepare
+import rules
 from page import page_data
 from server import EVENTS_WAIT
 
@@ -41,6 +41,8 @@ class LiveTest(unittest.TestCase):
                 "GIT_AUTHOR_EMAIL": "t@t",
                 "GIT_COMMITTER_NAME": "t",
                 "GIT_COMMITTER_EMAIL": "t@t",
+                # Личные правила разработчика не должны попасть в тест
+                "XDG_CONFIG_HOME": os.path.join(self.tmp, "config"),
             },
         )
         self.env.start()
@@ -110,18 +112,21 @@ class LiveTest(unittest.TestCase):
         self.assertNotEqual(file["key"], analyzed["files"][0]["key"])
 
     def test_page_names_rules_of_analysis_not_of_live_snapshot(self):
+        sample = os.path.realpath(rules.CHANGES.sample)
         self.write("a.py", self.lines("line1 FIX"))
         self.prepare()
         self.annotate([])
-        self.assertIsNone(page_data(self.dir)[0]["rules"])
+        self.assertEqual(page_data(self.dir)[0]["rules"], sample)
 
         # Правила, заведённые после разбора, действуют только со следующего
-        self.write(prepare.RULES, "- Миграции — первой группой.\n")
+        self.write(rules.CHANGES.project, "- Миграции — первой группой.\n")
         self.assertTrue(live.refresh(self.dir))
-        self.assertIsNone(page_data(self.dir)[0]["rules"])
+        self.assertEqual(page_data(self.dir)[0]["rules"], sample)
         self.prepare()
         self.annotate([])
-        self.assertEqual(page_data(self.dir)[0]["rules"], prepare.RULES)
+        self.assertEqual(
+            page_data(self.dir)[0]["rules"], os.path.join(os.path.realpath(self.repo), rules.CHANGES.project)
+        )
 
     def test_reverted_edit_brings_back_analyzed_snapshot(self):
         self.write("a.py", self.lines("line1 FIX"))

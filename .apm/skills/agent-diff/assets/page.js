@@ -610,6 +610,29 @@ function tocFile(i, text, depth) {
   );
 }
 
+// «Порядок чтения» на странице: список групп, а у групп с темой — вложенный список под номером темы (1, 1.1, 1.2)
+function readingList(mech) {
+  const numbers = fileToc.outline(A.groups);
+  const item = (g, k) => `<li><a href="#g${k}">${esc(g.title)}</a> <span class="muted">(${g.files.length})</span></li>`;
+  let h = '<ol>';
+  let k = 0;
+  while (k < A.groups.length) {
+    const theme = numbers[k].theme;
+    if (!theme) {
+      h += item(A.groups[k], k);
+      k += 1;
+      continue;
+    }
+    h += `<li>${esc(theme)}<ol>`;
+    do {
+      h += item(A.groups[k], k);
+      k += 1;
+    } while (k < A.groups.length && !numbers[k].theme && A.groups[k].theme);
+    h += '</ol></li>';
+  }
+  return `${h}${mech ? '<li><a href="#mech">Механика</a></li>' : ''}</ol>`;
+}
+
 function drawOrderList(list) {
   const sections = fileToc.reading(D.files, A.groups, Object.keys(CATEGORY));
   list.innerHTML = sections.length
@@ -617,6 +640,7 @@ function drawOrderList(list) {
         .map(sec => {
           const title = sec.title || CATEGORY[sec.key];
           return (
+            (sec.theme ? `<div class="ptheme">${esc(sec.theme)}</div>` : '') +
             `<section class="pgroup"><h4><button class="thead" data-target="${sec.target}" title="${esc(title)}"><bdi>${esc(title)}</bdi></button></h4>` +
             sec.files.map(i => tocFile(i, label(D.files[i]), 0)).join('') +
             `</section>`
@@ -1316,7 +1340,7 @@ function build(prev) {
   let h =
     `<h1>${esc(D.title)}</h1><div class="meta">${esc(D.repo)} · ${esc(D.range || `${D.old.slice(0, 10)}..${D.head.slice(0, 10)}`)}` +
     ` · файлов ${D.files.length}, +${total[0]} −${total[1]}` +
-    (D.rules ? ` · правила проекта: <code>${esc(D.rules)}</code>` : '') +
+    (D.rules ? ` · правила аннотации: <code>${esc(D.rules)}</code>` : '') +
     `</div>`;
   if (A.summary) h += `<div class="summary">${md(A.summary)}</div>`;
   // Только проблемы: без них блока нет
@@ -1327,12 +1351,7 @@ function build(prev) {
       `</ul></div>`;
   const placed = new Set(A.groups.flatMap(g => g.files.map(x => x.file)));
   const unplaced = D.files.map((_f, i) => i).filter(i => !placed.has(i) && D.files[i].category in CATEGORY);
-  h +=
-    `<div class="box"><h3>${ic('☰')} Порядок чтения</h3><ol>${A.groups
-      .map((g, k) => `<li><a href="#g${k}">${esc(g.title)}</a> <span class="muted">(${g.files.length})</span></li>`)
-      .join('')}` +
-    (unplaced.length ? `<li><a href="#mech">Механика</a></li>` : '') +
-    `</ol></div>`;
+  h += `<div class="box"><h3>${ic('☰')} Порядок чтения</h3>${readingList(unplaced.length)}</div>`;
   app.innerHTML = h;
   queueCopies();
 
@@ -1379,10 +1398,17 @@ function build(prev) {
   drawOut();
   drawPanel();
 
+  const numbers = fileToc.outline(A.groups);
   A.groups.forEach((g, k) => {
+    if (numbers[k].theme) {
+      const head = document.createElement('h2');
+      head.className = 'theme';
+      head.textContent = `${numbers[k].top}. ${numbers[k].theme}`;
+      app.appendChild(head);
+    }
     const sec = document.createElement('section');
     sec.id = `g${k}`;
-    sec.innerHTML = `<h2>${k + 1}. ${esc(g.title)}</h2>${g.description ? `<div class="summary">${md(g.description)}</div>` : ''}`;
+    sec.innerHTML = `<h2>${numbers[k].label}. ${esc(g.title)}</h2>${g.description ? `<div class="summary">${md(g.description)}</div>` : ''}`;
     for (const x of g.files) sec.appendChild(take(x.file, x.role, x.note, x.role !== 'same'));
     app.appendChild(sec);
   });

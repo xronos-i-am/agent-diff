@@ -188,5 +188,39 @@ class LimitGenerated(unittest.TestCase):
         self.assertNotEqual(keys[0], keys[1])
 
 
+class Themes(unittest.TestCase):
+    """Необязательное поле theme у группы: старая аннотация без него проходит, а разорванная тема — предупреждение."""
+
+    def groups(self, *themes):
+        return [{"title": f"g{i}", "theme": t, "files": []} for i, t in enumerate(themes)]
+
+    def test_adjacent_groups_of_one_theme_are_fine(self):
+        self.assertEqual(page.scattered_themes(self.groups("a", "a", "b", "", "")), [])
+
+    def test_themeless_groups_are_never_scattered(self):
+        self.assertEqual(page.scattered_themes(self.groups("", "a", "", "")), [])
+
+    def test_scattered_theme_is_named(self):
+        (w,) = page.scattered_themes(self.groups("a", "b", "a"))
+        self.assertIn("«a»", w)
+
+    def test_annotation_without_theme_renders_without_warnings(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        files = [{"status": "M", "old": "a", "new": "a", "category": "read", "patch": "", "key": "k", "lines": []}]
+        with open(os.path.join(tmp, "map.json"), "w") as f:
+            json.dump({"title": "t", "files": files, "head": "h"}, f)
+        with open(os.path.join(tmp, "annotations.json"), "w") as f:
+            json.dump({"summary": "s", "groups": [{"title": "g", "files": [{"path": "a"}]}]}, f)
+        with mock.patch.object(catalog, "annotations_stale", return_value=False):
+            ann, warnings = page.load_annotations(tmp, files)
+        self.assertEqual(warnings, [])
+        self.assertEqual(ann["groups"][0]["theme"], "")
+
+    def test_theme_must_be_a_string(self):
+        with self.assertRaises(ValueError):
+            page.check_annotations("x", {"groups": [{"theme": 5}]})
+
+
 if __name__ == "__main__":
     unittest.main()

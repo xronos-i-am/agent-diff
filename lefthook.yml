@@ -7,12 +7,14 @@ remotes:
     configs:
       - lefthook-remote.yml
 
-# Линтеры по застейдженным файлам: проверяют, а не правят коммит молча. Исправить — команды из make lint
+# Линтеры по застейдженным файлам правят их и заново стейджат, как в gp: проверка без записи — make lint
 pre-commit:
   jobs:
     - name: ruff
       glob: ["*.py", ".apm/skills/agent-diff/scripts/agent-diff"]
-      run: ruff check --force-exclude {staged_files} && ruff format --check --force-exclude {staged_files}
+      stage_fixed: true
+      run: ruff check --fix --force-exclude {staged_files} && ruff format --force-exclude {staged_files}
     - name: biome
       glob: "*.{js,css}"
-      run: biome check --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+      stage_fixed: true
+      run: biome check --write --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}

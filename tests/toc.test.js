@@ -35,6 +35,37 @@ test('порядок чтения: группы с номером, потом н
   );
 });
 
+test('нумерация: группы одной темы подряд — 1.1, 1.2 под номером темы, без темы — плоско', () => {
+  const groups = [{}, {theme: 'А'}, {theme: 'А'}, {theme: 'Б'}, {}, {theme: 'А'}];
+  assert.deepEqual(
+    toc.outline(groups).map(o => [o.label, o.theme, o.top]),
+    [
+      ['1', '', 0],
+      ['2.1', 'А', 2],
+      ['2.2', '', 0],
+      ['3.1', 'Б', 3],
+      ['4', '', 0],
+      ['5.1', 'А', 5],
+    ],
+  );
+});
+
+test('порядок чтения: у первой группы темы — заголовок темы, номера вложенные', () => {
+  const files = [file('a.py', 'a.py'), file('b.py', 'b.py')];
+  const groups = [
+    {title: 'Ядро', theme: 'Разбор', files: [{file: 0}]},
+    {title: 'Тесты', theme: 'Разбор', files: [{file: 1}]},
+  ];
+  const sections = toc.reading(files, groups, CATS);
+  assert.deepEqual(
+    sections.map(s => [s.title, s.theme]),
+    [
+      ['1.1. Ядро', '1. Разбор'],
+      ['1.2. Тесты', ''],
+    ],
+  );
+});
+
 const shape = nodes =>
   nodes.map(n => (n.type === 'dir' ? {dir: n.name, path: n.path, children: shape(n.children)} : n.label));
 

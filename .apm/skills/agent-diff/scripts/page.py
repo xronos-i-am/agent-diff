@@ -67,6 +67,8 @@ def check_annotations(path, ann):
     for i, g in enumerate(groups):
         if not isinstance(g, dict):
             raise ValueError(f"{name}: groups[{i}] (запись #{i + 1}) — не объект; {hint}")
+        if not isinstance(g.get("theme", ""), str):
+            raise ValueError(f"{name}: groups[{i}].theme (запись #{i + 1}) — не строка; {hint}")
         items = g.get("files", [])
         if not isinstance(items, list):
             raise ValueError(f"{name}: groups[{i}].files (запись #{i + 1}) — не список; {hint}")
@@ -88,6 +90,20 @@ def check_annotations(path, ann):
         # С ~ начинается запасной ключ комментария без id: явный id с ним совпал бы
         if cid is not None and (not isinstance(cid, str) or not cid or cid.startswith("~")):
             raise ValueError(f"{name}: comments[{i}].id (запись #{i + 1}) — не непустая строка без ~ в начале; {hint}")
+
+
+def scattered_themes(groups):
+    """Предупреждения о темах, группы которых идут не подряд: страница считает их разными темами."""
+    done, last, warnings = set(), "", []
+    for g in groups:
+        theme = g["theme"]
+        if theme and theme != last and theme in done:
+            warnings.append(f"группы темы «{theme}» идут не подряд: сгруппируйте их рядом")
+            done.discard(theme)
+        if theme:
+            done.add(theme)
+        last = theme
+    return warnings
 
 
 def load_annotations(path, files):
@@ -116,6 +132,7 @@ def load_annotations(path, files):
                 {
                     "title": "Читать",
                     "description": "",
+                    "theme": "",
                     "files": [{"file": i, "role": "read", "note": ""} for i in reading],
                 }
             ],
@@ -133,7 +150,15 @@ def load_annotations(path, files):
             else:
                 seen.add(i)
                 entries_.append({"file": i, "role": item.get("role", "read"), "note": item.get("note", "")})
-        groups.append({"title": g.get("title", ""), "description": g.get("description", ""), "files": entries_})
+        groups.append(
+            {
+                "title": g.get("title", ""),
+                "description": g.get("description", ""),
+                "theme": g.get("theme") or "",
+                "files": entries_,
+            }
+        )
+    warnings += scattered_themes(groups)
     lost = [i for i in reading if i not in seen]
     if lost:
         warnings.append(
@@ -143,6 +168,7 @@ def load_annotations(path, files):
             {
                 "title": "Без группы",
                 "description": "Агент не отнёс эти файлы ни к одной группе.",
+                "theme": "",
                 "files": [{"file": i, "role": "read", "note": ""} for i in lost],
             }
         )

@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import runpy
 import shutil
 import subprocess
@@ -24,6 +25,7 @@ import live
 import mechanics
 import page
 import prepare
+import rules
 from patch import numbered, side_lines
 from resolve import resolve
 
@@ -175,6 +177,8 @@ class RepoCase(unittest.TestCase):
             GIT_AUTHOR_EMAIL="t@t",
             GIT_COMMITTER_NAME="t",
             GIT_COMMITTER_EMAIL="t@t",
+            # Личные правила разработчика не должны попасть в тест
+            XDG_CONFIG_HOME=os.path.join(self.tmp, "config"),
         )
         self.repo = os.path.join(self.tmp, "repo")
         self.run_git("init", "-q", "-b", "main", self.repo)
@@ -193,7 +197,7 @@ class RepoCase(unittest.TestCase):
 
 
 class ProjectRules(RepoCase):
-    """Строка «правила проекта:» вывода --prepare: по ней агент читает файл правил перед аннотацией."""
+    """Строка «правила аннотации:» вывода --prepare: по ней агент читает файл правил перед аннотацией."""
 
     def prepare(self):
         """Вывод --prepare и map.json разбора; запуск из подкаталога — правила ищутся от корня репозитория."""
@@ -210,17 +214,36 @@ class ProjectRules(RepoCase):
         with open(os.path.join(self.tmp, "out", "map.json")) as f:
             return out, json.load(f)
 
-    def test_rules_file_is_named(self):
-        self.write(prepare.RULES, "- Комментарии к строкам пиши по-английски.\n")
-        out, data = self.prepare()
-        rules = os.path.join(os.path.realpath(self.repo), prepare.RULES)
-        self.assertIn(f"\nправила проекта: {rules}\n", out)
-        self.assertEqual(data["rules"], prepare.RULES)
+    def named(self, out):
+        return re.search(r"\nправила аннотации: (.+)\n", out).group(1)
 
-    def test_no_rules_line_without_file(self):
+    def test_sample_is_named_without_copies(self):
         out, data = self.prepare()
-        self.assertNotIn("правила проекта:", out)
-        self.assertIsNone(data["rules"])
+        self.assertEqual(self.named(out), os.path.realpath(rules.CHANGES.sample))
+        self.assertEqual(data["rules"], os.path.realpath(rules.CHANGES.sample))
+
+    def test_personal_file_overrides_sample_and_project_overrides_personal(self):
+        personal = os.path.join(self.tmp, "config", "agent-diff", rules.CHANGES.personal)
+        os.makedirs(os.path.dirname(personal))
+        with open(personal, "w") as f:
+            f.write("- личное\n")
+        out, _ = self.prepare()
+        self.assertEqual(self.named(out), os.path.realpath(personal))
+        self.write(rules.CHANGES.project, "- Комментарии к строкам пиши по-английски.\n")
+        out, data = self.prepare()
+        project = os.path.join(os.path.realpath(self.repo), rules.CHANGES.project)
+        self.assertEqual(self.named(out), project)
+        self.assertEqual(data["rules"], project)
+
+    def test_no_sample_is_an_error_with_what_to_install(self):
+        absent = rules.CHANGES._replace(sample=os.path.join(self.tmp, "нет", "rules.md"))
+        with (
+            mock.patch.object(rules, "CHANGES", absent),
+            mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": os.path.join(self.tmp, "config")}),
+            self.assertRaises(SystemExit) as e,
+        ):
+            rules.find(self.repo)
+        self.assertIn("поставьте скилл agent-diff", str(e.exception))
 
 
 class DocReading(RepoCase):
@@ -301,13 +324,13 @@ class DocReading(RepoCase):
         self.assertNotEqual(first["head"], changed["head"])
 
     def test_rules_are_the_reading_ones(self):
-        self.write(prepare.RULES, "- правила разбора правок\n")
+        self.write(rules.CHANGES.project, "- правила разбора правок\n")
         out, data = self.read("README.md")
-        self.assertIsNone(data["rules"])
-        self.write(prepare.READ_RULES, "- правила вычитки\n")
+        self.assertEqual(data["rules"], os.path.realpath(rules.READING.sample))
+        self.write(rules.READING.project, "- правила вычитки\n")
         out, data = self.read("README.md")
-        self.assertEqual(data["rules"], prepare.READ_RULES)
-        self.assertIn("правила проекта:", out.stdout)
+        self.assertEqual(data["rules"], os.path.join(os.path.realpath(self.repo), rules.READING.project))
+        self.assertIn("правила аннотации:", out.stdout)
 
     def test_several_paths_are_only_for_doc(self):
         out = subprocess.run(

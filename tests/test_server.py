@@ -398,9 +398,9 @@ class ExchangeTest(unittest.TestCase):
         self.assertNotIn("решено", out)
         self.assertEqual(unanswered(self.dir), [1])
 
-    def annotate(self, *comments):
-        with open(os.path.join(self.dir, "annotations.json"), "w") as f:
-            json.dump({"summary": "s", "comments": list(comments)}, f)
+    def annotate(self, *comments, summary="s"):
+        with open(catalog.annotations_file(self.dir), "w") as f:
+            json.dump({"summary": summary, "comments": list(comments)}, f)
 
     def test_reply_to_agent_comment_names_comment_by_id(self):
         self.annotate({"id": "port", "file": 0, "side": "new", "line": 3, "text": "порт сменился\nс 8080 на 8000"})
@@ -481,6 +481,22 @@ class ExchangeTest(unittest.TestCase):
         self.assertIn("обсуждение a:port не найдено в", out)
         self.assertNotIn("чужой", out)
         self.assertIn("комментарий: а клиенты?", out)
+
+    def test_reply_to_summary_prints_summary_text_and_empty_summary_says_missing(self):
+        self.annotate(summary="суть MR\nвторая строка")
+        self.queue({"id": 1, "text": "уточни", "thread": "a:summary"})
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        block = out.split("◆ agent-diff #1")[1]
+        self.assertTrue(block.startswith(" · ответ на комментарий a:summary\n"), block)
+        self.assertIn("  твой комментарий:\n  🤖 суть MR\n  🤖 вторая строка\n", block)
+        self.assertIn("комментарий: уточни", block)
+        self.assertNotIn("None", out)
+
+        self.annotate(summary="")
+        self.queue({"id": 2, "text": "ещё", "thread": "a:summary"})
+        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        self.assertIn("обсуждение a:summary не найдено в", out)
+        self.assertIn("комментарий: ещё", out)
 
     def test_thread_reply_shows_last_agent_answer_instead_of_code(self):
         self.queue({"id": 1, **self.NOTE})

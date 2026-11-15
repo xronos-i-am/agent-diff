@@ -864,11 +864,15 @@ function drawThread(t, tr, other) {
 
 const fileThread = t =>
   threadItems(t)
-    .map(([cls, inner]) => `<div class="cmt-file${cls === 'sent-row' ? ' sent-file' : ''}">${inner}</div>`)
+    .map(([cls, inner]) => `<div class="cmt-file ${cls.replace(/\bsent-row\b/, 'sent-file')}">${inner}</div>`)
     .join('');
 
-// Ветка в блоке без строки диффа — шапка файла, «Общие», «Вне диффа»: refresh находит её по ключу
-const boxThread = t => `<div data-sent-file="${t.key}">${fileThread(t)}</div>`;
+// Ветка в блоке без строки диффа — шапка файла, «Общие», «Вне диффа»: refresh находит её по ключу;
+// summary сохраняет внешний размер шрифта и ширину, а обёртка снаружи data-sent-file не затирается в refresh
+const boxThread = t => {
+  const box = `<div data-sent-file="${t.key}">${fileThread(t)}</div>`;
+  return t.discussion === 'a:summary' ? `<div class="summary">${box}</div>` : box;
+};
 
 // Ветка без своей строки диффа: подпись говорит, где фрагмент был
 const lostThread = (t, label) =>
@@ -1341,8 +1345,7 @@ function build(prev) {
     `<h1>${esc(D.title)}</h1><div class="meta">${esc(D.repo)} · ${esc(D.range || `${D.old.slice(0, 10)}..${D.head.slice(0, 10)}`)}` +
     ` · файлов ${D.files.length}, +${total[0]} −${total[1]}` +
     (D.rules ? ` · правила: <code>${esc(D.rules)}</code>` : '') +
-    `</div>`;
-  if (A.summary) h += `<div class="summary">${md(A.summary)}</div>`;
+    `</div><div class="box" id="general" hidden></div>`;
   // Только проблемы: без них блока нет
   if (D.env?.length)
     h +=
@@ -1390,10 +1393,7 @@ function build(prev) {
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(setBarHeight).observe(bar);
   setBarHeight();
   drawRe();
-  app.insertAdjacentHTML(
-    'beforeend',
-    '<div class="box" id="general" hidden></div><div class="box" id="out" hidden></div>',
-  );
+  app.insertAdjacentHTML('beforeend', '<div class="box" id="out" hidden></div>');
   drawGeneral();
   drawOut();
   drawPanel();

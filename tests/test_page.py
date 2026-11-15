@@ -232,5 +232,34 @@ class Themes(unittest.TestCase):
             page.check_annotations("x", {"summary": "", "groups": [{"title": "", "files": [], "theme": 5}]})
 
 
+class ReservedCommentId(unittest.TestCase):
+    def test_comment_id_summary_is_reported_in_violations(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        catalog.write_analysis(
+            tmp,
+            {
+                "title": "t",
+                "head": "h",
+                "files": [{"status": "M", "old": "a.py", "new": "a.py", "category": "read", "patch": "", "key": "k"}],
+            },
+            "",
+            "",
+        )
+        with open(catalog.annotations_file(tmp), "w") as f:
+            json.dump(
+                {
+                    "summary": "",
+                    "groups": [{"title": "g", "files": [{"path": "a.py"}]}],
+                    "comments": [{"id": "summary", "path": "a.py", "line": None, "text": "x"}],
+                },
+                f,
+            )
+        self.assertEqual(
+            page.violations(tmp),
+            ["comments[0].id: id summary зарезервирован для summary аннотации — дай комментарию другой id"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

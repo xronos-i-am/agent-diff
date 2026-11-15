@@ -170,7 +170,11 @@ def load_annotations(path, files):
             warnings.append(f"comments[{ci}]: {p}:{line} ({side}) нет в диффе — комментарий ушёл в шапку файла")
             line, lost = None, True
         cid = discussions.comment_id(c)
-        if cid in ids and c.get("id") is not None:
+        if cid == "summary" and c.get("id") is not None:
+            warnings.append(
+                f"comments[{ci}].id: id summary зарезервирован для summary аннотации — дай комментарию другой id"
+            )
+        elif cid in ids and c.get("id") is not None:
             warnings.append(f"comments[{ci}].id: два комментария с id {cid} — дай каждому свой id")
         # Одинаковые комментарии старой аннотации без id различает номер повтора: предупреждать о них не о чем
         base, n = cid, 1

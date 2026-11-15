@@ -41,11 +41,11 @@ class Discussions(unittest.TestCase):
             "",
         )
 
-    def annotate(self, comments):
+    def annotate(self, comments, summary=""):
         with open(catalog.annotations_file(self.dir), "w") as f:
             json.dump(
                 {
-                    "summary": "",
+                    "summary": summary,
                     "groups": [
                         {"title": "g", "files": [{"path": "a.py", "role": "read"}, {"path": "gone.py", "role": "read"}]}
                     ],
@@ -200,6 +200,47 @@ class Discussions(unittest.TestCase):
             self.annotate([{"id": bad, "path": "a.py", "side": "new", "line": 2, "text": "1"}])
             with self.assertRaises(ValueError):
                 page_data(self.dir)
+
+    def test_nonempty_summary_becomes_first_discussion_and_empty_does_not(self):
+        self.annotate(
+            [{"id": "x", "path": "a.py", "side": "new", "line": 2, "text": "комментарий"}],
+            summary="суть разбора",
+        )
+        self.write_jsonl("feedback.jsonl", [{"id": 1, "text": "вопрос"}])
+        found, warnings = self.discussions()
+        self.assertEqual(warnings, [])
+        self.assertEqual([d["id"] for d in found], ["a:summary", "a:x", "h:1"])
+        self.assertEqual(
+            found[0],
+            {
+                "id": "a:summary",
+                "author": "agent",
+                "origin": "annotation",
+                "anchor": {"path": None, "side": None, "start": None, "end": None, "lost": False},
+                "text": "суть разбора",
+                "replies": [],
+                "status": "open",
+            },
+        )
+        self.annotate([{"id": "x", "path": "a.py", "side": "new", "line": 2, "text": "комментарий"}], summary="")
+        found, _ = self.discussions()
+        self.assertEqual([d["id"] for d in found], ["a:x", "h:1"])
+
+    def test_summary_keeps_thread_and_status_when_text_changes(self):
+        self.annotate([], summary="первый вариант")
+        self.write_jsonl("feedback.jsonl", [{"id": 1, "text": "поясни", "thread": "a:summary"}])
+        self.write_jsonl("replies.jsonl", [{"id": 1, "text": "вот так"}])
+        catalog.set_status(self.dir, "a:summary", "resolved")
+        self.annotate([], summary="обновлённый вариант")
+        (d,), warnings = self.discussions()
+        self.assertEqual(warnings, [])
+        self.assertEqual(d["id"], "a:summary")
+        self.assertEqual(d["text"], "обновлённый вариант")
+        self.assertEqual(d["status"], "resolved")
+        self.assertEqual(
+            d["replies"],
+            [{"author": "human", "text": "поясни", "note": 1}, {"author": "agent", "text": "вот так"}],
+        )
 
 
 if __name__ == "__main__":

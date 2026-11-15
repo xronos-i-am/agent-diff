@@ -577,3 +577,45 @@ test('snapshot отдаёт обсуждения, из которых createTalk
     ],
   );
 });
+
+test('a:summary идёт первым в talk.general(), учитывается в счётчиках, принимает ответы и меняет статус', () => {
+  const talk = createTalk({
+    files: FILES,
+    delivered: 0,
+    discussions: [
+      agent('summary', null, null, 'суть MR'),
+      question(1, 'зачем?'),
+      human(1, null, null, null, 'общий вопрос'),
+    ],
+  });
+  assert.deepEqual(
+    talk.general().map(t => t.discussion),
+    ['a:summary', 'q:1', 'h:1'],
+  );
+  assert.deepEqual(
+    talk.listing([0])[0].threads.map(t => t.discussion),
+    ['a:summary', 'q:1', 'h:1'],
+  );
+  assert.deepEqual(talk.counts(), {total: 3, waiting: 2});
+
+  const [sum] = talk.general();
+  assert.deepEqual([sum.author, sum.origin, sum.canReply, sum.resolved], ['agent', 'annotation', true, false]);
+
+  const sent = talk.send({...talk.select(sum), text: 'поясни', thread: sum.id});
+  assert.equal(sent.rootKey, sum.key);
+  assert.equal(sent.payload.thread, 'a:summary');
+  assert.equal(talk.counts().waiting, 3);
+  talk.sent(sent.key, {id: 2, delivered: true});
+  talk.reply({id: 2, text: 'поясняю'}, 1);
+  assert.equal(talk.counts().waiting, 2);
+  assert.deepEqual(
+    talk.thread(sum.key).items.map(i => i.type),
+    ['agent', 'sent', 'agent'],
+  );
+
+  assert.deepEqual(talk.setStatus(sum.key, 'resolved'), {id: 'a:summary', status: 'resolved', was: 'open'});
+  assert.equal(talk.thread(sum.key).resolved, true);
+  assert.equal(talk.thread(sum.key).canReply, false);
+  assert.deepEqual(talk.setStatus(sum.key, 'open'), {id: 'a:summary', status: 'open', was: 'resolved'});
+  assert.equal(talk.thread(sum.key).resolved, false);
+});

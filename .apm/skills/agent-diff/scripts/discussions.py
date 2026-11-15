@@ -79,6 +79,18 @@ def collect(ann, files, notes, replies, resolved=None, questions=()):
         return out
 
     found = []
+    if ann.get("summary"):
+        found.append(
+            {
+                "id": "a:summary",
+                "author": "agent",
+                "origin": "annotation",
+                "anchor": _anchor(None, None, None, None, False),
+                "text": ann["summary"],
+                "replies": thread("a:summary"),
+                "status": resolved.get("a:summary", "open"),
+            }
+        )
     for c in ann["comments"]:
         key = f"a:{c['id']}"
         found.append(

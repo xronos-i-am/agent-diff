@@ -483,6 +483,8 @@ def find_comment(path, thread):
         ann = catalog.read_annotations(path)
     except ValueError:
         return None
+    if thread == "a:summary":
+        return {"id": "summary", "text": ann["summary"]} if (ann or {}).get("summary") else None
     for c in (ann or {}).get("comments", []):
         if f"a:{discussions.comment_id(c)}" == thread:
             return c

@@ -93,6 +93,12 @@ h2.theme {
   margin: 12px 0;
   max-width: 1000px;
 }
+#general .summary {
+  margin: 4px 0;
+}
+#general .summary .cmt-file {
+  margin: 0;
+}
 .box {
   background: var(--panel);
   border: 1px solid var(--line);

@@ -1,0 +1,315 @@
+"""Интеграционные тесты UI страницы в реальном Chromium через Playwright."""
+
+import contextlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.dont_write_bytecode = True
+SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
+sys.path.insert(0, SCRIPTS)
+os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
+import page as page_mod
+
+
+def launch_browser(pw, pw_error):
+    try:
+        return pw.chromium.launch()
+    except pw_error:
+        try:
+            return pw.chromium.launch(channel="chrome")
+        except pw_error:
+            return None
+
+
+def sh(*args, cwd=None):
+    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class PageUiTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from playwright.sync_api import Error as PlaywrightError
+            from playwright.sync_api import sync_playwright
+        except ImportError as e:
+            raise unittest.SkipTest("playwright не установлен") from e
+        cls._pw_cm = sync_playwright()
+        cls._pw = cls._pw_cm.__enter__()
+        cls._browser = launch_browser(cls._pw, PlaywrightError)
+        if cls._browser is None:
+            cls._pw_cm.__exit__(None, None, None)
+            raise unittest.SkipTest("браузер Chromium/Chrome не установлен")
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "_browser", None):
+            cls._browser.close()
+        if getattr(cls, "_pw_cm", None):
+            cls._pw_cm.__exit__(None, None, None)
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="agent-diff-ui-")
+        self.env = mock.patch.dict(
+            os.environ,
+            {
+                "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+                "XDG_CONFIG_HOME": os.path.join(self.tmp, "config"),
+            },
+        )
+        self.env.start()
+        self.repo = os.path.join(self.tmp, "repo")
+        sh("git", "init", "-q", "-b", "main", self.repo)
+        self.write("src/app.py", "def f():\n    return 1\n")
+        self.write("docs/guide.md", "# Заголовок\n\n```python\nx = 1\n```\n")
+        sh("git", "add", ".", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "init", cwd=self.repo)
+        self.write("src/app.py", "def f():\n    return 200\n")
+        self.write("src/extra.py", "a = 1\nb = 2\n")
+        self.write("docs/guide.md", "# Заголовок\n\nНовый абзац.\n\n```python\nx = 2\n```\n")
+        self.review = os.path.join(self.tmp, "review")
+        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", self.review, cwd=self.repo)
+        with open(os.path.join(self.review, "annotations.json"), "w") as f:
+            json.dump(
+                {
+                    "summary": "Общее резюме\n\n```python\nok = True\n```",
+                    "groups": [
+                        {
+                            "title": "Основное",
+                            "files": [
+                                {"path": "src/app.py", "role": "read", "note": "проверь `f()`"},
+                                {"path": "docs/guide.md", "role": "read"},
+                                {"path": "src/extra.py", "role": "same"},
+                            ],
+                        }
+                    ],
+                    "comments": [
+                        {"id": "c1", "path": "src/app.py", "side": "new", "line": 2, "text": "Комментарий агента"},
+                    ],
+                },
+                f,
+            )
+
+    def tearDown(self):
+        self.env.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write(self, rel, text):
+        path = os.path.join(self.repo, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    @contextlib.contextmanager
+    def serve(self):
+        proc = subprocess.Popen(
+            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--serve", self.review, "--no-open"],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            url = proc.stdout.readline().split(" ", 1)[1].strip()
+            yield url
+        finally:
+            subprocess.run(
+                [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--stop", self.review],
+                capture_output=True,
+                check=False,
+            )
+            proc.wait()
+            proc.stdout.close()
+
+    def test_preact_ui_interactions_floating_and_export(self):
+        with self.serve() as url:
+            page = self._browser.new_page(viewport={"width": 1280, "height": 800})
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 0}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root details.file[data-drawn]")
+
+            # Контракты window.D и window.rebuild
+            has_contract = page.evaluate("() => Boolean(window.D && typeof window.rebuild === 'function')")
+            self.assertTrue(has_contract)
+
+            # Подсветка markdown через MutationObserver
+            page.wait_for_selector("#general .md pre code[data-highlighted]")
+
+            # Боковая панель: 3 вкладки и сворачивание каталога в дереве
+            page.click("#count-btn")
+            page.wait_for_selector("#panel:not([hidden])")
+            self.assertGreater(page.locator("#panel .pitem").count(), 0)
+            page.click('#panel button[data-tab="order"]')
+            self.assertGreater(page.locator("#panel .thead").count(), 0)
+            page.click('#panel button[data-tab="tree"]')
+            self.assertGreater(page.locator("#panel .tdir").count(), 0)
+            first_dir = page.locator("#panel .tdir").first
+            first_dir.click()
+            self.assertEqual(first_dir.get_attribute("aria-expanded"), "false")
+            page.click('#panel button[data-a="close-panel"]')
+
+            # Вкладка сворачивания/разворачивания и чекбокс "просмотрен"
+            app_sel = 'details.file[data-path="src/app.py"]'
+            extra_sel = 'details.file[data-path="src/extra.py"]'
+            self.assertTrue(page.eval_on_selector(app_sel, "el => el.open"))
+            self.assertFalse(page.eval_on_selector(extra_sel, "el => el.open"))
+            page.click(f"{app_sel} .viewed-box input")
+            self.assertFalse(page.eval_on_selector(app_sel, "el => el.open"))
+            page.click('#barhost button[data-a="open"]')
+            self.assertTrue(page.eval_on_selector(app_sel, "el => el.open"))
+
+            # Выделение строки и позиционирование #ask-btn и #ask через @floating-ui/dom внутри окна
+            page.evaluate(
+                """(sel) => {
+                const tr = document.querySelectorAll(sel + ' .d2h-file-side-diff')[1].querySelectorAll('tbody tr:not(.cmt-row)')[1];
+                const ctn = tr.querySelector('.d2h-code-line-ctn');
+                const range = document.createRange();
+                range.selectNodeContents(ctn);
+                const s = window.getSelection();
+                s.removeAllRanges();
+                s.addRange(range);
+                tr.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+            }""",
+                app_sel,
+            )
+            page.wait_for_selector("#ask-btn", state="visible")
+            btn_box = page.locator("#ask-btn").bounding_box()
+            self.assertIsNotNone(btn_box)
+            self.assertGreaterEqual(btn_box["x"], 0)
+            self.assertGreaterEqual(btn_box["y"], 0)
+            self.assertLessEqual(btn_box["x"] + btn_box["width"], 1280)
+            self.assertLessEqual(btn_box["y"] + btn_box["height"], 800)
+
+            page.click("#ask-btn")
+            page.wait_for_selector("#ask", state="visible")
+            ask_box = page.locator("#ask").bounding_box()
+            self.assertIsNotNone(ask_box)
+            self.assertGreaterEqual(ask_box["x"], 0)
+            self.assertGreaterEqual(ask_box["y"], 0)
+            self.assertLessEqual(ask_box["x"] + ask_box["width"], 1280)
+            self.assertLessEqual(ask_box["y"] + ask_box["height"], 800)
+
+            page.fill("#ask textarea", "Вопрос по строке")
+            page.click('#ask button[data-a="send"]')
+            page.wait_for_selector(f'{app_sel} tr.sent-row:has-text("Вопрос по строке")')
+
+            # Ответ на комментарий агента и перевод в "решено" + раскрытие обратно
+            page.locator(f"{app_sel} tr.cmt-row:not(.ghost) button.reply-btn").first.click()
+            page.wait_for_selector("#ask", state="visible")
+            page.fill("#ask textarea", "Уточнение")
+            page.click('#ask button[data-a="send"]')
+            page.locator(f"{app_sel} tr.cmt-row:not(.ghost) button.resolve-btn").first.click()
+            page.wait_for_selector(f"{app_sel} tr.cmt-row:not(.ghost).resolved-note")
+            page.locator(f"{app_sel} tr.cmt-row:not(.ghost).resolved-note").first.click()
+            page.wait_for_function("(sel) => !document.querySelector(sel + ' tr.resolved-note')", arg=app_sel)
+
+            # Кнопка "Свернуть всё" и rebuild с сохранением data-drawn
+            page.click('#barhost button[data-a="close"]')
+            page.wait_for_function("(sel) => !document.querySelector(sel).open", arg=extra_sel)
+            page.evaluate("() => window.rebuild(JSON.parse(JSON.stringify(window.D)))")
+            self.assertTrue(page.eval_on_selector(app_sel, "el => el.dataset.drawn === '1'"))
+
+            # Проверка живого экспорта HTML: #root в клоне пуст, в #data exported:true, и копия открывается в VIEW
+            with page.expect_download() as dl_info:
+                page.evaluate("() => { delete window.showSaveFilePicker; }")
+                page.click('#barhost button[data-a="save-html"]')
+            download = dl_info.value
+            exported_path = os.path.join(self.tmp, "exported.html")
+            download.save_as(exported_path)
+            with open(exported_path) as f:
+                exported_html = f.read()
+            self.assertIn('<div id="root"></div>', exported_html)
+            self.assertIn('"exported":true', exported_html)
+
+            view_page = self._browser.new_page()
+            view_page.on("pageerror", lambda e: errors.append(str(e)))
+            view_page.goto(f"file://{exported_path}", wait_until="load")
+            view_page.wait_for_selector("#root details.file")
+            self.assertEqual(view_page.locator('#barhost button[data-a="save-html"]').count(), 0)
+            self.assertFalse(view_page.eval_on_selector(app_sel, "el => el.open"))
+            view_page.click(f"{app_sel} > summary")
+            view_page.wait_for_selector(f'{app_sel}[open][data-drawn="1"]')
+            self.assertEqual(view_page.locator(f"{app_sel} tr.cmt-row:not(.ghost).sent-row").count(), 2)
+            view_page.close()
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_find_copy_beforematch_and_doc_selection(self):
+        # В этом тесте live.doc должен быть включён — проверим через build_page с готовым map.json
+        data, _ = page_mod.page_data(self.review)
+        data["live"] = {"doc": True}
+        data["files"][2]["open"] = False
+        html = page_mod.PAGE
+        with open(page_mod.PAGE) as f:
+            tmpl = f.read()
+        with open(page_mod.EMBEDDED["PAGE_JS"]) as f:
+            js = f.read()
+        with open(page_mod.EMBEDDED["PAGE_CSS"]) as f:
+            css = f.read()
+        html = tmpl.replace("__TITLE__", "test").replace("__PAGE_CSS__", css).replace("__PAGE_JS__", js)
+        html = html.replace("__DATA__", json.dumps(data).replace("</", "<\\/"))
+        html_path = os.path.join(self.tmp, "doc.html")
+        with open(html_path, "w") as f:
+            f.write(html)
+
+        page = self._browser.new_page(viewport={"width": 1280, "height": 800})
+        page.add_init_script(
+            'const _f = window.fetch; window.fetch = (u, o) => String(u).endsWith("alive") '
+            '? Promise.resolve(new Response(\'{"listening":true,"delivered":0}\', {status: 200})) : _f(u, o);'
+        )
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(f"file://{html_path}", wait_until="load")
+        page.wait_for_selector("#f0[data-drawn]")
+        # Ждём idle-создания .find-copy у свёрнутого файла #f2
+        page.wait_for_selector("#f2 .find-copy [data-line]", state="attached")
+        # Событие beforematch раскрывает #f2 и рисует дифф
+        page.evaluate(
+            """() => {
+            const row = document.querySelector('#f2 .find-copy [data-line]');
+            row.dispatchEvent(new Event('beforematch', {bubbles: true}));
+        }"""
+        )
+        page.wait_for_selector('#f2[open][data-drawn="1"]')
+        self.assertEqual(page.locator("#f2 .find-copy").count(), 0)
+
+        # Вычитка markdown на docs/guide.md: слева .doc-row, выделение слева маппится на new: строки
+        doc_sel = 'details.file[data-path="docs/guide.md"]'
+        page.wait_for_selector(f"{doc_sel} .doc-row .doc-cell")
+        page.evaluate(
+            """(sel) => {
+            const cell = document.querySelector(sel + ' .doc-row .doc-cell');
+            const range = document.createRange();
+            range.selectNodeContents(cell);
+            const selObj = window.getSelection();
+            selObj.removeAllRanges();
+            selObj.addRange(range);
+            cell.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+        }""",
+            doc_sel,
+        )
+        page.wait_for_selector("#ask-btn", state="visible")
+        page.click("#ask-btn")
+        page.wait_for_selector("#ask", state="visible")
+        self.assertIn("docs/guide.md new:", page.locator("#ask .where").text_content())
+        page.close()
+        self.assertEqual(errors, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

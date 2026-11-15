@@ -1,0 +1,130 @@
+// Чистые функции форматирования и моделирования данных страницы без DOM
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {
+  buildReadingList,
+  computeInitialOpen,
+  isDoc,
+  label,
+  lineLabel,
+  movedTitle,
+  plural,
+  stat,
+  where,
+} from '../frontend/src/format.ts';
+import type {CategoryKey, PageData} from '../frontend/src/types.ts';
+
+const CATEGORIES: Record<CategoryKey, string> = {
+  renamed: 'Переименованы',
+  nocontent: 'Без содержимого',
+  deleted: 'Удалены',
+  binary: 'Бинарные',
+  generated: 'Lock-файлы',
+  read: 'Остальное',
+};
+
+test('label: переименованный файл показывает старый и новый путь, обычный — один путь', () => {
+  assert.equal(label({old: 'a.py', new: 'b.py'}), 'a.py → b.py');
+  assert.equal(label({old: 'a.py', new: 'a.py'}), 'a.py');
+  assert.equal(label({old: 'gone.py', new: null}), 'gone.py');
+  assert.equal(label({old: null, new: 'new.py'}), 'new.py');
+});
+
+test('stat: собирает счётчики, переносы, статус нового и переименованного файла', () => {
+  assert.equal(stat({old: 'a', new: 'a', add: 3, del: 1}), '+3 −1');
+  assert.equal(
+    stat({old: 'a', new: 'b', status: 'R', sim: 85, moved_add: 2, moved_del: 2, detail: 'деталь'}),
+    '+0 −0 · перенесено +2 −2 · переименован, сходство 85% · деталь',
+  );
+  assert.equal(stat({old: null, new: 'a', status: 'A', add: 5}), '+5 −0 · новый');
+});
+
+test('plural: склоняет слово «ответ»', () => {
+  assert.equal(plural(1), 'ответ');
+  assert.equal(plural(2), 'ответа');
+  assert.equal(plural(5), 'ответов');
+  assert.equal(plural(11), 'ответов');
+  assert.equal(plural(21), 'ответ');
+  assert.equal(plural(24), 'ответа');
+});
+
+test('lineLabel и where: форматируют адресацию комментария', () => {
+  assert.equal(lineLabel({path: null, side: null, start: null, end: null}), '');
+  assert.equal(lineLabel({path: 'a.py', side: 'new', start: null, end: null}), 'шапка');
+  assert.equal(lineLabel({path: 'a.py', side: 'new', start: 10, end: 10}), ':10');
+  assert.equal(lineLabel({path: 'a.py', side: 'old', start: 3, end: 5}), '−:3–5');
+
+  assert.equal(where({path: null}), 'без строки');
+  assert.equal(where({path: 'a.py', side: 'old'}), 'a.py old');
+  assert.equal(where({path: 'a.py', side: 'new', start: 4, end: 7}), 'a.py new:4–7');
+});
+
+test('isDoc: срабатывает только в live.doc для непустых markdown-файлов', () => {
+  assert.equal(isDoc({old: null, new: 'README.md', lines: ['# h']}, {live: {doc: true}}), true);
+  assert.equal(isDoc({old: null, new: 'README.MD', lines: []}, {live: {doc: true}}), false);
+  assert.equal(isDoc({old: null, new: 'a.py', lines: ['x']}, {live: {doc: true}}), false);
+  assert.equal(isDoc({old: null, new: 'README.md', lines: ['x']}, {live: null}), false);
+});
+
+test('movedTitle: берёт адрес парного блока и падает на общий текст вне пар', () => {
+  const pairs = [{from: 'a.py', from_start: 10, from_end: 12, to: 'b.py', to_start: 20, to_end: 22}];
+  assert.equal(movedTitle(pairs, 'old', 'a.py', 11), 'перенесено в b.py:20–22');
+  assert.equal(movedTitle(pairs, 'new', 'b.py', 20), 'перенесено из a.py:10–12');
+  assert.equal(movedTitle(pairs, 'old', 'other.py', 1), 'перенесено (строка ушла в другое место)');
+});
+
+test('buildReadingList: группирует подряд идущие группы одной темы', () => {
+  const list = buildReadingList([
+    {title: 'Старт', files: [{file: 0}]},
+    {title: 'Ядро', theme: 'UI', files: [{file: 1}, {file: 2}]},
+    {title: 'Тесты', theme: 'UI', files: []},
+    {title: 'Финал', files: [{file: 3}]},
+  ]);
+  assert.deepEqual(list, [
+    {kind: 'item', index: 0, title: 'Старт', count: 1},
+    {
+      kind: 'theme',
+      title: 'UI',
+      items: [
+        {index: 1, title: 'Ядро', count: 2},
+        {index: 2, title: 'Тесты', count: 0},
+      ],
+    },
+    {kind: 'item', index: 3, title: 'Финал', count: 1},
+  ]);
+});
+
+test('computeInitialOpen: роль same и механика свёрнуты, явное f.open имеет приоритет', () => {
+  const data: PageData = {
+    title: 't',
+    repo: 'r',
+    old: '1',
+    head: '2',
+    version: 1,
+    pairs: [],
+    files: [
+      {old: 'a.py', new: 'a.py', key: 'k0', category: 'read'},
+      {old: 'b.py', new: 'b.py', key: 'k1', category: 'read'},
+      {old: 'c.py', new: 'c.py', key: 'k2', category: 'read', open: false},
+      {old: 'd.lock', new: 'd.lock', key: 'k3', category: 'generated'},
+    ],
+    ann: {
+      summary: '',
+      groups: [
+        {
+          title: 'G',
+          files: [
+            {file: 0, role: 'read'},
+            {file: 1, role: 'same'},
+            {file: 2, role: 'read'},
+          ],
+        },
+      ],
+    },
+  };
+  const {openByKey} = computeInitialOpen(data, CATEGORIES);
+  assert.equal(openByKey.get('k0'), true);
+  assert.equal(openByKey.get('k1'), false);
+  assert.equal(openByKey.get('k2'), false);
+  assert.equal(openByKey.get('k3'), false);
+});

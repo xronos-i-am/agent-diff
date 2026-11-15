@@ -1,0 +1,836 @@
+// Корневой компонент страницы: состояние данных, переписка, панель, поповеры и живая связь с сервером.
+import type {ReferenceElement} from '@floating-ui/dom';
+import {Fragment} from 'preact';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'preact/hooks';
+import {copyText, postJson, saveExportedHtml} from '../browser.ts';
+import {alignRows, flash, getHljs, jumpToMoveRows, queueFindCopies, showMatch} from '../diffDom.ts';
+import {
+  buildReadingList,
+  computeInitialOpen,
+  fileOpenKey,
+  type PanelTab,
+  pairSide,
+  sidePath,
+  where,
+} from '../format.ts';
+import {markup} from '../markupInstance.ts';
+import {createTalk, type TalkApi} from '../talk.ts';
+import * as fileToc from '../toc.ts';
+import type {CategoryKey, DiscussionStatus, PageData, Side} from '../types.ts';
+import {AskPopover, type PickedSelection, pickSelection, selectionReference} from './AskPopover.tsx';
+import type {DiffHandle} from './DiffIsland.tsx';
+import {FileCard} from './FileCard.tsx';
+import {Markdown} from './Markdown.tsx';
+import {Panel} from './Panel.tsx';
+import {type ThreadActions, ThreadBox} from './ThreadView.tsx';
+import {Toast} from './Toast.tsx';
+import {type ReaskState, setBarHeight, Toolbar} from './Toolbar.tsx';
+
+const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
+const wide = () => matchMedia('(min-width: 1280px)').matches;
+
+type WindowWithContract = Window & {
+  D?: PageData;
+  rebuild?: (data: PageData) => void;
+};
+
+function ReadingOrder({groups, hasMech}: {groups: PageData['ann']['groups']; hasMech: boolean}) {
+  const entries = buildReadingList(groups);
+  return (
+    <ol>
+      {entries.map((entry, idx) =>
+        entry.kind === 'item' ? (
+          <li key={`i-${entry.index}`}>
+            <a href={`#g${entry.index}`}>{entry.title}</a> <span class="muted">({entry.count})</span>
+          </li>
+        ) : (
+          <li key={`t-${idx}`}>
+            {entry.title}
+            <ol>
+              {entry.items.map(sub => (
+                <li key={sub.index}>
+                  <a href={`#g${sub.index}`}>{sub.title}</a> <span class="muted">({sub.count})</span>
+                </li>
+              ))}
+            </ol>
+          </li>
+        ),
+      )}
+      {hasMech && (
+        <li>
+          <a href="#mech">Механика</a>
+        </li>
+      )}
+    </ol>
+  );
+}
+
+export interface AppProps {
+  initialData: PageData;
+  categories: Record<CategoryKey, string>;
+}
+
+interface AskState {
+  buttonVisible: boolean;
+  open: boolean;
+  title: string;
+  code: string;
+  picked: PickedSelection | null;
+  reference: ReferenceElement | null;
+}
+
+const EMPTY_ASK: AskState = {
+  buttonVisible: false,
+  open: false,
+  title: '',
+  code: '',
+  picked: null,
+  reference: null,
+};
+
+export function App({initialData, categories}: AppProps) {
+  const view = Boolean(initialData.exported);
+  const [data, setData] = useState<PageData>(initialData);
+  const [talkTick, setTalkTick] = useState(0);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelTab, setPanelTab] = useState<PanelTab>('talk');
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  const [curPath, setCurPath] = useState<string | null>(null);
+  const [lastOpened, setLastOpened] = useState<number | null>(null);
+  const [reask, setReask] = useState<ReaskState | null>(null);
+  const [agentOff, setAgentOff] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [ask, setAsk] = useState<AskState>(EMPTY_ASK);
+
+  const initialOpen = useMemo(() => computeInitialOpen(initialData, categories), [initialData, categories]);
+  const [openByKey, setOpenByKey] = useState<Map<string, boolean>>(() => initialOpen.openByKey);
+  const patchByPathRef = useRef(initialOpen.patchByPath);
+
+  const talkRef = useRef<TalkApi>(createTalk(initialData));
+  const talk = talkRef.current;
+
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const openByKeyRef = useRef(openByKey);
+  openByKeyRef.current = openByKey;
+  const askRef = useRef(ask);
+  askRef.current = ask;
+  const agentOffRef = useRef(agentOff);
+  agentOffRef.current = agentOff;
+  const reaskRef = useRef(reask);
+  reaskRef.current = reask;
+  const panelOpenRef = useRef(panelOpen);
+  panelOpenRef.current = panelOpen;
+
+  const pendingDataRef = useRef<PageData | null>(null);
+  const versionRef = useRef(initialData.version);
+  const tabIdRef = useRef(Math.random().toString(36).slice(2));
+  const heartbeatTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const fileHandlesRef = useRef<Map<number, DiffHandle>>(new Map());
+
+  const bumpTalk = useCallback(() => setTalkTick(n => n + 1), []);
+
+  const showToast = useCallback((text: string) => {
+    setToastMsg(text);
+    clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(null), 3000);
+  }, []);
+
+  const registerHandle = useCallback((index: number, handle: DiffHandle | null) => {
+    if (handle) fileHandlesRef.current.set(index, handle);
+    else fileHandlesRef.current.delete(index);
+  }, []);
+
+  const setFileOpen = useCallback((index: number, open: boolean) => {
+    const f = dataRef.current.files[index];
+    if (!f) return;
+    const key = fileOpenKey(f, index);
+    patchByPathRef.current.set(fileToc.filePath(f), {patch: f.patch, open});
+    setOpenByKey(prev => {
+      if (prev.get(key) === open) return prev;
+      const next = new Map(prev);
+      next.set(key, open);
+      return next;
+    });
+  }, []);
+
+  const ensureFileDrawn = useCallback(
+    (index: number) => {
+      setFileOpen(index, true);
+      const handle = fileHandlesRef.current.get(index);
+      const details = handle?.detailsEl();
+      if (details) details.open = true;
+      handle?.drawNow();
+      return details ?? document.getElementById(`f${index}`);
+    },
+    [setFileOpen],
+  );
+
+  const rebuildRef = useRef<(nextData: PageData) => void>(() => {});
+
+  const closeAsk = useCallback(() => {
+    setAsk(EMPTY_ASK);
+    if (pendingDataRef.current) {
+      const pending = pendingDataRef.current;
+      pendingDataRef.current = null;
+      setTimeout(() => rebuildRef.current(pending), 0);
+    }
+  }, []);
+
+  const rebuild = useCallback(
+    (nextData: PageData) => {
+      if (askRef.current.open) {
+        pendingDataRef.current = nextData;
+        return;
+      }
+      pendingDataRef.current = null;
+      setAsk(EMPTY_ASK);
+
+      const curData = dataRef.current;
+      // Файл, который у страницы уже есть, сервер присылает одним ключом: прежний объект хранит и раскрытые строки
+      const known = new Map(curData.files.map(f => [f.key, f]));
+      nextData.files = nextData.files.map(f => (f.key ? known.get(f.key) : undefined) || f);
+
+      const prevOpen = openByKeyRef.current;
+      const prevPatches = patchByPathRef.current;
+      const nextOpen = new Map<string, boolean>();
+      const nextPatches = new Map<string, {patch: string | undefined; open: boolean}>();
+
+      nextData.files.forEach((f, i) => {
+        const k = fileOpenKey(f, i);
+        const path = fileToc.filePath(f);
+        let open: boolean;
+        if (prevOpen.has(k)) {
+          open = prevOpen.get(k) as boolean;
+        } else {
+          const was = prevPatches.get(path);
+          if (was && was.patch === f.patch) open = was.open;
+          else open = f.open !== undefined ? f.open : true;
+        }
+        nextOpen.set(k, open);
+        nextPatches.set(path, {patch: f.patch, open});
+      });
+
+      patchByPathRef.current = nextPatches;
+      talk.place(nextData);
+      dataRef.current = nextData;
+      (window as WindowWithContract).D = nextData;
+      setData(nextData);
+      setOpenByKey(nextOpen);
+      setReask(cur => (cur && cur.analyzed !== nextData.analyzed ? null : cur));
+      bumpTalk();
+    },
+    [talk, bumpTalk],
+  );
+
+  rebuildRef.current = rebuild;
+
+  // Контракт bench/bench.py: window.D и window.rebuild
+  useEffect(() => {
+    const win = window as WindowWithContract;
+    win.D = data;
+    win.rebuild = (next: PageData) => rebuildRef.current(next);
+  }, [data]);
+
+  // Фоновая подсветка блоков кода в отрендеренном Markdown
+  useEffect(() => {
+    let highlightQueued = false;
+    const runHighlight = () => {
+      if (!document.querySelector('.md pre code:not([data-highlighted])')) return;
+      const h = getHljs();
+      if (h) markup.highlight(document, h);
+    };
+    runHighlight();
+    const obs = new MutationObserver(() => {
+      if (highlightQueued || !document.querySelector('.md pre code:not([data-highlighted])')) return;
+      highlightQueued = true;
+      queueMicrotask(() => {
+        highlightQueued = false;
+        runHighlight();
+      });
+    });
+    obs.observe(document.body, {childList: true, subtree: true});
+    return () => obs.disconnect();
+  }, []);
+
+  // Подсветка выделенных строк для активного поповера
+  useEffect(() => {
+    const rows = ask.open ? ask.picked?.rows || [] : [];
+    for (const tr of rows) tr.classList.add('picked');
+    return () => {
+      for (const tr of rows) tr.classList.remove('picked');
+    };
+  }, [ask.open, ask.picked]);
+
+  // Выделение в диффе -> плавающая кнопка #ask-btn
+  useEffect(() => {
+    if (view) return;
+    const onMouseUp = (e: MouseEvent) => {
+      const tgt = e.target as Node | null;
+      const askEl = document.getElementById('ask');
+      const btnEl = document.getElementById('ask-btn');
+      if (askEl?.contains(tgt) || tgt === btnEl) return;
+      setTimeout(() => {
+        const p = pickSelection(talk);
+        if (!p) {
+          setAsk(cur => (cur.open || !cur.buttonVisible ? cur : EMPTY_ASK));
+          return;
+        }
+        if (askRef.current.open) return;
+        setAsk({
+          buttonVisible: true,
+          open: false,
+          title: where(p),
+          code: p.context !== undefined ? p.context : p.code || '',
+          picked: p,
+          reference: selectionReference(p),
+        });
+      }, 0);
+    };
+    document.addEventListener('mouseup', onMouseUp);
+    return () => document.removeEventListener('mouseup', onMouseUp);
+  }, [view, talk]);
+
+  // Ctrl+F по неотрисованным файлам
+  useEffect(() => {
+    queueFindCopies(idx => dataRef.current.files[idx]?.patch);
+  }, [data]);
+
+  useEffect(() => {
+    const onBeforeMatch = (e: Event) => {
+      const target = e.target as Element | null;
+      const row = target?.closest?.('.find-copy > [data-line]') as HTMLElement | null;
+      const d = row?.closest('details.file') as HTMLElement | null;
+      if (!d || !row) return;
+      const idx = +d.id.slice(1);
+      const n = +(row.dataset.line || '0');
+      ensureFileDrawn(idx);
+      const patch = dataRef.current.files[idx]?.patch || '';
+      requestAnimationFrame(() => showMatch(d, n, patch));
+    };
+    document.addEventListener('beforematch', onBeforeMatch, true);
+    return () => document.removeEventListener('beforematch', onBeforeMatch, true);
+  }, [ensureFileDrawn]);
+
+  // Выравнивание строк диффа при ресайзе и открытии панели
+  useEffect(() => {
+    let alignQueued = false;
+    const onResize = () => {
+      setBarHeight();
+      if (alignQueued) return;
+      alignQueued = true;
+      requestAnimationFrame(() => {
+        alignQueued = false;
+        document.querySelectorAll('details.file[open] .diff').forEach(alignRows);
+      });
+    };
+    addEventListener('resize', onResize);
+    return () => removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    requestAnimationFrame(() => document.querySelectorAll('details.file[open] .diff').forEach(alignRows));
+  }, [panelOpen]);
+
+  // Закрытие выдвижной панели на узком экране по клику мимо и Esc
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      const tgt = e.target as Element | null;
+      const panelEl = document.getElementById('panel');
+      if (panelOpenRef.current && !wide() && tgt && panelEl && !panelEl.contains(tgt) && !tgt.closest('#count-btn')) {
+        setPanelOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      const askEl = document.getElementById('ask');
+      if (e.key === 'Escape' && panelOpenRef.current && !wide() && !askEl?.contains(e.target as Node | null)) {
+        setPanelOpen(false);
+      }
+    };
+    document.addEventListener('click', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('click', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  const scheduleHeartbeat = useCallback(
+    (delayMs?: number) => {
+      clearTimeout(heartbeatTimerRef.current);
+      if (delayMs !== undefined) {
+        heartbeatTimerRef.current = setTimeout(() => void runHeartbeat(), delayMs);
+        return;
+      }
+      void runHeartbeat();
+
+      async function runHeartbeat() {
+        clearTimeout(heartbeatTimerRef.current);
+        let nextAgentOff: string | null = null;
+        try {
+          const st = await postJson('alive', {tab: tabIdRef.current});
+          nextAgentOff = st.listening ? null : AGENT_OFF;
+          setAgentOff(nextAgentOff);
+          if (talk.deliver(st.delivered).length) bumpTalk();
+          const curRe = reaskRef.current;
+          if (curRe && curRe.state === 'late' && curRe.id !== undefined && curRe.id <= st.delivered) {
+            setReask({...curRe, state: 'ok'});
+          }
+        } catch {
+          nextAgentOff = 'Сервер страницы не отвечает: комментарии не дойдут';
+          setAgentOff(nextAgentOff);
+        }
+        const curRe = reaskRef.current;
+        const queued = talk.hasLate() || (curRe && curRe.state === 'late');
+        heartbeatTimerRef.current = setTimeout(runHeartbeat, nextAgentOff || queued ? 5000 : 60000);
+      }
+    },
+    [talk, bumpTalk],
+  );
+
+  // Живой режим: heartbeat + long-poll /events
+  useEffect(() => {
+    if (view) return;
+    let disposed = false;
+    scheduleHeartbeat();
+
+    async function listenLoop() {
+      while (!disposed) {
+        try {
+          const ev = await postJson('events', {
+            cursor: talk.cursor(),
+            version: versionRef.current,
+            keys: dataRef.current.files.map(f => f.key),
+          });
+          if (disposed) return;
+          let replied = false;
+          for (const r of ev.replies || []) {
+            if (talk.reply(r, ev.cursor)) replied = true;
+          }
+          if (replied) bumpTalk();
+          if (ev.data) {
+            versionRef.current = ev.data.version;
+            rebuildRef.current(ev.data);
+          }
+        } catch {
+          if (disposed) return;
+          await new Promise(resolve => setTimeout(resolve, 5000));
+        }
+      }
+    }
+    void listenLoop();
+
+    const onPageHide = () => {
+      postJson('bye', {tab: tabIdRef.current}, {keepalive: true}).catch(() => {});
+    };
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) scheduleHeartbeat();
+    };
+    addEventListener('pagehide', onPageHide);
+    addEventListener('pageshow', onPageShow);
+
+    return () => {
+      disposed = true;
+      clearTimeout(heartbeatTimerRef.current);
+      removeEventListener('pagehide', onPageHide);
+      removeEventListener('pageshow', onPageShow);
+    };
+  }, [view, talk, bumpTalk, scheduleHeartbeat]);
+
+  const changeStatus = useCallback(
+    async (key: number, status: DiscussionStatus) => {
+      const res = talk.setStatus(key, status);
+      if (!res) return;
+      bumpTalk();
+      try {
+        await postJson('resolve', {id: res.id, status});
+      } catch (err) {
+        talk.setStatus(key, res.was || 'open');
+        bumpTalk();
+        showToast(`Статус не сохранён: ${(err as Error).message}`);
+      }
+    },
+    [talk, bumpTalk, showToast],
+  );
+
+  const handleReply = useCallback(
+    (threadKey: number, anchorEl: HTMLElement) => {
+      if (askRef.current.open) return;
+      if (agentOffRef.current) {
+        showToast(agentOffRef.current);
+        return;
+      }
+      const t = talk.thread(threadKey);
+      if (!t) return;
+      const picked: PickedSelection = {...talk.select(t), thread: t.id, rows: []};
+      if (t.author === 'agent') {
+        picked.code = undefined;
+        picked.context = t.text;
+        setAsk({
+          buttonVisible: false,
+          open: true,
+          title: `ответ на ${t.origin === 'agent_question' ? 'вопрос' : 'комментарий'} ${t.id} · ${where(picked)}`,
+          code: picked.context,
+          picked,
+          reference: anchorEl,
+        });
+        return;
+      }
+      setAsk({
+        buttonVisible: false,
+        open: true,
+        title: `ответ в ветке #${t.id} · ${where(picked)}`,
+        code: picked.code || '',
+        picked,
+        reference: anchorEl,
+      });
+    },
+    [talk, showToast],
+  );
+
+  const threadActions: ThreadActions = useMemo(
+    () => ({
+      onReply: handleReply,
+      onResolve: key => void changeStatus(key, 'resolved'),
+      onReopen: key => void changeStatus(key, 'open'),
+    }),
+    [handleReply, changeStatus],
+  );
+
+  const handleSend = useCallback(
+    async (text: string) => {
+      const p = askRef.current.picked;
+      if (!p || !text || agentOffRef.current) return;
+      const {key, payload} = talk.send({...p, text});
+      bumpTalk();
+      closeAsk();
+      window.getSelection()?.removeAllRanges();
+      try {
+        const res = await postJson('note', {...payload, snapshot: dataRef.current.head});
+        talk.sent(key, res);
+        bumpTalk();
+        if (!res.delivered) scheduleHeartbeat(5000);
+      } catch (err) {
+        talk.fail(key, (err as Error).message);
+        bumpTalk();
+        showToast(`Комментарий не отправлен: ${(err as Error).message}`);
+      }
+    },
+    [talk, bumpTalk, closeAsk, scheduleHeartbeat, showToast],
+  );
+
+  const handleReanalyze = useCallback(async () => {
+    const curRe = reaskRef.current;
+    if (agentOffRef.current || (curRe && curRe.state === 'sending')) return;
+    const next: ReaskState = {state: 'sending', analyzed: dataRef.current.analyzed};
+    setReask(next);
+    try {
+      const res = await postJson('note', {kind: 'reanalyze', snapshot: dataRef.current.head});
+      setReask({...next, id: res.id, state: res.delivered ? 'ok' : 'late'});
+      if (!res.delivered) scheduleHeartbeat(5000);
+    } catch (err) {
+      setReask({...next, state: 'fail', err: (err as Error).message});
+    }
+  }, [scheduleHeartbeat]);
+
+  const handleSaveHtml = useCallback(async () => {
+    const cur = dataRef.current;
+    const snapshotData: PageData = {
+      ...cur,
+      exported: true,
+      discussions: talk.snapshot(),
+      files: cur.files.map((f, i) => ({
+        ...f,
+        open:
+          (document.getElementById(`f${i}`) as HTMLDetailsElement | null)?.open ??
+          openByKeyRef.current.get(fileOpenKey(f, i)),
+      })),
+    };
+    await saveExportedHtml(snapshotData, showToast);
+  }, [talk, showToast]);
+
+  const handleExpandAll = useCallback((open: boolean) => {
+    setOpenByKey(prev => {
+      const next = new Map(prev);
+      dataRef.current.files.forEach((f, i) => {
+        const k = fileOpenKey(f, i);
+        next.set(k, open);
+        patchByPathRef.current.set(fileToc.filePath(f), {patch: f.patch, open});
+      });
+      return next;
+    });
+  }, []);
+
+  const handleCopyPath = useCallback(
+    async (path: string) => {
+      if (await copyText(path)) return true;
+      showToast('Буфер обмена недоступен: путь не скопирован');
+      return false;
+    },
+    [showToast],
+  );
+
+  const handleJump = useCallback(
+    (pairIndex: number, side: Side) => {
+      const pair = dataRef.current.pairs[pairIndex];
+      if (!pair) return;
+      const [path, start, end] = pairSide(pair, side);
+      const idx = dataRef.current.files.findIndex(f => sidePath(f, side) === path);
+      if (idx < 0) {
+        showToast(`${path} нет на странице`);
+        return;
+      }
+      const d = ensureFileDrawn(idx);
+      if (!d) return;
+      if (!jumpToMoveRows(d, start, end, side)) {
+        d.scrollIntoView();
+        showToast(`в диффе ${path} не нашлось строк ${start}–${end}`);
+      }
+    },
+    [ensureFileDrawn, showToast],
+  );
+
+  const handleOpenToc = useCallback((target: string | null, file?: number) => {
+    const el =
+      file !== undefined ? document.getElementById(`f${file}`) : target ? document.getElementById(target) : null;
+    if (file !== undefined) setCurPath(fileToc.filePath(dataRef.current.files[file]));
+    if (el) {
+      el.scrollIntoView({block: 'start'});
+      const focus = file !== undefined ? el.querySelector('summary') : el.querySelector('h2, h3') || el;
+      if (focus) flash(focus);
+    }
+    if (!wide()) setPanelOpen(false);
+  }, []);
+
+  const handleOpenDiscussion = useCallback(
+    (key: number) => {
+      const t = talk.thread(key);
+      if (!t) return;
+      setLastOpened(key);
+      const lit: Element[] = [];
+      let target: Element | null = null;
+      let at: ScrollLogicalPosition = 'center';
+      if (t.file >= 0) {
+        const d = ensureFileDrawn(t.file);
+        if (d) {
+          const rows = [...d.querySelectorAll(`tr[data-sent="${key}"]`)];
+          const first = rows.find(tr => !tr.classList.contains('ghost'));
+          const box = d.querySelector(`[data-sent-file="${key}"]`);
+          if (first) {
+            let code = first.previousElementSibling;
+            while (code?.classList.contains('cmt-row')) code = code.previousElementSibling;
+            lit.push(...rows, ...(code ? [code] : []));
+            target = first;
+          } else {
+            if (box) lit.push(box);
+            else {
+              // Потерянные ветки монтируются в <DiffIsland> в следующем коммите Preact
+              requestAnimationFrame(() => {
+                const pendingBox = d.querySelector(`[data-sent-file="${key}"]`);
+                if (pendingBox) flash(pendingBox);
+              });
+            }
+            target = d;
+            at = 'start';
+          }
+        }
+      } else {
+        const box = document.querySelector(`#${t.path === null ? 'general' : 'out'} [data-sent-file="${key}"]`);
+        if (box) lit.push(box);
+        target = document.getElementById(t.path === null ? 'general' : 'out');
+        at = 'start';
+      }
+      if (target) target.scrollIntoView({block: at});
+      for (const el of lit) flash(el);
+      if (!wide()) setPanelOpen(false);
+    },
+    [talk, ensureFileDrawn],
+  );
+
+  // Данные для рендера текущего состояния
+  void talkTick;
+  const counts = talk.counts();
+  const thinkingIds = talk.thinking();
+  const generalThreads = talk.general();
+  const outThreads = talk.outOfDiff();
+  const readingOrder = fileToc.reading(data.files, data.ann.groups, Object.keys(categories)).flatMap(s => s.files);
+  const panelGroups = talk.listing(readingOrder);
+
+  const total = data.files.reduce<[number, number]>((s, f) => [s[0] + (f.add ?? 0), s[1] + (f.del ?? 0)], [0, 0]);
+  const placed = new Set(data.ann.groups.flatMap(g => (g.files || []).map(x => x.file)));
+  const unplaced = data.files
+    .map((_f, i) => i)
+    .filter(i => !placed.has(i) && (data.files[i].category || '') in categories);
+  const numbers = fileToc.outline(data.ann.groups);
+
+  const renderCard = (fileIndex: number, role: string | null, note: string | null) => {
+    const f = data.files[fileIndex];
+    if (!f) return null;
+    const key = fileOpenKey(f, fileIndex);
+    const isOpen = openByKey.get(key) ?? role !== 'same';
+    return (
+      <FileCard
+        key={key}
+        index={fileIndex}
+        file={f}
+        data={data}
+        role={role}
+        note={note}
+        open={isOpen}
+        view={view}
+        threads={talk.fileThreads(fileIndex)}
+        actions={threadActions}
+        onToggleOpen={nextOpen => setFileOpen(fileIndex, nextOpen)}
+        onCopyPath={handleCopyPath}
+        onBeforeExpand={closeAsk}
+        onJump={handleJump}
+        onRegister={registerHandle}
+      />
+    );
+  };
+
+  return (
+    <>
+      <Toolbar
+        view={view}
+        hasLive={Boolean(data.live)}
+        hasFresh={data.files.some(f => Boolean(f.fresh?.length))}
+        panelOpen={panelOpen}
+        counts={counts}
+        thinkingIds={thinkingIds}
+        reask={reask}
+        agentOff={agentOff}
+        onTogglePanel={() => {
+          if (!panelOpen) setPanelTab('talk');
+          setPanelOpen(cur => !cur);
+        }}
+        onExpandAll={() => handleExpandAll(true)}
+        onCollapseAll={() => handleExpandAll(false)}
+        onReanalyze={() => void handleReanalyze()}
+        onSaveHtml={() => void handleSaveHtml()}
+      />
+      <div id="layout">
+        <Panel
+          open={panelOpen}
+          tab={panelTab}
+          view={view}
+          data={data}
+          categories={categories}
+          groups={panelGroups}
+          folded={folded}
+          curPath={curPath}
+          lastOpened={lastOpened}
+          onClose={() => setPanelOpen(false)}
+          onSelectTab={setPanelTab}
+          onToggleDir={path =>
+            setFolded(prev => {
+              const next = new Set(prev);
+              if (!next.delete(path)) next.add(path);
+              return next;
+            })
+          }
+          onOpenToc={handleOpenToc}
+          onOpenDiscussion={handleOpenDiscussion}
+        />
+        <main id="app">
+          <h1>{data.title}</h1>
+          <div class="meta">
+            {data.repo} · {data.range || `${data.old.slice(0, 10)}..${data.head.slice(0, 10)}`} · файлов{' '}
+            {data.files.length}, +{total[0]} −{total[1]}
+            {data.rules && (
+              <>
+                {' '}
+                · правила: <code>{data.rules}</code>
+              </>
+            )}
+          </div>
+          <div class="box" id="general" hidden={!generalThreads.length}>
+            <h3>Общие ({generalThreads.length})</h3>
+            {generalThreads.map(t => (
+              <ThreadBox key={t.key} thread={t} view={view} actions={threadActions} />
+            ))}
+          </div>
+          {data.env?.length ? (
+            <div class="box" id="env">
+              <h3>
+                <span class="ic">⚠</span> Окружение
+              </h3>
+              <ul>
+                {data.env.map((e, i) => (
+                  <li key={i}>
+                    {e.problem} — {e.impact}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          <div class="box">
+            <h3>
+              <span class="ic">☰</span> Порядок чтения
+            </h3>
+            <ReadingOrder groups={data.ann.groups} hasMech={unplaced.length > 0} />
+          </div>
+          <div class="box" id="out" hidden={!outThreads.length}>
+            <h3>Вне диффа ({outThreads.length})</h3>
+            {outThreads.map(t => (
+              <div key={t.key}>
+                <div class="muted sent-file-where">{where(t)}</div>
+                <ThreadBox thread={t} view={view} actions={threadActions} />
+              </div>
+            ))}
+          </div>
+          {data.ann.groups.map((g, k) => (
+            <Fragment key={`grp-${k}`}>
+              {numbers[k].theme && (
+                <h2 class="theme">
+                  {numbers[k].top}. {numbers[k].theme}
+                </h2>
+              )}
+              <section id={`g${k}`}>
+                <h2>
+                  {numbers[k].label}. {g.title || ''}
+                </h2>
+                {g.description && (
+                  <div class="summary">
+                    <Markdown text={g.description} />
+                  </div>
+                )}
+                {(g.files || []).map(x => renderCard(x.file, x.role ?? null, x.note ?? null))}
+              </section>
+            </Fragment>
+          ))}
+          {unplaced.length > 0 && (
+            <section id="mech">
+              <h2>Механика — свёрнуто</h2>
+              {Object.entries(categories).map(([key, title]) => {
+                const ids = unplaced.filter(i => data.files[i].category === key);
+                if (!ids.length) return null;
+                return (
+                  <Fragment key={key}>
+                    <h3 id={`mech-${key}`}>
+                      {title} ({ids.length})
+                    </h3>
+                    {ids.map(i => renderCard(i, null, null))}
+                  </Fragment>
+                );
+              })}
+            </section>
+          )}
+        </main>
+      </div>
+      <AskPopover
+        buttonVisible={ask.buttonVisible}
+        askOpen={ask.open}
+        title={ask.title}
+        code={ask.code}
+        reference={ask.reference}
+        agentOff={agentOff}
+        onOpenFromButton={() => setAsk(cur => (cur.picked ? {...cur, buttonVisible: false, open: true} : cur))}
+        onSend={text => void handleSend(text)}
+        onCancel={closeAsk}
+      />
+      <Toast message={toastMsg} />
+    </>
+  );
+}

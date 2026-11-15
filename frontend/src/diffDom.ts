@@ -1,0 +1,428 @@
+// Изолированная DOM-логика вокруг diff2html: отрисовка диффа, вычитка, перенесённые строки, расширение контекста и ветки.
+import {h, render} from 'preact';
+import {buildThreadSlices, type ThreadActions, ThreadItemContent} from './components/ThreadView.tsx';
+import {isDoc, movedTitle, pairSide} from './format.ts';
+import {expand, expandable, gap, lineTargets, parsePatch} from './hunks.ts';
+import {esc, type HljsLike} from './markup.ts';
+import {markup} from './markupInstance.ts';
+import type {Thread} from './talk.ts';
+import type {AnalysisFile, MovePair, PageData, Side} from './types.ts';
+
+export interface Diff2HtmlUiInstance {
+  draw(): void;
+  highlightCode(): void;
+  hljs?: HljsLike;
+}
+
+declare const Diff2HtmlUI: new (
+  target: HTMLElement,
+  diffInput: string,
+  configuration?: Record<string, unknown>,
+) => Diff2HtmlUiInstance;
+
+let cachedHljs: HljsLike | undefined;
+
+export function getHljs(): HljsLike | undefined {
+  if (!cachedHljs && typeof Diff2HtmlUI !== 'undefined') {
+    cachedHljs = new Diff2HtmlUI(document.createElement('div'), '').hljs;
+  }
+  return cachedHljs;
+}
+
+export function lineNum(tr: Element): number | null {
+  if (tr.classList.contains('cmt-row') || tr.querySelector('.d2h-info')) return null;
+  const td = tr.querySelector('.d2h-code-side-linenumber');
+  const n = td ? parseInt((td.textContent || '').trim(), 10) : Number.NaN;
+  return Number.isNaN(n) ? null : n;
+}
+
+// Последняя строка комментариев под строкой диффа: новая ветка встаёт после аннотации и прежних веток
+function below(tr: Element): Element {
+  const next = (r: Element) => r.nextElementSibling;
+  while (next(tr)?.classList.contains('cmt-row') && !next(tr)?.classList.contains('mv-link')) {
+    const n = next(tr);
+    if (!n) break;
+    tr = n;
+  }
+  return tr;
+}
+
+// Строка под строкой диффа; невидимая копия на другой стороне держит строки обеих таблиц на одной высоте
+function addRow(
+  tr: Element,
+  other: Element,
+  cls: string,
+  before?: boolean,
+): [HTMLTableRowElement, HTMLTableRowElement] {
+  const make = (ghost: boolean) => {
+    const r = document.createElement('tr');
+    r.className = `cmt-row ${cls}${ghost ? ' ghost' : ''}`;
+    const td = document.createElement('td');
+    td.colSpan = 2;
+    const body = document.createElement('div');
+    body.className = 'cmt-body';
+    td.appendChild(body);
+    r.appendChild(td);
+    return r;
+  };
+  const rows: [HTMLTableRowElement, HTMLTableRowElement] = [make(false), make(true)];
+  tr[before ? 'before' : 'after'](rows[0]);
+  other[before ? 'before' : 'after'](rows[1]);
+  return rows;
+}
+
+export function cleanupCommentRows(el: Element) {
+  for (const row of el.querySelectorAll('tr.cmt-row:not(.mv-link)')) {
+    if (!row.classList.contains('ghost')) {
+      const body = row.querySelector('.cmt-body');
+      if (body) render(null, body);
+    }
+    row.remove();
+  }
+}
+
+function drawThreadRows(t: Thread, tr: Element, other: Element, view: boolean, actions: ThreadActions) {
+  const slices = buildThreadSlices(t);
+  for (let idx = slices.length - 1; idx >= 0; idx -= 1) {
+    const slice = slices[idx];
+    const [realRow, ghostRow] = addRow(tr, other, slice.cls);
+    realRow.dataset.sent = String(t.key);
+    ghostRow.dataset.sent = String(t.key);
+    ghostRow.setAttribute('aria-hidden', 'true');
+    ghostRow.inert = true;
+    const realBody = realRow.querySelector<HTMLElement>('.cmt-body');
+    const ghostBody = ghostRow.querySelector<HTMLElement>('.cmt-body');
+    if (realBody) {
+      render(h(ThreadItemContent, {thread: t, slice, view, actions}), realBody);
+      if (ghostBody) ghostBody.innerHTML = realBody.innerHTML;
+    }
+    if (!view && t.resolved) {
+      realRow.addEventListener('click', () => actions.onReopen(t.key));
+    }
+  }
+}
+
+export interface LostThread {
+  thread: Thread;
+  label: string;
+}
+
+export function syncThreadsInDiff(
+  el: HTMLElement,
+  threads: Thread[],
+  view: boolean,
+  actions: ThreadActions,
+): LostThread[] {
+  cleanupCommentRows(el);
+  const sides = el.querySelectorAll('.d2h-file-side-diff');
+  if (sides.length < 2) {
+    return threads
+      .filter(t => t.line !== null && t.line !== undefined)
+      .map(t => ({thread: t, label: `${t.side}:${t.line}`}));
+  }
+  const L = [...sides[0].querySelectorAll('tbody tr')];
+  const R = [...sides[1].querySelectorAll('tbody tr')];
+  const lost: LostThread[] = [];
+  for (const t of threads) {
+    if (t.line === null || t.line === undefined) continue;
+    const rows = t.side === 'old' ? L : R;
+    const idx = rows.findIndex(tr => lineNum(tr) === t.line);
+    if (idx >= 0) {
+      drawThreadRows(t, below(rows[idx]), below((t.side === 'old' ? R : L)[idx]), view, actions);
+    } else {
+      lost.push({thread: t, label: `${t.side}:${t.line}`});
+    }
+  }
+  return lost;
+}
+
+// Колонки — две таблицы, и перенесённая строка одной выше своей пары в другой: пара встаёт на высоту большей
+export function alignRows(el: Element) {
+  const sides = el.querySelectorAll('.d2h-file-side-diff tbody');
+  if (sides.length < 2) return;
+  const [L, R] = [...sides].map(tb => [...(tb as HTMLTableSectionElement).rows]);
+  if (L.length !== R.length) return;
+  for (const tr of [...L, ...R]) tr.style.height = '';
+  const height = (tr: HTMLTableRowElement) => tr.getBoundingClientRect().height;
+  const hl = L.map(height);
+  const hr = R.map(height);
+  L.forEach((tr, k) => {
+    if (hl[k] < hr[k]) tr.style.height = `${hr[k]}px`;
+    else if (hr[k] < hl[k]) R[k].style.height = `${hl[k]}px`;
+  });
+}
+
+// Каждый блок markdown встаёт в левую колонку напротив первой строки своего исходника
+function renderDoc(f: AnalysisFile, el: HTMLElement) {
+  const sides = el.querySelectorAll('.d2h-file-side-diff');
+  if (sides.length < 2) return;
+  const L = [...sides[0].querySelectorAll('tbody tr')];
+  const R = [...sides[1].querySelectorAll('tbody tr')];
+  if (L.length !== R.length) return;
+  const rowOf = new Map<number, number>();
+  R.forEach((tr, k) => {
+    const n = lineNum(tr);
+    if (n !== null) rowOf.set(n, k);
+  });
+  for (const b of markup.blocks((f.lines || []).join('\n'))) {
+    const k = rowOf.get(b.start);
+    if (k === undefined) continue;
+    const tr = L[k] as HTMLTableRowElement;
+    tr.classList.add('doc-row');
+    tr.dataset.from = String(b.start);
+    tr.dataset.to = String(b.end);
+    if (tr.lastElementChild) tr.lastElementChild.innerHTML = `<div class="doc-cell">${b.html}</div>`;
+  }
+  const h = getHljs();
+  if (h) markup.highlight(sides[0], h);
+}
+
+function decorateMovesAndFresh(
+  f: AnalysisFile,
+  pairs: MovePair[],
+  el: HTMLElement,
+  onJump: (pairIndex: number, side: Side) => void,
+) {
+  const sides = el.querySelectorAll('.d2h-file-side-diff');
+  if (sides.length < 2) return;
+  const L = [...sides[0].querySelectorAll('tbody tr')];
+  const R = [...sides[1].querySelectorAll('tbody tr')];
+  const mo = new Set(f.moved_old || []);
+  const mn = new Set(f.moved_new || []);
+  const fr = new Set(f.fresh || []);
+  if (fr.size) {
+    for (const tr of R) {
+      const n = lineNum(tr);
+      if (n !== null && fr.has(n)) tr.querySelector('.d2h-code-side-linenumber')?.classList.add('fresh');
+    }
+  }
+  for (const tr of L) {
+    const n = lineNum(tr);
+    if (n !== null && mo.has(n) && tr.querySelector('.d2h-del')) {
+      tr.classList.add('mv');
+      (tr as HTMLElement).title = movedTitle(pairs, 'old', f.old, n);
+    }
+  }
+  for (const tr of R) {
+    const n = lineNum(tr);
+    if (n !== null && mn.has(n) && tr.querySelector('.d2h-ins')) {
+      tr.classList.add('mv');
+      (tr as HTMLElement).title = movedTitle(pairs, 'new', f.new, n);
+    }
+  }
+  pairs.forEach((p, k) => {
+    for (const side of ['old', 'new'] as const) {
+      const [path, start, end] = pairSide(p, side);
+      const sp = side === 'old' ? f.old : f.new;
+      if (sp !== path) continue;
+      const other: Side = side === 'old' ? 'new' : 'old';
+      const [opath, ostart, oend] = pairSide(p, other);
+      const [rows, others] = side === 'old' ? [L, R] : [R, L];
+      const idx = rows.findIndex(tr => {
+        const n = lineNum(tr);
+        return n !== null && n >= start && n <= end && tr.classList.contains('mv');
+      });
+      const lbl = `${side === 'old' ? '↳ в' : '↰ из'} ${opath}:${ostart}–${oend}`;
+      if (idx >= 0) {
+        const [realRow, ghostRow] = addRow(rows[idx], others[idx], 'mv-link', true);
+        const linkHtml = `<a href="#" data-jump="${k}" data-side="${other}">${esc(lbl)}</a>`;
+        const rb = realRow.querySelector('.cmt-body');
+        const gb = ghostRow.querySelector('.cmt-body');
+        if (rb) {
+          rb.innerHTML = linkHtml;
+          rb.querySelector('a')?.addEventListener('click', e => {
+            e.preventDefault();
+            onJump(k, other);
+          });
+        }
+        if (gb) gb.innerHTML = linkHtml;
+      }
+    }
+  });
+}
+
+const EXPAND_STEP = 20;
+
+function expandControls(f: AnalysisFile, el: HTMLElement, onBeforeExpand: () => void, onRedraw: () => void) {
+  const lines = f.lines || [];
+  const p = parsePatch(f.view || '');
+  if (!expandable({lines}, p)) return;
+  const sides = [...el.querySelectorAll('.d2h-file-side-diff tbody')];
+  const info = sides.map(tb => [...tb.querySelectorAll('tr')].filter(tr => tr.querySelector('td.d2h-info')));
+  if (info.some(rows => rows.length !== p.hunks.length)) return;
+  const tail = gap(p, lines.length, p.hunks.length);
+  if (tail[1] >= tail[0]) {
+    sides.forEach((tb, s) => {
+      tb.insertAdjacentHTML(
+        'beforeend',
+        '<tr><td class="d2h-code-side-linenumber d2h-info"></td>' +
+          '<td class="d2h-info"><div class="d2h-code-side-line"></div></td></tr>',
+      );
+      if (tb.lastElementChild) info[s].push(tb.lastElementChild as HTMLTableRowElement);
+    });
+  }
+  info[0].forEach((_, k) => {
+    const [from, to] = gap(p, lines.length, k);
+    const left = to - from + 1;
+    if (left <= 0) return;
+    const btn = (dir: 'up' | 'down', size: number, icon: string, title: string) =>
+      `<button data-dir="${dir}" data-size="${size}" title="${title}">${icon}</button>`;
+    const all = btn(k ? 'down' : 'up', left, '↕', `все ${left} стр.`);
+    const btns =
+      left <= 2 * EXPAND_STEP
+        ? [all]
+        : [
+            k ? btn('down', EXPAND_STEP, '↓', `${EXPAND_STEP} стр. ниже`) : '',
+            all,
+            k < p.hunks.length ? btn('up', EXPAND_STEP, '↑', `${EXPAND_STEP} стр. выше`) : '',
+          ].filter(Boolean);
+    for (const rows of info) {
+      const tr = rows[k];
+      const lineDiv = tr.querySelector<HTMLElement>('.d2h-code-side-line');
+      if (lineDiv) lineDiv.style.minHeight = `${btns.length * 20}px`;
+      const td = tr.querySelector<HTMLElement>('.d2h-code-side-linenumber');
+      if (!td) continue;
+      td.classList.add('expand');
+      td.innerHTML = btns.join('');
+      td.addEventListener('click', e => {
+        const b = (e.target as Element | null)?.closest('button') as HTMLButtonElement | null;
+        if (!b) return;
+        onBeforeExpand();
+        f.view = f.view || '';
+        const target = {view: f.view, lines};
+        expand(target, k, b.dataset.dir as 'up' | 'down', +(b.dataset.size || '0'));
+        f.view = target.view;
+        onRedraw();
+      });
+    }
+  });
+}
+
+export function drawDiff(
+  file: AnalysisFile,
+  data: Pick<PageData, 'pairs' | 'live'>,
+  el: HTMLElement,
+  threads: Thread[],
+  view: boolean,
+  actions: ThreadActions,
+  onBeforeExpand: () => void,
+  onRedraw: () => void,
+  onJump: (pairIndex: number, side: Side) => void,
+): LostThread[] {
+  cleanupCommentRows(el);
+  el.innerHTML = '';
+  if (!file.patch?.includes('@@')) {
+    el.innerHTML = `<div class="file-cmts muted">${file.binary ? 'бинарный файл' : 'текст не изменился'}</div>`;
+    return [];
+  }
+  file.view = file.view || file.patch;
+  const ui = new Diff2HtmlUI(el, file.view.replaceAll('\r', '␍'), {
+    outputFormat: 'side-by-side',
+    drawFileList: false,
+    matching: 'lines',
+    diffStyle: 'word',
+    highlight: true,
+    colorScheme: 'auto',
+    fileContentToggle: false,
+    stickyFileHeaders: false,
+  });
+  ui.draw();
+  ui.highlightCode();
+  if (isDoc(file, data)) renderDoc(file, el);
+  decorateMovesAndFresh(file, data.pairs, el, onJump);
+  expandControls(file, el, onBeforeExpand, onRedraw);
+  const lost = syncThreadsInDiff(el, threads, view, actions);
+  alignRows(el);
+  if (file.truncated) {
+    el.insertAdjacentHTML(
+      'beforeend',
+      `<div class="file-cmts muted">Показано не всё: ещё ${file.truncated.hunks} ханков, ${file.truncated.lines} строк патча — ` +
+        'файл сгенерирован, остальное смотрите в git diff</div>',
+    );
+  }
+  return lost;
+}
+
+export function flash(el: Element) {
+  const cls = el.tagName === 'TR' ? 'jump' : 'flash';
+  el.classList.add(cls);
+  setTimeout(() => el.classList.remove(cls), 1500);
+}
+
+function flashRows(rows: Element[]) {
+  if (!rows.length) return;
+  rows[0].scrollIntoView({block: 'center'});
+  for (const tr of rows) tr.classList.add('jump');
+  setTimeout(() => {
+    for (const tr of rows) tr.classList.remove('jump');
+  }, 1500);
+}
+
+export function jumpToMoveRows(detailsEl: Element, start: number, end: number, side: Side): boolean {
+  const pane = detailsEl.querySelectorAll('.d2h-file-side-diff')[side === 'old' ? 0 : 1];
+  const rows = pane
+    ? [...pane.querySelectorAll('tbody tr')].filter(tr => {
+        const n = lineNum(tr);
+        return n !== null && n >= start && n <= end && tr.classList.contains('mv');
+      })
+    : [];
+  if (!rows.length) return false;
+  flashRows(rows);
+  return true;
+}
+
+export function showMatch(detailsEl: Element, n: number, patch: string) {
+  const t = lineTargets(patch)[n] || {kind: 'head' as const};
+  const panes = [...detailsEl.querySelectorAll('.d2h-file-side-diff')].map(p => [...p.querySelectorAll('tbody tr')]);
+  let k = -1;
+  if (panes.length === 2 && panes[0].length === panes[1].length) {
+    const rows = panes[t.kind === 'old' ? 0 : 1];
+    if (t.kind === 'hunk') k = rows.indexOf(rows.filter(tr => tr.querySelector('.d2h-info'))[t.hunk]);
+    else if (t.kind !== 'head') k = rows.findIndex(tr => lineNum(tr) === t.n);
+  }
+  if (k < 0) {
+    detailsEl.scrollIntoView({block: 'start'});
+    const sum = detailsEl.querySelector('summary');
+    if (sum) flash(sum);
+    return;
+  }
+  flashRows(panes.map(rows => rows[k]));
+}
+
+const CAN_FIND = typeof document !== 'undefined' && 'onbeforematch' in document.body;
+let copiesQueued = false;
+
+function addFindCopy(d: HTMLElement, patch: string | undefined) {
+  d.dataset.copy = '1';
+  if (!patch?.includes('@@')) return;
+  const box = document.createElement('div');
+  box.className = 'find-copy';
+  const rows = document.createDocumentFragment();
+  patch.split('\n').forEach((text, n) => {
+    if (!text) return;
+    const row = document.createElement('div');
+    (row as unknown as {hidden: boolean | string}).hidden = 'until-found';
+    row.dataset.line = String(n);
+    row.textContent = text;
+    rows.appendChild(row);
+  });
+  box.appendChild(rows);
+  d.appendChild(box);
+}
+
+export function queueFindCopies(getPatch: (index: number) => string | undefined) {
+  if (!CAN_FIND || copiesQueued) return;
+  copiesQueued = true;
+  const idle = window.requestIdleCallback || (fn => setTimeout(fn, 50));
+  const step = () => {
+    const d = document.querySelector<HTMLElement>('details.file:not([data-drawn]):not([data-copy])');
+    if (!d) {
+      copiesQueued = false;
+      return;
+    }
+    const idx = +d.id.slice(1);
+    addFindCopy(d, getPatch(idx));
+    idle(step);
+  };
+  idle(step);
+}

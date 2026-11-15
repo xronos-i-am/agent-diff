@@ -37,22 +37,22 @@ class Setup(unittest.TestCase):
             return f.read()
 
     def test_project_copy_of_each_sample(self):
-        for name, sample, dest in (
-            ("copy-rules", SAMPLE, "docs/agents/agent-diff-rules.md"),
-            ("copy-read-rules", READ_SAMPLE, "docs/agents/agent-diff-read-rules.md"),
-            ("copy-review-rules", REVIEW_SAMPLE, "docs/agents/agent-diff-review-rules.md"),
+        for skill, sample, dest in (
+            ("agent-diff", SAMPLE, "docs/agents/agent-diff-rules.md"),
+            ("agent-diff-read", READ_SAMPLE, "docs/agents/agent-diff-read-rules.md"),
+            ("agent-diff-review", REVIEW_SAMPLE, "docs/agents/agent-diff-review-rules.md"),
         ):
-            out = self.run_setup(name, "--to", "project")
+            out = self.run_setup("copy-rules", "--from", skill, "--to", "project")
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertEqual(self.read(os.path.join(self.repo, dest)), self.read(sample))
 
     def test_personal_copy(self):
-        for name, sample, dest in (
-            ("copy-rules", SAMPLE, "agent-diff/rules.md"),
-            ("copy-read-rules", READ_SAMPLE, "agent-diff-read/rules.md"),
-            ("copy-review-rules", REVIEW_SAMPLE, "agent-diff-review/rules.md"),
+        for skill, sample, dest in (
+            ("agent-diff", SAMPLE, "agent-diff/rules.md"),
+            ("agent-diff-read", READ_SAMPLE, "agent-diff-read/rules.md"),
+            ("agent-diff-review", REVIEW_SAMPLE, "agent-diff-review/rules.md"),
         ):
-            out = self.run_setup(name, "--to", "personal")
+            out = self.run_setup("copy-rules", f"--from={skill}", "--to=personal")
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertEqual(self.read(os.path.join(self.tmp, "config", dest)), self.read(sample))
 
@@ -61,18 +61,18 @@ class Setup(unittest.TestCase):
         os.makedirs(os.path.dirname(dest))
         with open(dest, "w", encoding="utf-8") as f:
             f.write("- моё правило\n")
-        out = self.run_setup("copy-rules", "--to", "project")
+        out = self.run_setup("copy-rules", "--from", "agent-diff", "--to", "project")
         self.assertEqual(out.returncode, 2)
         self.assertIn("-- моё правило", out.stdout)
         self.assertNotIn("--replace", out.stdout)
         self.assertEqual(self.read(dest), "- моё правило\n")
-        out = self.run_setup("copy-rules", "--to", "project", "--replace")
+        out = self.run_setup("copy-rules", "--from", "agent-diff", "--to", "project", "--replace")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(self.read(dest), self.read(SAMPLE))
 
     def test_identical_copy_is_left_alone(self):
-        self.run_setup("copy-rules", "--to", "project")
-        out = self.run_setup("copy-rules", "--to", "project")
+        self.run_setup("copy-rules", "--from", "agent-diff", "--to", "project")
+        out = self.run_setup("copy-rules", "--from", "agent-diff", "--to", "project")
         self.assertEqual(out.returncode, 0)
         self.assertIn("уже совпадает", out.stdout)
 
@@ -83,8 +83,15 @@ class Setup(unittest.TestCase):
             self.assertRegex(out.stdout, rf"(есть|нет ) {name} — ")
         self.assertIn("не будут отображаться измененными", out.stdout)
 
-    def test_copy_needs_target(self):
-        self.assertEqual(self.run_setup("copy-rules").returncode, 2)
+    def test_copy_needs_source_and_target(self):
+        for args in (
+            ("copy-rules",),
+            ("copy-rules", "--from", "agent-diff"),
+            ("copy-rules", "--to", "project"),
+            ("copy-read-rules", "--to", "project"),
+            ("copy-review-rules", "--to", "project"),
+        ):
+            self.assertEqual(self.run_setup(*args).returncode, 2, args)
 
 
 if __name__ == "__main__":

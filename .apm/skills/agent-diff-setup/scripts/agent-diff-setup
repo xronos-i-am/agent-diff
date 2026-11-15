@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Копирует образец правил подачи аннотации и ревью из assets скиллов agent-diff, agent-diff-read и agent-diff-review.
 
-  agent-diff-setup copy-rules --to project|personal [--replace]
-  agent-diff-setup copy-read-rules --to project|personal [--replace]
-  agent-diff-setup copy-review-rules --to project|personal [--replace]
+  agent-diff-setup copy-rules --from agent-diff|agent-diff-read|agent-diff-review --to project|personal [--replace]
   agent-diff-setup tools
 
 project — docs/agents/ репозитория, в котором запущена команда; personal — ${XDG_CONFIG_HOME:-~/.config}/.
@@ -24,11 +22,7 @@ except ImportError:
     sys.exit("agent-diff-setup: нет скилла agent-diff рядом: поставьте пакет agent-diff целиком")
 
 DIFFERS = 2
-SAMPLES = {
-    "copy-rules": rules.CHANGES,
-    "copy-read-rules": rules.READING,
-    "copy-review-rules": rules.REVIEW,
-}
+SAMPLES = {k.skill: k for k in (rules.CHANGES, rules.READING, rules.REVIEW)}
 # Необязательные утилиты: что даёт каждая, когда она есть
 TOOLS = (
     ("difft", "difftastic: файлы, где поменялось только форматирование, не будут отображаться измененными"),
@@ -44,15 +38,18 @@ def tools():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("sample", choices=(*SAMPLES, "tools"))
+    ap.add_argument("command", choices=("copy-rules", "tools"))
+    ap.add_argument("--from", dest="skill", choices=tuple(SAMPLES))
     ap.add_argument("--to", choices=("project", "personal"))
     ap.add_argument("--replace", action="store_true", help="заменить существующую копию")
     args = ap.parse_args()
-    if args.sample == "tools":
+    if args.command == "tools":
         return tools()
+    if not args.skill:
+        ap.error(f"--from обязателен: {', '.join(SAMPLES)}")
     if not args.to:
         ap.error("--to обязателен: project или personal")
-    k = SAMPLES[args.sample]
+    k = SAMPLES[args.skill]
     if not os.path.isfile(k.sample):
         sys.exit(f"agent-diff-setup: {rules.missing_sample(k)}")
     if args.to == "project":

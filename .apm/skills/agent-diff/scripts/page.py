@@ -16,14 +16,10 @@ from analysis import file_key
 from patch import side_lines, trim
 
 PAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "assets", "page.html")
-# Код страницы лежит отдельными файлами, чтобы его видели линтеры, и встаёт в шаблон вместо заглушки
+# Код страницы собирается из frontend/ и встаёт в шаблон вместо заглушки
 EMBEDDED = {
     name: os.path.join(os.path.dirname(PAGE), file)
     for name, file in (
-        ("HUNKS", "hunks.js"),
-        ("TALK", "talk.js"),
-        ("MARKUP", "markup.js"),
-        ("TOC", "toc.js"),
         ("PAGE_JS", "page.js"),
         ("PAGE_CSS", "page.css"),
     )

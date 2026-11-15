@@ -1,0 +1,17 @@
+{
+  "name": "agent-diff-frontend",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "daisyui": "^5.8.0",
+    "esbuild": "^0.28.2",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@floating-ui/dom": "^1.8.0",
+    "markdown-it": "^15.0.3",
+    "preact": "^11.2.0"
+  }
+}

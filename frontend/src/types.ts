@@ -1,0 +1,109 @@
+export type Side = 'old' | 'new';
+
+export type CategoryKey = 'renamed' | 'nocontent' | 'deleted' | 'binary' | 'generated' | 'read';
+
+export type DiscussionStatus = 'open' | 'resolved';
+
+export type ReplyState = 'sending' | 'late' | 'ok' | 'fail';
+
+export interface AnalysisFile {
+  status?: string;
+  old: string | null;
+  new: string | null;
+  category?: CategoryKey | string;
+  add?: number;
+  del?: number;
+  moved_add?: number;
+  moved_del?: number;
+  moved_old?: number[];
+  moved_new?: number[];
+  fresh?: number[];
+  sim?: number;
+  detail?: string;
+  binary?: boolean;
+  patch?: string;
+  view?: string;
+  lines?: string[];
+  key?: string;
+  open?: boolean;
+  truncated?: {
+    hunks: number;
+    lines: number;
+  };
+}
+
+export interface GroupFile {
+  file: number;
+  role?: string;
+  note?: string;
+}
+
+export interface AnnotationGroup {
+  title?: string;
+  description?: string;
+  theme?: string;
+  files?: GroupFile[];
+}
+
+export interface AnnotationData {
+  summary: string;
+  groups: AnnotationGroup[];
+}
+
+export interface MovePair {
+  from: string;
+  from_start: number;
+  from_end: number;
+  to: string;
+  to_start: number;
+  to_end: number;
+}
+
+export interface Anchor {
+  path: string | null;
+  side: Side | null;
+  start: number | null;
+  end: number | null;
+  lost?: boolean;
+}
+
+export interface DiscussionReply {
+  author: 'human' | 'agent';
+  text: string;
+  note?: number;
+  client_id?: string;
+  state?: ReplyState;
+}
+
+export interface ServerDiscussion {
+  id?: string;
+  author: 'human' | 'agent';
+  origin: string;
+  anchor?: Anchor;
+  code?: string;
+  text?: string;
+  client_id?: string;
+  state?: ReplyState;
+  status?: DiscussionStatus;
+  replies?: DiscussionReply[];
+}
+
+export interface PageData {
+  title: string;
+  repo: string;
+  old: string;
+  head: string;
+  range?: string;
+  analyzed?: string;
+  rules?: string | null;
+  version: number;
+  exported?: boolean;
+  live?: {doc?: unknown} | null;
+  delivered?: number;
+  files: AnalysisFile[];
+  ann: AnnotationData;
+  pairs: MovePair[];
+  discussions?: ServerDiscussion[];
+  replies?: Array<{id: number; text: string}>;
+  env?: Array<{problem: string; impact: string}>;
+}

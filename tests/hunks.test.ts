@@ -1,25 +1,18 @@
 // Логика ханков страницы: раскрытие скрытых строк на патче из настоящего вида — два ханка, сдвиг
 // на строку между сторонами, по промежутку сверху, между ханками и снизу.
-const assert = require('node:assert/strict');
-const {test} = require('node:test');
-const {
-  expand,
-  expandable,
-  gap,
-  lineTargets,
-  parsePatch,
-  printPatch,
-} = require('../.apm/skills/agent-diff/assets/hunks.js');
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {expand, expandable, gap, lineTargets, parsePatch, printPatch} from '../frontend/src/hunks.ts';
 
 const HEAD = ['diff --git a/f b/f', '--- a/f', '+++ b/f'];
 const FIRST = [' L3', '-old', '+L4', '+L5', ' L6'];
 const SECOND = [' L9', '-old', '+L10', ' L11'];
-const patch = (...rows) => `${[...HEAD, ...rows].join('\n')}\n`;
+const patch = (...rows: string[]) => `${[...HEAD, ...rows].join('\n')}\n`;
 const PATCH = patch('@@ -3,3 +3,4 @@ top', ...FIRST, '@@ -8,3 +9,3 @@', ...SECOND);
 const LINES = Array.from({length: 13}, (_, i) => `L${i + 1}`);
 const file = () => ({view: PATCH, lines: LINES});
 
-function expanded(...steps) {
+function expanded(...steps: Array<[number, 'up' | 'down', number]>) {
   const f = file();
   for (const [k, dir, size] of steps) expand(f, k, dir, size);
   return f.view;
@@ -93,7 +86,7 @@ test('размер больше промежутка раскрывает тол
 const MERGED = ['@@ -3,8 +3,9 @@ top', ...FIRST, ' L7', ' L8', ...SECOND];
 
 test('промежуток между ханками целиком склеивает их', () => {
-  for (const dir of ['up', 'down']) assert.equal(expanded([1, dir, 2]), patch(...MERGED));
+  for (const dir of ['up', 'down'] as const) assert.equal(expanded([1, dir, 2]), patch(...MERGED));
 });
 
 test('раскрытие подряд с разных концов закрывает промежуток и склеивает ханки', () => {
@@ -114,16 +107,16 @@ test('раскрывается файл с одной парой версий и
 
 test('не раскрывается новый файл', () => {
   const view = patch('@@ -0,0 +1,2 @@', '+a', '+b');
-  assert.ok(!expandable({view, lines: ['a', 'b']}, parsePatch(view)));
+  assert.ok(!expandable({lines: ['a', 'b']}, parsePatch(view)));
 });
 
 test('не раскрывается удалённый файл', () => {
   const view = patch('@@ -1,2 +0,0 @@', '-a', '-b');
-  assert.ok(!expandable({view, lines: []}, parsePatch(view)));
+  assert.ok(!expandable({lines: []}, parsePatch(view)));
 });
 
 test('не раскрывается патч без строк новой версии', () => {
-  assert.ok(!expandable({view: PATCH, lines: []}, parsePatch(PATCH)));
+  assert.ok(!expandable({lines: []}, parsePatch(PATCH)));
 });
 
 test('не раскрывается сабмодуль: у ссылки на чужой коммит нет строк новой версии', () => {
@@ -137,7 +130,7 @@ test('не раскрывается сабмодуль: у ссылки на ч�
     `+Subproject commit ${'2'.repeat(40)}`,
     '',
   ].join('\n');
-  assert.ok(!expandable({view, lines: []}, parsePatch(view)));
+  assert.ok(!expandable({lines: []}, parsePatch(view)));
 });
 
 test('не раскрывается смена типа файла: git пишет её двумя diff --git', () => {
@@ -158,7 +151,7 @@ test('не раскрывается смена типа файла: git пише
     '\\ No newline at end of file',
     '',
   ].join('\n');
-  assert.ok(!expandable({view, lines: ['x']}, parsePatch(view)));
+  assert.ok(!expandable({lines: ['x']}, parsePatch(view)));
 });
 
 test('не раскрывается смена типа пустого файла: первый diff --git без ханков', () => {
@@ -173,11 +166,11 @@ test('не раскрывается смена типа пустого файл�
     '+x',
     '',
   ].join('\n');
-  assert.ok(!expandable({view, lines: ['x']}, parsePatch(view)));
+  assert.ok(!expandable({lines: ['x']}, parsePatch(view)));
 });
 
 test('lineTargets: каждая строка патча ведёт к шапке, ханку или строке файла', () => {
-  const patch = [
+  const p = [
     'diff --git a/x b/x',
     '--- a/x',
     '+++ b/x',
@@ -191,7 +184,7 @@ test('lineTargets: каждая строка патча ведёт к шапке
     '-a',
     '',
   ].join('\n');
-  const t = lineTargets(patch);
+  const t = lineTargets(p);
   assert.deepEqual(t[0], {kind: 'head'});
   assert.deepEqual(t[3], {kind: 'hunk', hunk: 0});
   assert.deepEqual(t[4], {kind: 'new', n: 3, hunk: 0});

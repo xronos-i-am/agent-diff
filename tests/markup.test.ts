@@ -1,10 +1,9 @@
 // Markdown комментариев и ответов: что рендерится, что нет и чем кончается ошибка рендера.
-const assert = require('node:assert/strict');
-const {test} = require('node:test');
-const markdownit = require('./vendor/markdown-it.min.js');
-const {createMarkup} = require('../.apm/skills/agent-diff/assets/markup.js');
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {createMarkup, type HljsCodeElement} from '../frontend/src/markup.ts';
 
-const {render, highlight, blocks} = createMarkup(markdownit);
+const {render, highlight, blocks} = createMarkup();
 
 test('блок кода несёт язык в классе, код внутри экранирован', () => {
   const html = render('```python\nprint("<b>")\n```');
@@ -24,12 +23,12 @@ test('списки, таблицы, выделение, цитаты и заго
 
 test('одиночный перевод строки — <br>, пустая строка — абзац', () => {
   assert.match(render('a\nb'), /a<br>\nb/);
-  assert.equal(render('a\n\nb').match(/<p>/g).length, 2);
+  assert.equal(render('a\n\nb').match(/<p>/g)?.length, 2);
 });
 
 test('голые URL становятся ссылками с rel noopener noreferrer', () => {
   const html = render('см. https://example.com/x и [док](https://example.org)');
-  assert.equal(html.match(/<a [^>]*rel="noopener noreferrer"/g).length, 2);
+  assert.equal(html.match(/<a [^>]*rel="noopener noreferrer"/g)?.length, 2);
   assert.match(html, /href="https:\/\/example\.com\/x"/);
 });
 
@@ -66,12 +65,15 @@ test('ошибка рендера даёт экранированный текс
 });
 
 test('подсвечиваются только блоки с известным языком', () => {
-  const mk = className => ({className, attrs: {}, hasAttribute: () => false});
-  const blocks = [mk('language-js'), mk('language-nope'), mk('')];
-  const done = [];
-  const hljs = {getLanguage: l => (l === 'js' ? {} : undefined), highlightElement: el => done.push(el)};
-  highlight({querySelectorAll: () => blocks}, hljs);
-  assert.deepEqual(done, [blocks[0]]);
+  const mk = (className: string): HljsCodeElement => ({className});
+  const nodes = [mk('language-js'), mk('language-nope'), mk('')];
+  const done: HljsCodeElement[] = [];
+  const hljs = {
+    getLanguage: (l: string) => (l === 'js' ? {} : undefined),
+    highlightElement: (el: HljsCodeElement) => done.push(el),
+  };
+  highlight({querySelectorAll: () => nodes}, hljs);
+  assert.deepEqual(done, [nodes[0]]);
 });
 
 test('blocks: блок несёт строки исходника с 1 и свою разметку', () => {

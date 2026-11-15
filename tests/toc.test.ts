@@ -1,10 +1,11 @@
 // Оглавление файлов: порядок чтения и дерево без DOM
-const assert = require('node:assert/strict');
-const {test} = require('node:test');
-const toc = require('../.apm/skills/agent-diff/assets/toc.js');
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import type {TreeNode} from '../frontend/src/toc.ts';
+import * as toc from '../frontend/src/toc.ts';
 
 const CATS = ['renamed', 'nocontent', 'deleted', 'binary', 'generated', 'read'];
-const file = (old, now, category = 'read') => ({old, new: now, category});
+const file = (old: string | null, now: string | null, category = 'read') => ({old, new: now, category});
 
 test('порядок чтения: группы с номером, потом непустые категории механики; файл из группы не повторяется', () => {
   const files = [
@@ -20,7 +21,7 @@ test('порядок чтения: группы с номером, потом н
   ];
   const sections = toc.reading(files, groups, CATS);
   assert.deepEqual(
-    sections.map(s => [s.kind, s.title, s.target, s.files]),
+    sections.map(s => [s.kind, s.kind === 'group' ? s.title : undefined, s.target, s.files]),
     [
       ['group', '1. Ядро', 'g0', [0, 4]],
       ['group', '2. Пусто', 'g1', []],
@@ -58,7 +59,11 @@ test('порядок чтения: у первой группы темы — з�
   ];
   const sections = toc.reading(files, groups, CATS);
   assert.deepEqual(
-    sections.map(s => [s.title, s.theme, s.nested]),
+    sections.map(s => [
+      s.kind === 'group' ? s.title : undefined,
+      s.kind === 'group' ? s.theme : undefined,
+      s.kind === 'group' ? s.nested : undefined,
+    ]),
     [
       ['1.1. Ядро', '1. Разбор', true],
       ['1.2. Тесты', '', true],
@@ -66,7 +71,8 @@ test('порядок чтения: у первой группы темы — з�
   );
 });
 
-const shape = nodes =>
+type ShapeNode = string | {dir: string; path: string; children: ShapeNode[]};
+const shape = (nodes: TreeNode[]): ShapeNode[] =>
   nodes.map(n => (n.type === 'dir' ? {dir: n.name, path: n.path, children: shape(n.children)} : n.label));
 
 test('дерево: цепочка каталогов склеена, каталоги раньше файлов, всё по алфавиту', () => {
@@ -102,7 +108,7 @@ test('переименованный файл стоит один раз по н
     {dir: 'src', path: 'src/', children: ['lib/m.ts → m.ts', 'old.ts → new.ts']},
   ]);
   const all = JSON.stringify(nodes).match(/"file":\d+/g);
-  assert.equal(all.length, 3);
+  assert.equal(all?.length, 3);
 });
 
 test('дерево: порядок без учёта регистра, каталоги — по склеенному имени', () => {

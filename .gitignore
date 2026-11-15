@@ -8,3 +8,4 @@ apm.lock.yaml
 # worktree задач /task
 .worktrees/
 .venv/
+frontend/node_modules/

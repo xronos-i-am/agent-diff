@@ -9,6 +9,9 @@ pre-commit:
       stage_fixed: true
       run: ruff check --fix --force-exclude {staged_files} && ruff format --force-exclude {staged_files}
     - name: biome
-      glob: "*.{js,css}"
+      glob: ["*.{ts,tsx,css}", "frontend/*.json"]
       stage_fixed: true
       run: biome check --write --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+    - name: tsc
+      glob: ["*.ts", "*.tsx", "frontend/tsconfig.json"]
+      run: pnpm --dir frontend exec tsc --noEmit

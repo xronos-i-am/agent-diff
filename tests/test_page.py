@@ -51,9 +51,7 @@ class BuildPage(unittest.TestCase):
 
     def test_data_keeps_placeholder_text(self):
         """Дифф самой страницы несёт заглушки в данных: замена их не трогает."""
-        patch = "".join(
-            f"+{p}\n" for p in ("__HUNKS__", "__TALK__", "__PAGE_JS__", "__PAGE_CSS__", "__TITLE__", "__DATA__")
-        )
+        patch = "".join(f"+{p}\n" for p in ("__PAGE_JS__", "__PAGE_CSS__", "__TITLE__", "__DATA__"))
         html = self.build(patch)
         data = json.loads(
             re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.DOTALL).group(1)
@@ -71,7 +69,8 @@ class BuildPage(unittest.TestCase):
 
 class Categories(unittest.TestCase):
     def test_page_titles_every_category(self):
-        table = re.search(r"const CATEGORY = \{(.*?)\};", asset("page.js"), re.DOTALL).group(1)
+        with open(os.path.join(os.path.dirname(__file__), "..", "frontend", "src", "page.ts")) as f:
+            table = re.search(r"const CATEGORY\b[^=]*=\s*\{(.*?)\};", f.read(), re.DOTALL).group(1)
         self.assertEqual(sorted(re.findall(r"(\w+): '", table)), sorted(mechanics.CATEGORIES))
 
     def test_classify_refuses_unknown_category(self):

@@ -163,7 +163,7 @@ export function DiffIsland({
         <div class="diff-lost">
           {lostThreads.map(item => (
             <div key={item.thread.key}>
-              <div class="muted sent-file-where">{item.label}</div>
+              <div class="text-base-content/60 mt-1 text-sm">{item.label}</div>
               <ThreadBox thread={item.thread} view={view} actions={actions} />
             </div>
           ))}

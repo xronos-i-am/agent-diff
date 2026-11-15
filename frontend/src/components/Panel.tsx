@@ -22,6 +22,14 @@ export interface PanelProps {
   onOpenDiscussion: (key: number) => void;
 }
 
+const PITEM_BASE =
+  'pitem block w-full text-left border-0 border-l-[3px] py-1 pr-3 text-sm leading-snug cursor-pointer hover:bg-base-200';
+const EMPTY_CLS = 'p-3 text-sm text-base-content/60';
+
+function pitemCls(active: boolean, extra = ''): string {
+  return `${PITEM_BASE} ${extra}${active ? 'border-l-primary bg-[var(--sent)]' : 'border-l-transparent bg-transparent'}`;
+}
+
 function TocFileButton({
   fileIndex,
   file,
@@ -42,13 +50,13 @@ function TocFileButton({
   return (
     <button
       type="button"
-      class={`pitem tfile${cur ? ' cur' : ''}`}
+      class={pitemCls(cur)}
       data-file={fileIndex}
       title={full}
       style={{paddingLeft: `${12 + depth * 14}px`}}
       onClick={() => onOpenToc(null, fileIndex)}
     >
-      <span class="tpath">
+      <span class="tpath block min-w-0 font-mono">
         <bdi>{text}</bdi>
       </span>
     </button>
@@ -81,23 +89,23 @@ function PanelThreadItem({
   return (
     <button
       type="button"
-      class={`pitem${thread.resolved ? ' pres' : ''}${isCurrent ? ' cur' : ''}`}
+      class={pitemCls(isCurrent, `pl-[26px] ${thread.resolved ? 'opacity-55 ' : ''}`)}
       data-key={thread.key}
       onClick={() => onOpen(thread.key)}
     >
-      <span class="pl1">
+      <span class="flex gap-1.5 items-baseline">
         <span>{thread.author === 'agent' ? '🤖' : '👤'}</span>
-        {whereText && <span class="pwhere">{whereText}</span>}
-        <span class="ptext">{thread.text}</span>
+        {whereText && <span class="flex-none font-mono text-base-content/60">{whereText}</span>}
+        <span class="flex-1 min-w-0 truncate">{thread.text}</span>
         {thread.failed ? (
-          <span class="st bad" title="не отправлено">
+          <span class="inline-block w-4 text-center font-bold text-error cursor-help" title="не отправлено">
             ✗
           </span>
         ) : thread.waiting && !view ? (
           <span title="ждёт ответа">⏳</span>
         ) : null}
       </span>
-      {meta && <span class="pmeta">{meta}</span>}
+      {meta && <span class="block pl-[1.7em] text-[13px] text-base-content/60">{meta}</span>}
     </button>
   );
 }
@@ -140,15 +148,15 @@ function TreeNodes({
           <div key={`d-${n.path}`}>
             <button
               type="button"
-              class="tdir"
+              class="tdir flex gap-1 w-full text-left border-0 bg-transparent py-[3px] px-3 text-sm leading-snug cursor-pointer hover:bg-base-200"
               data-dir={n.path}
               aria-expanded={!shut}
               title={n.path}
               style={{paddingLeft: `${12 + depth * 14}px`}}
               onClick={() => onToggleDir(n.path)}
             >
-              <span class="tarrow">{shut ? '▸' : '▾'}</span>
-              <span class="tpath">
+              <span class="flex-none w-4 text-base-content/60">{shut ? '▸' : '▾'}</span>
+              <span class="tpath block min-w-0 font-mono">
                 <bdi>{n.name}/</bdi>
               </span>
             </button>
@@ -211,11 +219,16 @@ export function Panel({
   const treeNodes = tab === 'tree' && data.files.length ? fileToc.tree(data.files) : [];
 
   return (
-    <aside id="panel" hidden={!open} aria-label={TAB_LABELS[tab]}>
-      <div class="ptabs" role="tablist">
+    <aside
+      id="panel"
+      class="fixed left-0 top-[var(--bar-h,48px)] bottom-0 w-[min(360px,90vw)] flex flex-col bg-base-100 border-r border-base-content/15 z-[15] shadow-xl"
+      hidden={!open}
+      aria-label={TAB_LABELS[tab]}
+    >
+      <div class="tabs tabs-border tabs-sm items-center gap-1 px-2 pt-1 border-b border-base-content/15" role="tablist">
         <button
           type="button"
-          class="ptab"
+          class={`tab${tab === 'talk' ? ' tab-active font-semibold' : ''}`}
           role="tab"
           data-tab="talk"
           aria-selected={tab === 'talk'}
@@ -227,7 +240,7 @@ export function Panel({
         </button>
         <button
           type="button"
-          class="ptab"
+          class={`tab${tab === 'order' ? ' tab-active font-semibold' : ''}`}
           role="tab"
           data-tab="order"
           aria-selected={tab === 'order'}
@@ -239,7 +252,7 @@ export function Panel({
         </button>
         <button
           type="button"
-          class="ptab"
+          class={`tab${tab === 'tree' ? ' tab-active font-semibold' : ''}`}
           role="tab"
           data-tab="tree"
           aria-selected={tab === 'tree'}
@@ -251,7 +264,7 @@ export function Panel({
         </button>
         <button
           type="button"
-          class="pclose"
+          class="btn btn-ghost btn-xs ml-auto"
           data-a="close-panel"
           title="Закрыть (Esc)"
           aria-label="закрыть панель"
@@ -260,14 +273,17 @@ export function Panel({
           ✕
         </button>
       </div>
-      <div class="plist" ref={listRef}>
+      <div class="flex-1 overflow-y-auto pb-3" ref={listRef}>
         {tab === 'talk' &&
           (groups.length ? (
             groups.map((g, gi) => {
               const title = groupTitle(g);
               return (
-                <section key={`${g.kind}-${g.file ?? gi}`} class="pgroup">
-                  <h4 title={title}>
+                <section key={`${g.kind}-${g.file ?? gi}`}>
+                  <h4
+                    class="tpath mx-3 mt-2.5 mb-0.5 font-mono font-semibold text-[13px] text-base-content/60"
+                    title={title}
+                  >
                     <bdi>{title}</bdi>
                   </h4>
                   {g.threads.map(t => (
@@ -284,7 +300,7 @@ export function Panel({
               );
             })
           ) : (
-            <div class="muted pempty">Обсуждений пока нет</div>
+            <div class={EMPTY_CLS}>Обсуждений пока нет</div>
           ))}
 
         {tab === 'order' &&
@@ -295,12 +311,12 @@ export function Panel({
               const nested = sec.kind === 'group' ? sec.nested : false;
               return (
                 <div key={sec.target}>
-                  {theme && <div class="ptheme">{theme}</div>}
-                  <section class={`pgroup${nested ? ' psub' : ''}`}>
-                    <h4>
+                  {theme && <div class="mx-3 mt-3 font-semibold text-[13px]">{theme}</div>}
+                  <section>
+                    <h4 class={`${nested ? 'ml-[26px]' : 'ml-3'} mr-3 mt-2.5 mb-0.5`}>
                       <button
                         type="button"
-                        class="thead"
+                        class="thead block w-full text-left font-mono font-semibold text-[13px] text-base-content/60 truncate cursor-pointer bg-transparent border-0 p-0 hover:text-base-content"
                         data-target={sec.target}
                         title={title}
                         onClick={() => onOpenToc(sec.target)}
@@ -324,7 +340,7 @@ export function Panel({
               );
             })
           ) : (
-            <div class="muted pempty">Файлов нет</div>
+            <div class={EMPTY_CLS}>Файлов нет</div>
           ))}
 
         {tab === 'tree' &&
@@ -339,7 +355,7 @@ export function Panel({
               onOpenToc={onOpenToc}
             />
           ) : (
-            <div class="muted pempty">Файлов нет</div>
+            <div class={EMPTY_CLS}>Файлов нет</div>
           ))}
       </div>
     </aside>

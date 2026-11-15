@@ -298,6 +298,8 @@ function expandControls(f: AnalysisFile, el: HTMLElement, onBeforeExpand: () => 
   });
 }
 
+const FILE_CMTS_CLS = 'file-cmts px-2.5 py-1.5 text-sm text-base-content/60';
+
 export function drawDiff(
   file: AnalysisFile,
   data: Pick<PageData, 'pairs' | 'live'>,
@@ -312,7 +314,7 @@ export function drawDiff(
   cleanupCommentRows(el);
   el.innerHTML = '';
   if (!file.patch?.includes('@@')) {
-    el.innerHTML = `<div class="file-cmts muted">${file.binary ? 'бинарный файл' : 'текст не изменился'}</div>`;
+    el.innerHTML = `<div class="${FILE_CMTS_CLS}">${file.binary ? 'бинарный файл' : 'текст не изменился'}</div>`;
     return [];
   }
   file.view = file.view || file.patch;
@@ -336,7 +338,7 @@ export function drawDiff(
   if (file.truncated) {
     el.insertAdjacentHTML(
       'beforeend',
-      `<div class="file-cmts muted">Показано не всё: ещё ${file.truncated.hunks} ханков, ${file.truncated.lines} строк патча — ` +
+      `<div class="${FILE_CMTS_CLS}">Показано не всё: ещё ${file.truncated.hunks} ханков, ${file.truncated.lines} строк патча — ` +
         'файл сгенерирован, остальное смотрите в git diff</div>',
     );
   }

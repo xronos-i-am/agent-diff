@@ -11,13 +11,17 @@ export function Markdown({text}: {text: unknown}) {
   return <div ref={ref} style={{minWidth: 0}} />;
 }
 
+export const CODE_CLS = 'font-mono text-sm bg-base-200 px-1 rounded border border-base-content/15';
+
 export function InlineCode({text}: {text: string}) {
   const parts = text.split(/(`[^`]+`)/g);
   return (
     <>
       {parts.map((part, idx) =>
         part.startsWith('`') && part.endsWith('`') && part.length >= 3 ? (
-          <code key={idx}>{part.slice(1, -1)}</code>
+          <code key={idx} class={CODE_CLS}>
+            {part.slice(1, -1)}
+          </code>
         ) : (
           part
         ),

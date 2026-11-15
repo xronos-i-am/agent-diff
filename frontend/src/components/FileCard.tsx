@@ -8,6 +8,8 @@ import {type DiffHandle, DiffIsland} from './DiffIsland.tsx';
 import {InlineCode} from './Markdown.tsx';
 import {type ThreadActions, ThreadBox} from './ThreadView.tsx';
 
+export const SCROLL_MT = 'scroll-mt-[calc(var(--bar-h,48px)+8px)]';
+
 export interface FileCardProps {
   index: number;
   file: AnalysisFile;
@@ -58,10 +60,17 @@ export function FileCard({
     copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
   };
 
+  const roleBadgeCls =
+    role === 'read'
+      ? 'badge badge-sm badge-outline badge-primary'
+      : role === 'differs'
+        ? 'badge badge-sm badge-outline badge-warning'
+        : 'badge badge-sm badge-outline text-base-content/60 border-base-content/20';
+
   return (
     <details
       ref={detailsRef}
-      class="file"
+      class={`file group border border-base-content/15 rounded-md my-2 ${SCROLL_MT}`}
       id={`f${index}`}
       data-path={path}
       open={open}
@@ -70,36 +79,42 @@ export function FileCard({
         if (nextOpen !== open) onToggleOpen(nextOpen);
       }}
     >
-      <summary>
-        <span class="path">{label(file)}</span>
+      <summary class="cursor-pointer px-2.5 py-1.5 bg-base-200 rounded-md group-open:rounded-b-none group-open:border-b group-open:border-base-content/15 flex gap-2.5 items-baseline flex-wrap">
+        <span class="font-mono font-semibold break-all">{label(file)}</span>
         <button
           type="button"
-          class="copy-path"
+          class="flex-none px-1 border-0 bg-transparent text-base-content hover:text-primary cursor-pointer leading-none"
           title="скопировать путь файла"
           aria-label="скопировать путь файла"
           onClick={handleCopy}
         >
           {copied ? '✓' : '📋'}
         </button>
-        <span class="stat">{stat(file)}</span>
-        {role && <span class={`badge ${role}`}>{ROLE_LABELS[role] || role}</span>}
+        <span class="font-mono text-sm text-base-content/60">{stat(file)}</span>
+        {role && <span class={roleBadgeCls}>{ROLE_LABELS[role] || role}</span>}
         {note && (
-          <span class="note">
+          <span class="text-base-content/60">
             <InlineCode text={note} />
           </span>
         )}
         <label
-          class="viewed-box"
+          class="viewed-box ml-auto text-sm text-base-content/60 inline-flex items-center gap-1.5 cursor-pointer"
           onClick={e => e.stopPropagation()}
           onKeyDown={e => {
             if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
           }}
         >
-          <input type="checkbox" checked={!open} onChange={e => onToggleOpen(!e.currentTarget.checked)} /> просмотрен
+          <input
+            type="checkbox"
+            class="checkbox checkbox-xs"
+            checked={!open}
+            onChange={e => onToggleOpen(!e.currentTarget.checked)}
+          />{' '}
+          просмотрен
         </label>
       </summary>
       {headerThreads.length > 0 && (
-        <div class="file-cmts">
+        <div class="file-cmts px-2.5 py-1.5">
           {headerThreads.map(t => (
             <ThreadBox key={t.key} thread={t} view={view} actions={actions} />
           ))}

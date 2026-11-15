@@ -174,9 +174,10 @@ export function AskPopover({
       <button
         type="button"
         id="ask-btn"
+        class="btn btn-sm btn-primary shadow-md absolute z-30"
         ref={btnRef}
         disabled={Boolean(agentOff)}
-        style={{display: buttonVisible && !askOpen ? 'block' : 'none'}}
+        style={{display: buttonVisible && !askOpen ? 'inline-flex' : 'none'}}
         onClick={onOpenFromButton}
       >
         💬 агенту
@@ -185,6 +186,7 @@ export function AskPopover({
         id="ask"
         role="dialog"
         aria-label="Комментарий к фрагменту"
+        class="card bg-base-100 border border-base-content/20 rounded-lg p-2.5 shadow-xl absolute z-[31] w-[min(560px,calc(100vw-32px))]"
         ref={askRef}
         style={{display: askOpen ? 'block' : 'none'}}
         onKeyDown={e => {
@@ -197,17 +199,25 @@ export function AskPopover({
           }
         }}
       >
-        <div class="where">{title}</div>
-        <pre>{code}</pre>
-        <textarea ref={taRef} placeholder="Комментарий к фрагменту" />
-        <div class="actions">
-          <button type="button" data-a="send" disabled={Boolean(agentOff)} onClick={submit}>
+        <div class="where font-mono text-sm text-base-content/60 mb-1.5">{title}</div>
+        <pre class="max-h-40 overflow-auto mb-2 text-sm bg-base-200 border border-base-content/15 rounded-md p-1.5">
+          {code}
+        </pre>
+        <textarea ref={taRef} class="textarea w-full min-h-[70px] text-sm" placeholder="Комментарий к фрагменту" />
+        <div class="flex gap-2 items-center mt-1.5">
+          <button
+            type="button"
+            class="btn btn-sm btn-primary"
+            data-a="send"
+            disabled={Boolean(agentOff)}
+            onClick={submit}
+          >
             Отправить агенту
           </button>
-          <button type="button" data-a="cancel" onClick={onCancel}>
+          <button type="button" class="btn btn-sm btn-ghost" data-a="cancel" onClick={onCancel}>
             Отмена
           </button>
-          <span class="hint">Ctrl+Enter — отправить, Esc — отмена</span>
+          <span class="ml-auto text-xs text-base-content/60">Ctrl+Enter — отправить, Esc — отмена</span>
         </div>
       </div>
     </>

@@ -19,8 +19,8 @@ import * as fileToc from '../toc.ts';
 import type {CategoryKey, DiscussionStatus, PageData, Side} from '../types.ts';
 import {AskPopover, type PickedSelection, pickSelection, selectionReference} from './AskPopover.tsx';
 import type {DiffHandle} from './DiffIsland.tsx';
-import {FileCard} from './FileCard.tsx';
-import {Markdown} from './Markdown.tsx';
+import {FileCard, SCROLL_MT} from './FileCard.tsx';
+import {CODE_CLS, Markdown} from './Markdown.tsx';
 import {Panel} from './Panel.tsx';
 import {type ThreadActions, ThreadBox} from './ThreadView.tsx';
 import {Toast} from './Toast.tsx';
@@ -28,28 +28,41 @@ import {type ReaskState, setBarHeight, Toolbar} from './Toolbar.tsx';
 
 const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
 const wide = () => matchMedia('(min-width: 1280px)').matches;
+const BOX_CLS = 'bg-base-200 border border-base-content/15 rounded-md px-3 py-2 my-3';
+const SECTION_H2 = 'text-[19px] font-bold mt-8 mb-1 pt-2 border-t border-base-content/15';
 
 type WindowWithContract = Window & {
   D?: PageData;
   rebuild?: (data: PageData) => void;
 };
 
+function ReadingLink({index, title, count}: {index: number; title: string; count: number}) {
+  return (
+    <>
+      <a href={`#g${index}`} class="text-primary hover:underline">
+        {title}
+      </a>{' '}
+      <span class="text-base-content/60">({count})</span>
+    </>
+  );
+}
+
 function ReadingOrder({groups, hasMech}: {groups: PageData['ann']['groups']; hasMech: boolean}) {
   const entries = buildReadingList(groups);
   return (
-    <ol>
+    <ol class="list-decimal pl-5 m-0">
       {entries.map((entry, idx) =>
         entry.kind === 'item' ? (
           <li key={`i-${entry.index}`}>
-            <a href={`#g${entry.index}`}>{entry.title}</a> <span class="muted">({entry.count})</span>
+            <ReadingLink index={entry.index} title={entry.title} count={entry.count} />
           </li>
         ) : (
           <li key={`t-${idx}`}>
             {entry.title}
-            <ol>
+            <ol class="list-decimal pl-5 m-0">
               {entry.items.map(sub => (
                 <li key={sub.index}>
-                  <a href={`#g${sub.index}`}>{sub.title}</a> <span class="muted">({sub.count})</span>
+                  <ReadingLink index={sub.index} title={sub.title} count={sub.count} />
                 </li>
               ))}
             </ol>
@@ -58,7 +71,9 @@ function ReadingOrder({groups, hasMech}: {groups: PageData['ann']['groups']; has
       )}
       {hasMech && (
         <li>
-          <a href="#mech">Механика</a>
+          <a href="#mech" class="text-primary hover:underline">
+            Механика
+          </a>
         </li>
       )}
     </ol>
@@ -710,7 +725,7 @@ export function App({initialData, categories}: AppProps) {
         onReanalyze={() => void handleReanalyze()}
         onSaveHtml={() => void handleSaveHtml()}
       />
-      <div id="layout">
+      <div id="layout" class="flex items-start">
         <Panel
           open={panelOpen}
           tab={panelTab}
@@ -733,30 +748,30 @@ export function App({initialData, categories}: AppProps) {
           onOpenToc={handleOpenToc}
           onOpenDiscussion={handleOpenDiscussion}
         />
-        <main id="app">
-          <h1>{data.title}</h1>
-          <div class="meta">
+        <main id="app" class="flex-1 min-w-0 max-w-[1800px] mx-auto p-4">
+          <h1 class="text-[23px] font-bold mb-1">{data.title}</h1>
+          <div class="text-base-content/60">
             {data.repo} · {data.range || `${data.old.slice(0, 10)}..${data.head.slice(0, 10)}`} · файлов{' '}
             {data.files.length}, +{total[0]} −{total[1]}
             {data.rules && (
               <>
                 {' '}
-                · правила: <code>{data.rules}</code>
+                · правила: <code class={CODE_CLS}>{data.rules}</code>
               </>
             )}
           </div>
-          <div class="box" id="general" hidden={!generalThreads.length}>
-            <h3>Общие ({generalThreads.length})</h3>
+          <div class={`${BOX_CLS} ${SCROLL_MT}`} id="general" hidden={!generalThreads.length}>
+            <h3 class="text-base font-semibold mb-1">Общие ({generalThreads.length})</h3>
             {generalThreads.map(t => (
               <ThreadBox key={t.key} thread={t} view={view} actions={threadActions} />
             ))}
           </div>
           {data.env?.length ? (
-            <div class="box" id="env">
-              <h3>
-                <span class="ic">⚠</span> Окружение
+            <div class={BOX_CLS} id="env">
+              <h3 class="text-base font-semibold mb-1">
+                <span class="inline-block w-6 text-center">⚠</span> Окружение
               </h3>
-              <ul>
+              <ul class="list-disc pl-5 m-0">
                 {data.env.map((e, i) => (
                   <li key={i}>
                     {e.problem} — {e.impact}
@@ -765,17 +780,17 @@ export function App({initialData, categories}: AppProps) {
               </ul>
             </div>
           ) : null}
-          <div class="box">
-            <h3>
-              <span class="ic">☰</span> Порядок чтения
+          <div class={BOX_CLS}>
+            <h3 class="text-base font-semibold mb-1">
+              <span class="inline-block w-6 text-center">☰</span> Порядок чтения
             </h3>
             <ReadingOrder groups={data.ann.groups} hasMech={unplaced.length > 0} />
           </div>
-          <div class="box" id="out" hidden={!outThreads.length}>
-            <h3>Вне диффа ({outThreads.length})</h3>
+          <div class={`${BOX_CLS} ${SCROLL_MT}`} id="out" hidden={!outThreads.length}>
+            <h3 class="text-base font-semibold mb-1">Вне диффа ({outThreads.length})</h3>
             {outThreads.map(t => (
               <div key={t.key}>
-                <div class="muted sent-file-where">{where(t)}</div>
+                <div class="text-base-content/60 mt-1 text-sm">{where(t)}</div>
                 <ThreadBox thread={t} view={view} actions={threadActions} />
               </div>
             ))}
@@ -783,16 +798,16 @@ export function App({initialData, categories}: AppProps) {
           {data.ann.groups.map((g, k) => (
             <Fragment key={`grp-${k}`}>
               {numbers[k].theme && (
-                <h2 class="theme">
+                <h2 class="text-[21px] font-bold mt-8 pt-2 border-t border-base-content/15">
                   {numbers[k].top}. {numbers[k].theme}
                 </h2>
               )}
-              <section id={`g${k}`}>
-                <h2>
+              <section id={`g${k}`} class={SCROLL_MT}>
+                <h2 class={SECTION_H2}>
                   {numbers[k].label}. {g.title || ''}
                 </h2>
                 {g.description && (
-                  <div class="summary">
+                  <div class="text-[17px] my-3 max-w-[1000px]">
                     <Markdown text={g.description} />
                   </div>
                 )}
@@ -801,14 +816,14 @@ export function App({initialData, categories}: AppProps) {
             </Fragment>
           ))}
           {unplaced.length > 0 && (
-            <section id="mech">
-              <h2>Механика — свёрнуто</h2>
+            <section id="mech" class={SCROLL_MT}>
+              <h2 class={SECTION_H2}>Механика — свёрнуто</h2>
               {Object.entries(categories).map(([key, title]) => {
                 const ids = unplaced.filter(i => data.files[i].category === key);
                 if (!ids.length) return null;
                 return (
                   <Fragment key={key}>
-                    <h3 id={`mech-${key}`}>
+                    <h3 id={`mech-${key}`} class={`text-base font-semibold mt-4 mb-1 ${SCROLL_MT}`}>
                       {title} ({ids.length})
                     </h3>
                     {ids.map(i => renderCard(i, null, null))}

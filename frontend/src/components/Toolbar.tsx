@@ -63,10 +63,14 @@ export function Toolbar({
   if (reask && reask.state === 'ok') thinkingParts.push('разбирает заново');
 
   return (
-    <div id="barhost">
-      <div class="toolbar" ref={barRef}>
+    <div id="barhost" class="sticky top-0 z-20">
+      <div
+        class="toolbar bg-base-100 px-4 py-2 border-b border-base-content/15 flex gap-2 items-center flex-wrap"
+        ref={barRef}
+      >
         <button
           type="button"
+          class={`btn btn-sm${panelOpen ? ' btn-active' : ''}`}
           data-a="panel"
           id="count-btn"
           aria-controls="panel"
@@ -76,16 +80,17 @@ export function Toolbar({
         >
           {view ? `💬 ${counts.total}` : `💬 ${counts.total} · ⏳ ${counts.waiting}`}
         </button>
-        <button type="button" data-a="open" onClick={onExpandAll}>
+        <button type="button" class="btn btn-sm" data-a="open" onClick={onExpandAll}>
           🔽 Развернуть всё
         </button>
-        <button type="button" data-a="close" onClick={onCollapseAll}>
+        <button type="button" class="btn btn-sm" data-a="close" onClick={onCollapseAll}>
           🔼 Свернуть всё
         </button>
         {hasLive && !view && (
           <>
             <button
               type="button"
+              class="btn btn-sm"
               data-a="reanalyze"
               hidden={Boolean(agentOff)}
               title="Агент разберёт текущее рабочее дерево заново"
@@ -93,7 +98,7 @@ export function Toolbar({
             >
               🔄 Повторный анализ
             </button>
-            <span id="re-state">
+            <span id="re-state" class="text-sm">
               {reask ? <StatusEntry state={reask.state} text="" id={reask.id} err={reask.err} view={view} /> : null}
             </span>
           </>
@@ -101,6 +106,7 @@ export function Toolbar({
         {!view && (
           <button
             type="button"
+            class="btn btn-sm"
             data-a="save-html"
             title="Сохранить страницу в HTML-файл для чтения"
             onClick={onSaveHtml}
@@ -108,16 +114,28 @@ export function Toolbar({
             💾 Сохранить HTML
           </button>
         )}
-        <span class="legend muted">
-          {!view && <span style={{background: 'var(--mine)'}}>выделите строки — 💬 агенту</span>}
-          {hasFresh && <span style={{background: 'var(--fresh)'}}>изменено</span>}
+        <span class="flex flex-wrap gap-1.5 text-sm text-base-content/60">
+          {!view && (
+            <span class="inline-block px-1.5 rounded" style={{background: 'var(--mine)'}}>
+              выделите строки — 💬 агенту
+            </span>
+          )}
+          {hasFresh && (
+            <span class="inline-block px-1.5 rounded" style={{background: 'var(--fresh)'}}>
+              изменено
+            </span>
+          )}
         </span>
-        <span id="agent-state" hidden={!agentOff}>
+        <span id="agent-state" class="text-error font-semibold text-sm" hidden={!agentOff}>
           {agentOff || ''}
         </span>
         {!view && (
-          <span id="thinking" hidden={agentOff !== null || !thinkingParts.length}>
-            <span class="st spin" /> Агент {thinkingParts.join(' и ')}
+          <span
+            id="thinking"
+            class="ml-auto text-primary font-semibold text-sm inline-flex items-center gap-1.5"
+            hidden={agentOff !== null || !thinkingParts.length}
+          >
+            <span class="loading loading-spinner loading-xs" /> Агент {thinkingParts.join(' и ')}
           </span>
         )}
       </div>

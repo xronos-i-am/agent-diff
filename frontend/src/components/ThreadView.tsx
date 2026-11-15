@@ -13,46 +13,42 @@ export interface EntryStatusProps {
   rich?: boolean;
 }
 
+const STATUS_MARK_CLS = 'inline-block w-4 text-center font-bold';
+const ICON_COL_CLS = 'inline-block w-6 text-center';
+
 function StatusIcon({state, err, view}: {state: ReplyState; err?: string; view: boolean}) {
-  if (view && state !== 'fail') {
-    return (
-      <span class="st ok" title="отправлено">
-        ✓
-      </span>
-    );
+  if (state === 'sending' && !view) {
+    return <span class="loading loading-spinner loading-xs text-primary align-middle" title="отправляется" />;
   }
-  if (state === 'sending') return <span class="st spin" title="отправляется" />;
-  if (state === 'ok') {
-    return (
-      <span class="st ok" title="агент получил">
-        ✓
-      </span>
-    );
-  }
-  if (state === 'late') {
-    return (
-      <span class="st queued" title="агент пока не получил — дойдёт, когда он снова начнёт ждать фрагментов">
-        ⏳
-      </span>
-    );
-  }
+  const [tone, title, glyph] =
+    view && state !== 'fail'
+      ? ['text-success', 'отправлено', '✓']
+      : state === 'ok'
+        ? ['text-success', 'агент получил', '✓']
+        : state === 'late'
+          ? [
+              'text-base-content/60 cursor-help',
+              'агент пока не получил — дойдёт, когда он снова начнёт ждать фрагментов',
+              '⏳',
+            ]
+          : ['text-error cursor-help', `сервер не принял комментарий (${err ?? ''})`, '✗'];
   return (
-    <span class="st bad" title={`сервер не принял комментарий (${err ?? ''})`}>
-      ✗
+    <span class={`${STATUS_MARK_CLS} ${tone}`} title={title}>
+      {glyph}
     </span>
   );
 }
 
 export function StatusEntry({state, text, id, err, view, rich = false}: EntryStatusProps) {
   const prefix = id ? `#${id} ` : '';
-  const errNode = state === 'fail' ? <span class="err"> ({err ?? ''})</span> : null;
+  const errNode = state === 'fail' ? <span class="text-error"> ({err ?? ''})</span> : null;
   if (rich) {
     return (
-      <div class="reply">
-        <span class="ic">
+      <div class="flex items-start">
+        <span class={`flex-none ${ICON_COL_CLS}`}>
           <StatusIcon state={state} err={err} view={view} />
         </span>{' '}
-        <div>
+        <div class="min-w-0 flex-1">
           {prefix}
           <Markdown text={text} />
           {errNode}
@@ -62,7 +58,7 @@ export function StatusEntry({state, text, id, err, view, rich = false}: EntrySta
   }
   return (
     <>
-      <span class="ic">
+      <span class={ICON_COL_CLS}>
         <StatusIcon state={state} err={err} view={view} />
       </span>{' '}
       {prefix}
@@ -136,37 +132,42 @@ export function ThreadItemContent({
           rich={!slice.isFirst}
         />
       ) : item.type === 'agent' ? (
-        <div class="reply">
-          <span class="ic">🤖</span>{' '}
+        <div class="flex items-start">
+          <span class={`flex-none ${ICON_COL_CLS}`}>🤖</span>{' '}
           {isQuestion && (
             <>
-              <span class="badge">вопрос</span>{' '}
+              <span class="badge badge-sm badge-outline text-base-content/70 border-base-content/20 mr-1.5 self-center">
+                вопрос
+              </span>{' '}
             </>
           )}
-          <Markdown text={item.text} />
+          <div class="min-w-0 flex-1">
+            <Markdown text={item.text} />
+          </div>
         </div>
       ) : (
         <>
-          <span class="ic">🤖</span> <span class="st spin" /> <span class="muted">думает…</span>
+          <span class={ICON_COL_CLS}>🤖</span>{' '}
+          <span class="loading loading-spinner loading-xs text-primary align-middle" />{' '}
+          <span class="text-base-content/60">думает…</span>
         </>
       )}
       {(showReply || showResolve) && (
-        <div>
+        <div class="mt-1.5 flex gap-1.5">
           {showReply && (
             <button
               type="button"
-              class="reply-btn"
+              class="reply-btn btn btn-xs"
               data-thread={thread.key}
               onClick={e => actions.onReply(thread.key, e.currentTarget)}
             >
               ↩ ответить
             </button>
           )}
-          {showReply && showResolve ? ' ' : null}
           {showResolve && (
             <button
               type="button"
-              class="resolve-btn"
+              class="resolve-btn btn btn-xs"
               data-thread={thread.key}
               onClick={() => actions.onResolve(thread.key)}
             >
@@ -179,12 +180,27 @@ export function ThreadItemContent({
   );
 }
 
+function boxSliceClass(slice: ThreadSlice, isResolved: boolean, isSummary: boolean, view: boolean): string {
+  const isSent = slice.cls.includes('sent-row');
+  const tone = isSent ? 'bg-[var(--mine)] border-l-[var(--mine-edge)]' : 'bg-[var(--cmt)] border-l-[var(--cmt-edge)]';
+  const spacing = isSummary ? 'px-2.5 my-0' : 'px-2.5 my-1';
+  const padAndText =
+    slice.resolvedNote !== undefined
+      ? 'pt-0 pb-0.5 text-sm text-base-content/60'
+      : isResolved
+        ? 'py-1.5 opacity-60'
+        : 'py-1.5';
+  const cursor = !view && isResolved ? ' cursor-pointer' : '';
+  return `border-l-[3px] ${tone} ${spacing} ${padAndText}${cursor}`;
+}
+
 export function ThreadBox({thread, view, actions}: {thread: Thread; view: boolean; actions: ThreadActions}) {
   const slices = buildThreadSlices(thread);
+  const isSummary = thread.discussion === 'a:summary';
   const content = (
     <div data-sent-file={thread.key}>
       {slices.map((slice, idx) => {
-        const cls = `cmt-file ${slice.cls.replace(/\bsent-row\b/, 'sent-file')}`;
+        const cls = boxSliceClass(slice, thread.resolved, isSummary, view);
         if (!view && thread.resolved) {
           return (
             // biome-ignore lint/a11y/useSemanticElements: ветка содержит блочный markdown, поэтому button не подходит
@@ -213,5 +229,5 @@ export function ThreadBox({thread, view, actions}: {thread: Thread; view: boolea
       })}
     </div>
   );
-  return thread.discussion === 'a:summary' ? <div class="summary">{content}</div> : content;
+  return isSummary ? <div class="my-1">{content}</div> : content;
 }

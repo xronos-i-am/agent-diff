@@ -1,0 +1,288 @@
+/* Предметные стили диффа: токены diff-подсветок, .md поверх Preflight, .tpath и совместимость с diff2html. */
+:root {
+  --moved: rgba(130, 80, 223, 0.22);
+  --moved-edge: #8250df;
+  --cmt: #fff8c5;
+  --cmt-edge: #d4a72c;
+  --sent: rgba(9, 105, 218, 0.12);
+  --mine: #ddf4ff;
+  --mine-edge: #54aeff;
+  --fresh: #d0d7de;
+  --fresh-fg: #424a53;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --moved: rgba(163, 113, 247, 0.28);
+    --moved-edge: #a371f7;
+    --cmt: #3b2e0a;
+    --cmt-edge: #9e6a03;
+    --sent: rgba(68, 147, 248, 0.16);
+    --mine: #0c2d6b;
+    --mine-edge: #1f6feb;
+    --fresh: #30363d;
+    --fresh-fg: #c9d1d9;
+  }
+}
+
+/* Обрезка длинного пути слева в боковой панели: имя файла всегда остаётся видимым */
+.tpath {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+
+/* Совместимость с diff2html и строки разбора/обсуждений внутри таблиц диффа */
+.diff .d2h-file-header {
+  display: none;
+}
+.diff .d2h-diff-table {
+  font-size: 15px;
+  table-layout: fixed;
+}
+/* Длинная строка кода переносится в ширине колонки, а не уводит колонку вбок: номер — обычная ячейка слева от кода */
+.diff .d2h-file-side-diff {
+  overflow-x: hidden;
+}
+.diff td.d2h-code-side-linenumber {
+  position: static;
+  display: table-cell;
+  width: 4em;
+}
+.diff .d2h-code-side-line {
+  display: block;
+  width: auto;
+  padding: 0 0.5em;
+  white-space: normal;
+}
+.diff .d2h-code-line-ctn {
+  display: inline;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Выделенное слово переносится вместе со строкой, а не уходит на новую строку целым блоком */
+.diff .d2h-code-side-line ins,
+.diff .d2h-code-side-line del {
+  display: inline;
+}
+.diff .d2h-diff-tbody td {
+  vertical-align: top;
+}
+.diff .d2h-file-wrapper {
+  border: 0;
+  margin: 0;
+  border-radius: 0;
+}
+
+td.mv,
+tr.mv td {
+  background: var(--moved) !important;
+}
+/* Строка, которой не было в разобранном снимке: серый номер, а не текст — код читается как обычно */
+td.d2h-code-side-linenumber.fresh {
+  background: var(--fresh) !important;
+  color: var(--fresh-fg) !important;
+}
+tr.picked td {
+  background: var(--sent) !important;
+}
+
+tr.cmt-row td {
+  background: var(--cmt);
+  border-left: 3px solid var(--cmt-edge);
+  padding: 6px 10px;
+}
+/* Обе панели одной ширины, поэтому текст и его невидимая копия переносятся одинаково */
+.cmt-body {
+  margin-left: 4.5em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--color-base-content);
+  font-size: 16px;
+  line-height: 1.45;
+}
+tr.cmt-row.ghost td {
+  visibility: hidden;
+}
+/* Свой комментарий заметен так же, как комментарий агента: сплошной фон и цветной край, только синие */
+tr.sent-row td {
+  background: var(--mine);
+  border-left: 3px solid var(--mine-edge);
+}
+tr.cmt-row.mv-link td {
+  background: var(--moved);
+  border-left: 3px solid var(--moved-edge);
+  padding: 2px 10px;
+}
+.mv-link .cmt-body {
+  font-size: 14px;
+}
+.mv-link a {
+  color: var(--color-primary);
+  text-decoration: none;
+}
+.mv-link a:hover {
+  text-decoration: underline;
+}
+
+/* Решённое обсуждение свёрнуто до первого сообщения: оно приглушено, под ним пометка, клик по ветке раскрывает её */
+tr.cmt-row.resolved td {
+  cursor: pointer;
+}
+tr.cmt-row.resolved:not(.resolved-note) .cmt-body {
+  opacity: 0.6;
+}
+tr.cmt-row.resolved-note td {
+  padding-top: 0;
+  padding-bottom: 2px;
+  color: color-mix(in oklab, var(--color-base-content) 60%, transparent);
+  font-size: 14px;
+}
+
+/* Кнопки раскрытия — столбик иконок в столбце номеров строки @@: строка растёт под их число */
+td.expand {
+  direction: ltr;
+  padding: 0;
+}
+td.expand button {
+  display: block;
+  width: 100%;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 20px;
+  cursor: pointer;
+}
+td.expand button:hover {
+  background: var(--color-primary);
+  color: var(--color-primary-content);
+}
+
+/* Вспышка при переходе к строке или блоку обсуждения: плавно гаснет до обычного фона (JS снимает класс через 1,5 с) */
+@keyframes flash-fade {
+  from {
+    background-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-base-100));
+  }
+}
+tr.jump td,
+.flash,
+[data-sent-file].flash > div {
+  animation: flash-fade 1.5s ease-out;
+}
+
+/* Вычитка: слева отрендеренный markdown вместо пустой стороны «старой версии». Блок встаёт напротив первой строки
+   исходника и тянет строку на свою высоту */
+.diff tr.doc-row td {
+  background: transparent !important;
+  vertical-align: top;
+}
+.diff .doc-cell {
+  padding: 0 0.75em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+/* Markdown комментариев, ответов и вычитки поверх сброса Tailwind Preflight */
+.md {
+  overflow-wrap: anywhere;
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md p {
+  margin: 6px 0;
+}
+.md a {
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+.md code {
+  font-family: ui-monospace, monospace;
+  font-size: 14px;
+  background: var(--color-base-200);
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent);
+}
+.md pre {
+  overflow-x: auto;
+  margin: 6px 0;
+  padding: 8px 10px;
+  background: var(--color-base-200);
+  border: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent);
+  border-radius: 6px;
+}
+.md pre code {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.md pre code.hljs {
+  padding: 0;
+  background: none;
+}
+.md table {
+  border-collapse: collapse;
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 6px 0;
+}
+.md th,
+.md td {
+  border: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent);
+  padding: 2px 8px;
+}
+.md th {
+  font-weight: 600;
+}
+.md blockquote {
+  margin: 6px 0;
+  padding: 0 10px;
+  border-left: 3px solid color-mix(in oklab, var(--color-base-content) 25%, transparent);
+  color: color-mix(in oklab, var(--color-base-content) 65%, transparent);
+}
+.md ul {
+  list-style: disc;
+  margin: 4px 0;
+  padding-left: 1.5em;
+}
+.md ol {
+  list-style: decimal;
+  margin: 4px 0;
+  padding-left: 1.5em;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  font-weight: 600;
+  margin: 8px 0 4px;
+}
+.md h1 {
+  font-size: 1.25em;
+}
+.md h2 {
+  font-size: 1.125em;
+}
+.md h3,
+.md h4 {
+  font-size: 1em;
+}
+.md hr {
+  margin: 8px 0;
+  border-top: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent);
+}

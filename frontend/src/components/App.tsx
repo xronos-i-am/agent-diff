@@ -3,7 +3,7 @@ import type {ReferenceElement} from '@floating-ui/dom';
 import {Fragment} from 'preact';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'preact/hooks';
 import {copyText, postJson, saveExportedHtml} from '../browser.ts';
-import {alignRows, flash, getHljs, jumpToMoveRows, queueFindCopies, showMatch} from '../diffDom.ts';
+import {alignRows, fileCardIndex, flash, getHljs, jumpToMoveRows, queueFindCopies, showMatch} from '../diffDom.ts';
 import {
   buildReadingList,
   computeInitialOpen,
@@ -13,6 +13,7 @@ import {
   sidePath,
   where,
 } from '../format.ts';
+import {MD_CODE_PENDING} from '../markup.ts';
 import {markup} from '../markupInstance.ts';
 import {createTalk, type TalkApi} from '../talk.ts';
 import * as fileToc from '../toc.ts';
@@ -175,9 +176,12 @@ export function App({initialData, categories}: AppProps) {
       setFileOpen(index, true);
       const handle = fileHandlesRef.current.get(index);
       const details = handle?.detailsEl();
-      if (details) details.open = true;
+      if (details) {
+        details.open = true;
+        details.dataset.open = '1';
+      }
       handle?.drawNow();
-      return details ?? document.getElementById(`f${index}`);
+      return details ?? document.querySelector<HTMLElement>(`[data-file-card][data-file-index="${index}"]`);
     },
     [setFileOpen],
   );
@@ -252,13 +256,13 @@ export function App({initialData, categories}: AppProps) {
   useEffect(() => {
     let highlightQueued = false;
     const runHighlight = () => {
-      if (!document.querySelector('.md pre code:not([data-highlighted])')) return;
+      if (!document.querySelector(MD_CODE_PENDING)) return;
       const h = getHljs();
       if (h) markup.highlight(document, h);
     };
     runHighlight();
     const obs = new MutationObserver(() => {
-      if (highlightQueued || !document.querySelector('.md pre code:not([data-highlighted])')) return;
+      if (highlightQueued || !document.querySelector(MD_CODE_PENDING)) return;
       highlightQueued = true;
       queueMicrotask(() => {
         highlightQueued = false;
@@ -272,9 +276,9 @@ export function App({initialData, categories}: AppProps) {
   // Подсветка выделенных строк для активного поповера
   useEffect(() => {
     const rows = ask.open ? ask.picked?.rows || [] : [];
-    for (const tr of rows) tr.classList.add('picked');
+    for (const tr of rows) tr.dataset.picked = '1';
     return () => {
-      for (const tr of rows) tr.classList.remove('picked');
+      for (const tr of rows) delete tr.dataset.picked;
     };
   }, [ask.open, ask.picked]);
 
@@ -315,10 +319,10 @@ export function App({initialData, categories}: AppProps) {
   useEffect(() => {
     const onBeforeMatch = (e: Event) => {
       const target = e.target as Element | null;
-      const row = target?.closest?.('.find-copy > [data-line]') as HTMLElement | null;
-      const d = row?.closest('details.file') as HTMLElement | null;
+      const row = target?.closest?.('[data-find-copy] > [data-line]') as HTMLElement | null;
+      const d = row?.closest('[data-file-card]') as HTMLElement | null;
       if (!d || !row) return;
-      const idx = +d.id.slice(1);
+      const idx = fileCardIndex(d);
       const n = +(row.dataset.line || '0');
       ensureFileDrawn(idx);
       const patch = dataRef.current.files[idx]?.patch || '';
@@ -337,7 +341,7 @@ export function App({initialData, categories}: AppProps) {
       alignQueued = true;
       requestAnimationFrame(() => {
         alignQueued = false;
-        document.querySelectorAll('details.file[open] .diff-view').forEach(alignRows);
+        document.querySelectorAll('[data-file-card][data-open] [data-diff-view]').forEach(alignRows);
       });
     };
     addEventListener('resize', onResize);
@@ -345,7 +349,9 @@ export function App({initialData, categories}: AppProps) {
   }, []);
 
   useEffect(() => {
-    requestAnimationFrame(() => document.querySelectorAll('details.file[open] .diff-view').forEach(alignRows));
+    requestAnimationFrame(() =>
+      document.querySelectorAll('[data-file-card][data-open] [data-diff-view]').forEach(alignRows),
+    );
   }, [panelOpen]);
 
   // Закрытие выдвижной панели на узком экране по клику мимо и Esc
@@ -546,12 +552,13 @@ export function App({initialData, categories}: AppProps) {
       ...cur,
       exported: true,
       discussions: talk.snapshot(),
-      files: cur.files.map((f, i) => ({
-        ...f,
-        open:
-          (document.getElementById(`f${i}`) as HTMLDetailsElement | null)?.open ??
-          openByKeyRef.current.get(fileOpenKey(f, i)),
-      })),
+      files: cur.files.map((f, i) => {
+        const card = document.querySelector(`[data-file-card][data-file-index="${i}"]`);
+        return {
+          ...f,
+          open: card ? card.hasAttribute('data-open') : openByKeyRef.current.get(fileOpenKey(f, i)),
+        };
+      }),
     };
     await saveExportedHtml(snapshotData, showToast);
   }, [talk, showToast]);
@@ -603,7 +610,8 @@ export function App({initialData, categories}: AppProps) {
     if (file !== undefined) setCurPath(fileToc.filePath(dataRef.current.files[file]));
     if (el) {
       el.scrollIntoView({block: 'start'});
-      const focus = file !== undefined ? el.querySelector('summary') : el.querySelector('h2, h3') || el;
+      const focus =
+        file !== undefined ? el.querySelector('[data-file-summary]') : el.querySelector('[data-section-heading]') || el;
       if (focus) flash(focus);
     }
     if (!wide()) setPanelOpen(false);
@@ -620,12 +628,12 @@ export function App({initialData, categories}: AppProps) {
       if (t.file >= 0) {
         const d = ensureFileDrawn(t.file);
         if (d) {
-          const rows = [...d.querySelectorAll(`tr[data-sent="${key}"]`)];
-          const first = rows.find(tr => !tr.classList.contains('ghost'));
+          const rows = [...d.querySelectorAll(`[data-sent="${key}"]`)];
+          const first = rows.find(tr => !tr.hasAttribute('data-ghost'));
           const box = d.querySelector(`[data-sent-file="${key}"]`);
           if (first) {
             let code = first.previousElementSibling;
-            while (code?.classList.contains('cmt-row')) code = code.previousElementSibling;
+            while (code?.hasAttribute('data-cmt-row')) code = code.previousElementSibling;
             lit.push(...rows, ...(code ? [code] : []));
             target = first;
           } else {
@@ -794,7 +802,7 @@ export function App({initialData, categories}: AppProps) {
                 </h2>
               )}
               <section id={`g${k}`} class={SCROLL_MT}>
-                <h2 class={SECTION_H2}>
+                <h2 class={SECTION_H2} data-section-heading="1">
                   {numbers[k].label}. {g.title || ''}
                 </h2>
                 {g.description && (
@@ -808,13 +816,19 @@ export function App({initialData, categories}: AppProps) {
           ))}
           {unplaced.length > 0 && (
             <section id="mech" class={SCROLL_MT}>
-              <h2 class={SECTION_H2}>Механика — свёрнуто</h2>
+              <h2 class={SECTION_H2} data-section-heading="1">
+                Механика — свёрнуто
+              </h2>
               {Object.entries(categories).map(([key, title]) => {
                 const ids = unplaced.filter(i => data.files[i].category === key);
                 if (!ids.length) return null;
                 return (
                   <Fragment key={key}>
-                    <h3 id={`mech-${key}`} class={`text-base font-semibold mt-4 mb-1 ${SCROLL_MT}`}>
+                    <h3
+                      id={`mech-${key}`}
+                      data-section-heading="1"
+                      class={`text-base font-semibold mt-4 mb-1 ${SCROLL_MT}`}
+                    >
                       {title} ({ids.length})
                     </h3>
                     {ids.map(i => renderCard(i, null, null))}

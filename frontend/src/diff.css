@@ -1,4 +1,4 @@
-/* Предметные стили диффа: токены diff-подсветок, .md поверх Preflight, .tpath и совместимость с diff2html. */
+/* Предметные стили диффа: токены diff-подсветок, .__ad-md поверх Preflight, .__ad-tpath и совместимость с diff2html. */
 :root {
   --moved: rgba(130, 80, 223, 0.22);
   --moved-edge: #8250df;
@@ -25,7 +25,7 @@
 }
 
 /* Обрезка длинного пути слева в боковой панели: имя файла всегда остаётся видимым */
-.tpath {
+.__ad-tpath {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -34,67 +34,67 @@
 }
 
 /* Совместимость с diff2html и строки разбора/обсуждений внутри таблиц диффа */
-.diff-view .d2h-file-header {
+.__ad-diff-view .d2h-file-header {
   display: none;
 }
-.diff-view .d2h-diff-table {
+.__ad-diff-view .d2h-diff-table {
   font-size: 15px;
   table-layout: fixed;
 }
 /* Длинная строка кода переносится в ширине колонки, а не уводит колонку вбок: номер — обычная ячейка слева от кода */
-.diff-view .d2h-file-side-diff {
+.__ad-diff-view .d2h-file-side-diff {
   overflow-x: hidden;
 }
-.diff-view td.d2h-code-side-linenumber {
+.__ad-diff-view td.d2h-code-side-linenumber {
   position: static;
   display: table-cell;
   width: 4em;
 }
-.diff-view .d2h-code-side-line {
+.__ad-diff-view .d2h-code-side-line {
   display: block;
   width: auto;
   padding: 0 0.5em;
   white-space: normal;
 }
-.diff-view .d2h-code-line-ctn {
+.__ad-diff-view .d2h-code-line-ctn {
   display: inline;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 /* Выделенное слово переносится вместе со строкой, а не уходит на новую строку целым блоком */
-.diff-view .d2h-code-side-line ins,
-.diff-view .d2h-code-side-line del {
+.__ad-diff-view .d2h-code-side-line ins,
+.__ad-diff-view .d2h-code-side-line del {
   display: inline;
 }
-.diff-view .d2h-diff-tbody td {
+.__ad-diff-view .d2h-diff-tbody td {
   vertical-align: top;
 }
-.diff-view .d2h-file-wrapper {
+.__ad-diff-view .d2h-file-wrapper {
   border: 0;
   margin: 0;
   border-radius: 0;
 }
 
-td.mv,
-tr.mv td {
+td[data-mv],
+[data-mv] td {
   background: var(--moved) !important;
 }
 /* Строка, которой не было в разобранном снимке: серый номер, а не текст — код читается как обычно */
-td.d2h-code-side-linenumber.fresh {
+td.d2h-code-side-linenumber[data-fresh] {
   background: var(--fresh) !important;
   color: var(--fresh-fg) !important;
 }
-tr.picked td {
+[data-picked] td {
   background: var(--sent) !important;
 }
 
-tr.cmt-row td {
+.__ad-cmt-row td {
   background: var(--cmt);
   border-left: 3px solid var(--cmt-edge);
   padding: 6px 10px;
 }
 /* Обе панели одной ширины, поэтому текст и его невидимая копия переносятся одинаково */
-.cmt-body {
+.__ad-cmt-body {
   margin-left: 4.5em;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -102,38 +102,38 @@ tr.cmt-row td {
   font-size: 16px;
   line-height: 1.45;
 }
-tr.cmt-row.ghost td {
+.__ad-cmt-row[data-ghost] td {
   visibility: hidden;
 }
 /* Свой комментарий заметен так же, как комментарий агента: сплошной фон и цветной край, только синие */
-tr.sent-row td {
+.__ad-cmt-row[data-cmt-kind="sent"] td {
   background: var(--mine);
   border-left: 3px solid var(--mine-edge);
 }
-tr.cmt-row.mv-link td {
+.__ad-cmt-row.__ad-mv-link td {
   background: var(--moved);
   border-left: 3px solid var(--moved-edge);
   padding: 2px 10px;
 }
-.mv-link .cmt-body {
+.__ad-mv-link .__ad-cmt-body {
   font-size: 14px;
 }
-.mv-link a {
+.__ad-mv-link a {
   color: var(--color-primary);
   text-decoration: none;
 }
-.mv-link a:hover {
+.__ad-mv-link a:hover {
   text-decoration: underline;
 }
 
 /* Решённое обсуждение свёрнуто до первого сообщения: оно приглушено, под ним пометка, клик по ветке раскрывает её */
-tr.cmt-row.resolved td {
+.__ad-cmt-row[data-resolved] td {
   cursor: pointer;
 }
-tr.cmt-row.resolved:not(.resolved-note) .cmt-body {
+.__ad-cmt-row[data-resolved]:not([data-resolved-note]) .__ad-cmt-body {
   opacity: 0.6;
 }
-tr.cmt-row.resolved-note td {
+.__ad-cmt-row[data-resolved-note] td {
   padding-top: 0;
   padding-bottom: 2px;
   color: color-mix(in oklab, var(--color-base-content) 60%, transparent);
@@ -141,11 +141,11 @@ tr.cmt-row.resolved-note td {
 }
 
 /* Кнопки раскрытия — столбик иконок в столбце номеров строки @@: строка растёт под их число */
-td.expand {
+td.__ad-expand {
   direction: ltr;
   padding: 0;
 }
-td.expand button {
+td.__ad-expand button {
   display: block;
   width: 100%;
   height: 20px;
@@ -159,29 +159,29 @@ td.expand button {
   line-height: 20px;
   cursor: pointer;
 }
-td.expand button:hover {
+td.__ad-expand button:hover {
   background: color-mix(in oklab, var(--color-primary) 15%, transparent);
 }
 
-/* Вспышка при переходе к строке или блоку обсуждения: плавно гаснет до обычного фона (JS снимает класс через 1,5 с) */
+/* Вспышка при переходе к строке или блоку обсуждения: плавно гаснет до обычного фона (JS снимает атрибут через 1,5 с) */
 @keyframes flash-fade {
   from {
     background-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-base-100));
   }
 }
-tr.jump td,
-.flash,
-[data-sent-file].flash > div {
+[data-jump] td,
+[data-flash],
+[data-sent-file][data-flash] > div {
   animation: flash-fade 1.5s ease-out;
 }
 
 /* Вычитка: слева отрендеренный markdown вместо пустой стороны «старой версии». Блок встаёт напротив первой строки
    исходника и тянет строку на свою высоту */
-.diff-view tr.doc-row td {
+.__ad-diff-view [data-doc-row] td {
   background: transparent !important;
   vertical-align: top;
 }
-.diff-view .doc-cell {
+.__ad-diff-view .__ad-doc-cell {
   padding: 0 0.75em;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -189,23 +189,23 @@ tr.jump td,
 }
 
 /* Markdown комментариев, ответов и вычитки поверх сброса Tailwind Preflight */
-.md {
+.__ad-md {
   overflow-wrap: anywhere;
 }
-.md > :first-child {
+.__ad-md > :first-child {
   margin-top: 0;
 }
-.md > :last-child {
+.__ad-md > :last-child {
   margin-bottom: 0;
 }
-.md p {
+.__ad-md p {
   margin: 6px 0;
 }
-.md a {
+.__ad-md a {
   color: var(--color-primary);
   text-decoration: underline;
 }
-.md code {
+.__ad-md code {
   font-family: ui-monospace, monospace;
   font-size: 14px;
   background: var(--color-base-200);
@@ -213,7 +213,7 @@ tr.jump td,
   border-radius: 4px;
   border: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent);
 }
-.md pre {
+.__ad-md pre {
   overflow-x: auto;
   margin: 6px 0;
   padding: 8px 10px;
@@ -221,7 +221,7 @@ tr.jump td,
   border: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent);
   border-radius: 6px;
 }
-.md pre code {
+.__ad-md pre code {
   display: block;
   padding: 0;
   border: 0;
@@ -229,59 +229,59 @@ tr.jump td,
   white-space: pre;
   overflow-wrap: normal;
 }
-.md pre code.hljs {
+.__ad-md pre code.hljs {
   padding: 0;
   background: none;
 }
-.md table {
+.__ad-md table {
   border-collapse: collapse;
   display: block;
   max-width: 100%;
   overflow-x: auto;
   margin: 6px 0;
 }
-.md th,
-.md td {
+.__ad-md th,
+.__ad-md td {
   border: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent);
   padding: 2px 8px;
 }
-.md th {
+.__ad-md th {
   font-weight: 600;
 }
-.md blockquote {
+.__ad-md blockquote {
   margin: 6px 0;
   padding: 0 10px;
   border-left: 3px solid color-mix(in oklab, var(--color-base-content) 25%, transparent);
   color: color-mix(in oklab, var(--color-base-content) 65%, transparent);
 }
-.md ul {
+.__ad-md ul {
   list-style: disc;
   margin: 4px 0;
   padding-left: 1.5em;
 }
-.md ol {
+.__ad-md ol {
   list-style: decimal;
   margin: 4px 0;
   padding-left: 1.5em;
 }
-.md h1,
-.md h2,
-.md h3,
-.md h4 {
+.__ad-md h1,
+.__ad-md h2,
+.__ad-md h3,
+.__ad-md h4 {
   font-weight: 600;
   margin: 8px 0 4px;
 }
-.md h1 {
+.__ad-md h1 {
   font-size: 1.25em;
 }
-.md h2 {
+.__ad-md h2 {
   font-size: 1.125em;
 }
-.md h3,
-.md h4 {
+.__ad-md h3,
+.__ad-md h4 {
   font-size: 1em;
 }
-.md hr {
+.__ad-md hr {
   margin: 8px 0;
   border-top: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent);
 }

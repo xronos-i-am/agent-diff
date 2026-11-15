@@ -257,7 +257,7 @@ def browser_and_idle(review, a):
             page = browser.new_page()
             t = time.perf_counter()
             page.goto(url, wait_until="load")
-            page.wait_for_selector("details.file[data-drawn]")
+            page.wait_for_selector("[data-file-card][data-drawn]")
             print(f"страница до отрисовки: {time.perf_counter() - t:.2f} с")
             page.wait_for_timeout(1000)
             ms = page.evaluate(

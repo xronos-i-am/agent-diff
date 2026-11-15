@@ -1,6 +1,11 @@
 // Изолированная DOM-логика вокруг diff2html: отрисовка диффа, вычитка, перенесённые строки, расширение контекста и ветки.
 import {h, render} from 'preact';
-import {buildThreadSlices, type ThreadActions, ThreadItemContent} from './components/ThreadView.tsx';
+import {
+  buildThreadSlices,
+  type ThreadActions,
+  ThreadItemContent,
+  type ThreadSliceKind,
+} from './components/ThreadView.tsx';
 import {isDoc, movedTitle, pairSide} from './format.ts';
 import {expand, expandable, gap, lineTargets, parsePatch} from './hunks.ts';
 import {esc, type HljsLike} from './markup.ts';
@@ -29,8 +34,12 @@ export function getHljs(): HljsLike | undefined {
   return cachedHljs;
 }
 
+export const fileCardIndex = (el: HTMLElement): number => +(el.dataset.fileIndex || '0');
+
+export const rowCodeText = (tr: Element): string => tr.querySelector('.d2h-code-line-ctn')?.textContent || '';
+
 export function lineNum(tr: Element): number | null {
-  if (tr.classList.contains('cmt-row') || tr.querySelector('.d2h-info')) return null;
+  if (tr.hasAttribute('data-cmt-row') || tr.querySelector('.d2h-info')) return null;
   const td = tr.querySelector('.d2h-code-side-linenumber');
   const n = td ? parseInt((td.textContent || '').trim(), 10) : Number.NaN;
   return Number.isNaN(n) ? null : n;
@@ -39,7 +48,7 @@ export function lineNum(tr: Element): number | null {
 // Последняя строка комментариев под строкой диффа: новая ветка встаёт после аннотации и прежних веток
 function below(tr: Element): Element {
   const next = (r: Element) => r.nextElementSibling;
-  while (next(tr)?.classList.contains('cmt-row') && !next(tr)?.classList.contains('mv-link')) {
+  while (next(tr)?.hasAttribute('data-cmt-row') && !next(tr)?.hasAttribute('data-mv-link')) {
     const n = next(tr);
     if (!n) break;
     tr = n;
@@ -47,20 +56,34 @@ function below(tr: Element): Element {
   return tr;
 }
 
+interface RowOptions {
+  kind: ThreadSliceKind | 'mv-link';
+  resolved?: boolean;
+  resolvedNote?: boolean;
+}
+
 // Строка под строкой диффа; невидимая копия на другой стороне держит строки обеих таблиц на одной высоте
 function addRow(
   tr: Element,
   other: Element,
-  cls: string,
+  opts: RowOptions,
   before?: boolean,
 ): [HTMLTableRowElement, HTMLTableRowElement] {
+  const isMvLink = opts.kind === 'mv-link';
   const make = (ghost: boolean) => {
     const r = document.createElement('tr');
-    r.className = `cmt-row ${cls}${ghost ? ' ghost' : ''}`;
+    r.className = isMvLink ? '__ad-cmt-row __ad-mv-link' : '__ad-cmt-row';
+    r.dataset.cmtRow = '1';
+    r.dataset.cmtKind = opts.kind;
+    if (opts.resolved) r.dataset.resolved = '1';
+    if (opts.resolvedNote) r.dataset.resolvedNote = '1';
+    if (isMvLink) r.dataset.mvLink = '1';
+    if (ghost) r.dataset.ghost = '1';
     const td = document.createElement('td');
     td.colSpan = 2;
     const body = document.createElement('div');
-    body.className = 'cmt-body';
+    body.className = '__ad-cmt-body';
+    body.dataset.cmtBody = '1';
     td.appendChild(body);
     r.appendChild(td);
     return r;
@@ -72,9 +95,9 @@ function addRow(
 }
 
 export function cleanupCommentRows(el: Element) {
-  for (const row of el.querySelectorAll('tr.cmt-row:not(.mv-link)')) {
-    if (!row.classList.contains('ghost')) {
-      const body = row.querySelector('.cmt-body');
+  for (const row of el.querySelectorAll('[data-cmt-row]:not([data-mv-link])')) {
+    if (!row.hasAttribute('data-ghost')) {
+      const body = row.querySelector('[data-cmt-body]');
       if (body) render(null, body);
     }
     row.remove();
@@ -85,13 +108,17 @@ function drawThreadRows(t: Thread, tr: Element, other: Element, view: boolean, a
   const slices = buildThreadSlices(t);
   for (let idx = slices.length - 1; idx >= 0; idx -= 1) {
     const slice = slices[idx];
-    const [realRow, ghostRow] = addRow(tr, other, slice.cls);
+    const [realRow, ghostRow] = addRow(tr, other, {
+      kind: slice.kind,
+      resolved: slice.resolved,
+      resolvedNote: slice.resolvedNote !== undefined,
+    });
     realRow.dataset.sent = String(t.key);
     ghostRow.dataset.sent = String(t.key);
     ghostRow.setAttribute('aria-hidden', 'true');
     ghostRow.inert = true;
-    const realBody = realRow.querySelector<HTMLElement>('.cmt-body');
-    const ghostBody = ghostRow.querySelector<HTMLElement>('.cmt-body');
+    const realBody = realRow.querySelector<HTMLElement>('[data-cmt-body]');
+    const ghostBody = ghostRow.querySelector<HTMLElement>('[data-cmt-body]');
     if (realBody) {
       render(h(ThreadItemContent, {thread: t, slice, view, actions}), realBody);
       if (ghostBody) ghostBody.innerHTML = realBody.innerHTML;
@@ -114,14 +141,14 @@ export function syncThreadsInDiff(
   actions: ThreadActions,
 ): LostThread[] {
   cleanupCommentRows(el);
-  const sides = el.querySelectorAll('.d2h-file-side-diff');
+  const sides = el.querySelectorAll('[data-diff-pane]');
   if (sides.length < 2) {
     return threads
       .filter(t => t.line !== null && t.line !== undefined)
       .map(t => ({thread: t, label: `${t.side}:${t.line}`}));
   }
-  const L = [...sides[0].querySelectorAll('tbody tr')];
-  const R = [...sides[1].querySelectorAll('tbody tr')];
+  const L = [...sides[0].querySelectorAll('[data-diff-row]')];
+  const R = [...sides[1].querySelectorAll('[data-diff-row]')];
   const lost: LostThread[] = [];
   for (const t of threads) {
     if (t.line === null || t.line === undefined) continue;
@@ -138,7 +165,7 @@ export function syncThreadsInDiff(
 
 // Колонки — две таблицы, и перенесённая строка одной выше своей пары в другой: пара встаёт на высоту большей
 export function alignRows(el: Element) {
-  const sides = el.querySelectorAll('.d2h-file-side-diff tbody');
+  const sides = el.querySelectorAll('[data-diff-tbody]');
   if (sides.length < 2) return;
   const [L, R] = [...sides].map(tb => [...(tb as HTMLTableSectionElement).rows]);
   if (L.length !== R.length) return;
@@ -152,12 +179,24 @@ export function alignRows(el: Element) {
   });
 }
 
+function tagDiffStructure(el: Element) {
+  el.querySelectorAll('.d2h-file-side-diff').forEach((pane, s) => {
+    const side: Side = s === 0 ? 'old' : 'new';
+    (pane as HTMLElement).dataset.diffPane = side;
+    const tbody = pane.querySelector('tbody');
+    if (tbody) (tbody as HTMLElement).dataset.diffTbody = side;
+    for (const tr of pane.querySelectorAll('tbody tr')) {
+      (tr as HTMLElement).dataset.diffRow = '1';
+    }
+  });
+}
+
 // Каждый блок markdown встаёт в левую колонку напротив первой строки своего исходника
 function renderDoc(f: AnalysisFile, el: HTMLElement) {
-  const sides = el.querySelectorAll('.d2h-file-side-diff');
+  const sides = el.querySelectorAll('[data-diff-pane]');
   if (sides.length < 2) return;
-  const L = [...sides[0].querySelectorAll('tbody tr')];
-  const R = [...sides[1].querySelectorAll('tbody tr')];
+  const L = [...sides[0].querySelectorAll('[data-diff-row]')];
+  const R = [...sides[1].querySelectorAll('[data-diff-row]')];
   if (L.length !== R.length) return;
   const rowOf = new Map<number, number>();
   R.forEach((tr, k) => {
@@ -168,10 +207,12 @@ function renderDoc(f: AnalysisFile, el: HTMLElement) {
     const k = rowOf.get(b.start);
     if (k === undefined) continue;
     const tr = L[k] as HTMLTableRowElement;
-    tr.classList.add('doc-row');
+    tr.dataset.docRow = '1';
     tr.dataset.from = String(b.start);
     tr.dataset.to = String(b.end);
-    if (tr.lastElementChild) tr.lastElementChild.innerHTML = `<div class="doc-cell">${b.html}</div>`;
+    if (tr.lastElementChild) {
+      tr.lastElementChild.innerHTML = `<div class="__ad-doc-cell" data-doc-cell="1">${b.html}</div>`;
+    }
   }
   const h = getHljs();
   if (h) markup.highlight(sides[0], h);
@@ -183,30 +224,31 @@ function decorateMovesAndFresh(
   el: HTMLElement,
   onJump: (pairIndex: number, side: Side) => void,
 ) {
-  const sides = el.querySelectorAll('.d2h-file-side-diff');
+  const sides = el.querySelectorAll('[data-diff-pane]');
   if (sides.length < 2) return;
-  const L = [...sides[0].querySelectorAll('tbody tr')];
-  const R = [...sides[1].querySelectorAll('tbody tr')];
+  const L = [...sides[0].querySelectorAll('[data-diff-row]')];
+  const R = [...sides[1].querySelectorAll('[data-diff-row]')];
   const mo = new Set(f.moved_old || []);
   const mn = new Set(f.moved_new || []);
   const fr = new Set(f.fresh || []);
   if (fr.size) {
     for (const tr of R) {
       const n = lineNum(tr);
-      if (n !== null && fr.has(n)) tr.querySelector('.d2h-code-side-linenumber')?.classList.add('fresh');
+      const ln = n !== null && fr.has(n) ? tr.querySelector<HTMLElement>('.d2h-code-side-linenumber') : null;
+      if (ln) ln.dataset.fresh = '1';
     }
   }
   for (const tr of L) {
     const n = lineNum(tr);
     if (n !== null && mo.has(n) && tr.querySelector('.d2h-del')) {
-      tr.classList.add('mv');
+      (tr as HTMLElement).dataset.mv = '1';
       (tr as HTMLElement).title = movedTitle(pairs, 'old', f.old, n);
     }
   }
   for (const tr of R) {
     const n = lineNum(tr);
     if (n !== null && mn.has(n) && tr.querySelector('.d2h-ins')) {
-      tr.classList.add('mv');
+      (tr as HTMLElement).dataset.mv = '1';
       (tr as HTMLElement).title = movedTitle(pairs, 'new', f.new, n);
     }
   }
@@ -220,17 +262,17 @@ function decorateMovesAndFresh(
       const [rows, others] = side === 'old' ? [L, R] : [R, L];
       const idx = rows.findIndex(tr => {
         const n = lineNum(tr);
-        return n !== null && n >= start && n <= end && tr.classList.contains('mv');
+        return n !== null && n >= start && n <= end && tr.hasAttribute('data-mv');
       });
       const lbl = `${side === 'old' ? '↳ в' : '↰ из'} ${opath}:${ostart}–${oend}`;
       if (idx >= 0) {
-        const [realRow, ghostRow] = addRow(rows[idx], others[idx], 'mv-link', true);
+        const [realRow, ghostRow] = addRow(rows[idx], others[idx], {kind: 'mv-link'}, true);
         const linkHtml = `<a href="#" data-jump="${k}" data-side="${other}">${esc(lbl)}</a>`;
-        const rb = realRow.querySelector('.cmt-body');
-        const gb = ghostRow.querySelector('.cmt-body');
+        const rb = realRow.querySelector('[data-cmt-body]');
+        const gb = ghostRow.querySelector('[data-cmt-body]');
         if (rb) {
           rb.innerHTML = linkHtml;
-          rb.querySelector('a')?.addEventListener('click', e => {
+          rb.querySelector('[data-jump]')?.addEventListener('click', e => {
             e.preventDefault();
             onJump(k, other);
           });
@@ -247,15 +289,15 @@ function expandControls(f: AnalysisFile, el: HTMLElement, onBeforeExpand: () => 
   const lines = f.lines || [];
   const p = parsePatch(f.view || '');
   if (!expandable({lines}, p)) return;
-  const sides = [...el.querySelectorAll('.d2h-file-side-diff tbody')];
-  const info = sides.map(tb => [...tb.querySelectorAll('tr')].filter(tr => tr.querySelector('td.d2h-info')));
+  const sides = [...el.querySelectorAll('[data-diff-tbody]')];
+  const info = sides.map(tb => [...tb.querySelectorAll('[data-diff-row]')].filter(tr => tr.querySelector('.d2h-info')));
   if (info.some(rows => rows.length !== p.hunks.length)) return;
   const tail = gap(p, lines.length, p.hunks.length);
   if (tail[1] >= tail[0]) {
     sides.forEach((tb, s) => {
       tb.insertAdjacentHTML(
         'beforeend',
-        '<tr><td class="d2h-code-side-linenumber d2h-info"></td>' +
+        '<tr data-diff-row="1"><td class="d2h-code-side-linenumber d2h-info"></td>' +
           '<td class="d2h-info"><div class="d2h-code-side-line"></div></td></tr>',
       );
       if (tb.lastElementChild) info[s].push(tb.lastElementChild as HTMLTableRowElement);
@@ -266,7 +308,7 @@ function expandControls(f: AnalysisFile, el: HTMLElement, onBeforeExpand: () => 
     const left = to - from + 1;
     if (left <= 0) return;
     const btn = (dir: 'up' | 'down', size: number, icon: string, title: string) =>
-      `<button data-dir="${dir}" data-size="${size}" title="${title}">${icon}</button>`;
+      `<button data-expand-btn="1" data-dir="${dir}" data-size="${size}" title="${title}">${icon}</button>`;
     const all = btn(k ? 'down' : 'up', left, '↕', `все ${left} стр.`);
     const btns =
       left <= 2 * EXPAND_STEP
@@ -282,10 +324,10 @@ function expandControls(f: AnalysisFile, el: HTMLElement, onBeforeExpand: () => 
       if (lineDiv) lineDiv.style.minHeight = `${btns.length * 20}px`;
       const td = tr.querySelector<HTMLElement>('.d2h-code-side-linenumber');
       if (!td) continue;
-      td.classList.add('expand');
+      td.className = `${td.className} __ad-expand`;
       td.innerHTML = btns.join('');
       td.addEventListener('click', e => {
-        const b = (e.target as Element | null)?.closest('button') as HTMLButtonElement | null;
+        const b = (e.target as Element | null)?.closest('[data-expand-btn]') as HTMLButtonElement | null;
         if (!b) return;
         onBeforeExpand();
         f.view = f.view || '';
@@ -298,7 +340,7 @@ function expandControls(f: AnalysisFile, el: HTMLElement, onBeforeExpand: () => 
   });
 }
 
-const FILE_CMTS_CLS = 'file-cmts px-2.5 py-1.5 text-sm text-base-content/60';
+const FILE_CMTS_CLS = '__ad-file-cmts px-2.5 py-1.5 text-sm text-base-content/60';
 
 export function drawDiff(
   file: AnalysisFile,
@@ -330,6 +372,7 @@ export function drawDiff(
   });
   ui.draw();
   ui.highlightCode();
+  tagDiffStructure(el);
   if (isDoc(file, data)) renderDoc(file, el);
   decorateMovesAndFresh(file, data.pairs, el, onJump);
   expandControls(file, el, onBeforeExpand, onRedraw);
@@ -346,26 +389,29 @@ export function drawDiff(
 }
 
 export function flash(el: Element) {
-  const cls = el.tagName === 'TR' ? 'jump' : 'flash';
-  el.classList.add(cls);
-  setTimeout(() => el.classList.remove(cls), 1500);
+  const hEl = el as HTMLElement;
+  const attr = hEl.hasAttribute('data-diff-row') || hEl.hasAttribute('data-cmt-row') ? 'jump' : 'flash';
+  hEl.dataset[attr] = '1';
+  setTimeout(() => {
+    delete hEl.dataset[attr];
+  }, 1500);
 }
 
 function flashRows(rows: Element[]) {
   if (!rows.length) return;
   rows[0].scrollIntoView({block: 'center'});
-  for (const tr of rows) tr.classList.add('jump');
+  for (const tr of rows) (tr as HTMLElement).dataset.jump = '1';
   setTimeout(() => {
-    for (const tr of rows) tr.classList.remove('jump');
+    for (const tr of rows) delete (tr as HTMLElement).dataset.jump;
   }, 1500);
 }
 
 export function jumpToMoveRows(detailsEl: Element, start: number, end: number, side: Side): boolean {
-  const pane = detailsEl.querySelectorAll('.d2h-file-side-diff')[side === 'old' ? 0 : 1];
+  const pane = detailsEl.querySelectorAll('[data-diff-pane]')[side === 'old' ? 0 : 1];
   const rows = pane
-    ? [...pane.querySelectorAll('tbody tr')].filter(tr => {
+    ? [...pane.querySelectorAll('[data-diff-row]')].filter(tr => {
         const n = lineNum(tr);
-        return n !== null && n >= start && n <= end && tr.classList.contains('mv');
+        return n !== null && n >= start && n <= end && tr.hasAttribute('data-mv');
       })
     : [];
   if (!rows.length) return false;
@@ -375,7 +421,9 @@ export function jumpToMoveRows(detailsEl: Element, start: number, end: number, s
 
 export function showMatch(detailsEl: Element, n: number, patch: string) {
   const t = lineTargets(patch)[n] || {kind: 'head' as const};
-  const panes = [...detailsEl.querySelectorAll('.d2h-file-side-diff')].map(p => [...p.querySelectorAll('tbody tr')]);
+  const panes = [...detailsEl.querySelectorAll('[data-diff-pane]')].map(p => [
+    ...p.querySelectorAll('[data-diff-row]'),
+  ]);
   let k = -1;
   if (panes.length === 2 && panes[0].length === panes[1].length) {
     const rows = panes[t.kind === 'old' ? 0 : 1];
@@ -384,7 +432,7 @@ export function showMatch(detailsEl: Element, n: number, patch: string) {
   }
   if (k < 0) {
     detailsEl.scrollIntoView({block: 'start'});
-    const sum = detailsEl.querySelector('summary');
+    const sum = detailsEl.querySelector('[data-file-summary]');
     if (sum) flash(sum);
     return;
   }
@@ -398,7 +446,7 @@ function addFindCopy(d: HTMLElement, patch: string | undefined) {
   d.dataset.copy = '1';
   if (!patch?.includes('@@')) return;
   const box = document.createElement('div');
-  box.className = 'find-copy';
+  box.dataset.findCopy = '1';
   const rows = document.createDocumentFragment();
   patch.split('\n').forEach((text, n) => {
     if (!text) return;
@@ -417,12 +465,12 @@ export function queueFindCopies(getPatch: (index: number) => string | undefined)
   copiesQueued = true;
   const idle = window.requestIdleCallback || (fn => setTimeout(fn, 50));
   const step = () => {
-    const d = document.querySelector<HTMLElement>('details.file:not([data-drawn]):not([data-copy])');
+    const d = document.querySelector<HTMLElement>('[data-file-card]:not([data-drawn]):not([data-copy])');
     if (!d) {
       copiesQueued = false;
       return;
     }
-    const idx = +d.id.slice(1);
+    const idx = fileCardIndex(d);
     addFindCopy(d, getPatch(idx));
     idle(step);
   };

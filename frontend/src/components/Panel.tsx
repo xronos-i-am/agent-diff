@@ -23,7 +23,7 @@ export interface PanelProps {
 }
 
 const PITEM_BASE =
-  'pitem block w-full text-left border-0 border-l-[3px] py-1 pr-3 text-sm leading-snug cursor-pointer hover:bg-base-200';
+  'block w-full text-left border-0 border-l-[3px] py-1 pr-3 text-sm leading-snug cursor-pointer hover:bg-base-200';
 const EMPTY_CLS = 'p-3 text-sm text-base-content/60';
 
 function pitemCls(active: boolean, extra = ''): string {
@@ -51,12 +51,13 @@ function TocFileButton({
     <button
       type="button"
       class={pitemCls(cur)}
+      data-panel-item="1"
       data-file={fileIndex}
       title={full}
       style={{paddingLeft: `${12 + depth * 14}px`}}
       onClick={() => onOpenToc(null, fileIndex)}
     >
-      <span class="tpath block min-w-0 font-mono">
+      <span class="__ad-tpath block min-w-0 font-mono">
         <bdi>{text}</bdi>
       </span>
     </button>
@@ -90,6 +91,7 @@ function PanelThreadItem({
     <button
       type="button"
       class={pitemCls(isCurrent, `pl-[26px] ${thread.resolved ? 'opacity-55 ' : ''}`)}
+      data-panel-item="1"
       data-key={thread.key}
       onClick={() => onOpen(thread.key)}
     >
@@ -148,7 +150,7 @@ function TreeNodes({
           <div key={`d-${n.path}`}>
             <button
               type="button"
-              class="tdir flex gap-1 w-full text-left border-0 bg-transparent py-[3px] px-3 text-sm leading-snug cursor-pointer hover:bg-base-200"
+              class="flex gap-1 w-full text-left border-0 bg-transparent py-[3px] px-3 text-sm leading-snug cursor-pointer hover:bg-base-200"
               data-dir={n.path}
               aria-expanded={!shut}
               title={n.path}
@@ -156,7 +158,7 @@ function TreeNodes({
               onClick={() => onToggleDir(n.path)}
             >
               <span class="flex-none w-4 text-base-content/60">{shut ? '▸' : '▾'}</span>
-              <span class="tpath block min-w-0 font-mono">
+              <span class="__ad-tpath block min-w-0 font-mono">
                 <bdi>{n.name}/</bdi>
               </span>
             </button>
@@ -281,7 +283,7 @@ export function Panel({
               return (
                 <section key={`${g.kind}-${g.file ?? gi}`}>
                   <h4
-                    class="tpath mx-3 mt-2.5 mb-0.5 font-mono font-semibold text-[13px] text-base-content/60"
+                    class="__ad-tpath mx-3 mt-2.5 mb-0.5 font-mono font-semibold text-[13px] text-base-content/60"
                     title={title}
                   >
                     <bdi>{title}</bdi>
@@ -316,7 +318,7 @@ export function Panel({
                     <h4 class={`${nested ? 'ml-[26px]' : 'ml-3'} mr-3 mt-2.5 mb-0.5`}>
                       <button
                         type="button"
-                        class="thead block w-full text-left font-mono font-semibold text-[13px] text-base-content/60 truncate cursor-pointer bg-transparent border-0 p-0 hover:text-base-content"
+                        class="block w-full text-left font-mono font-semibold text-[13px] text-base-content/60 truncate cursor-pointer bg-transparent border-0 p-0 hover:text-base-content"
                         data-target={sec.target}
                         title={title}
                         onClick={() => onOpenToc(sec.target)}

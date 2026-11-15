@@ -108,7 +108,7 @@ export function DiffIsland({
     if (!detailsEl || !diffEl || drawnRef.current) return;
     drawnRef.current = true;
     detailsEl.dataset.drawn = '1';
-    detailsEl.querySelector('.find-copy')?.remove();
+    detailsEl.querySelector('[data-find-copy]')?.remove();
     diffEl.style.minHeight = '';
     redrawDiff();
   };
@@ -160,7 +160,7 @@ export function DiffIsland({
   return (
     <>
       {lostThreads.length > 0 && (
-        <div class="diff-lost">
+        <div>
           {lostThreads.map(item => (
             <div key={item.thread.key}>
               <div class="text-base-content/60 mt-1 text-sm">{item.label}</div>
@@ -169,7 +169,7 @@ export function DiffIsland({
           ))}
         </div>
       )}
-      <div class="diff-view" ref={diffRef} />
+      <div class="__ad-diff-view" data-diff-view="1" ref={diffRef} />
     </>
   );
 }

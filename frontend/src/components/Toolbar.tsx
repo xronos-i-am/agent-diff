@@ -11,7 +11,7 @@ export interface ReaskState {
 }
 
 export function setBarHeight(el?: HTMLElement | null) {
-  const bar = el ?? document.querySelector<HTMLElement>('.toolbar');
+  const bar = el ?? document.querySelector<HTMLElement>('[data-toolbar]');
   if (bar) document.documentElement.style.setProperty('--bar-h', `${bar.offsetHeight}px`);
 }
 
@@ -67,7 +67,8 @@ export function Toolbar({
   return (
     <div id="barhost" class="sticky top-0 z-20">
       <div
-        class="toolbar bg-base-100 px-4 py-2 border-b border-base-content/15 flex gap-2 items-center flex-wrap"
+        data-toolbar="1"
+        class="bg-base-100 px-4 py-2 border-b border-base-content/15 flex gap-2 items-center flex-wrap"
         ref={barRef}
       >
         <button

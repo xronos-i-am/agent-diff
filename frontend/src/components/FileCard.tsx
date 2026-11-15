@@ -70,16 +70,22 @@ export function FileCard({
   return (
     <details
       ref={detailsRef}
-      class={`file group border border-base-content/15 rounded-md my-2 ${SCROLL_MT}`}
+      class={`group border border-base-content/15 rounded-md my-2 ${SCROLL_MT}`}
       id={`f${index}`}
+      data-file-card="1"
+      data-file-index={index}
       data-path={path}
+      data-open={open ? '1' : undefined}
       open={open}
       onToggle={e => {
         const nextOpen = e.currentTarget.open;
         if (nextOpen !== open) onToggleOpen(nextOpen);
       }}
     >
-      <summary class="cursor-pointer px-2.5 py-1.5 bg-base-200 rounded-md group-open:rounded-b-none group-open:border-b group-open:border-base-content/15 flex gap-2.5 items-baseline flex-wrap">
+      <summary
+        data-file-summary="1"
+        class="cursor-pointer px-2.5 py-1.5 bg-base-200 rounded-md group-open:rounded-b-none group-open:border-b group-open:border-base-content/15 flex gap-2.5 items-baseline flex-wrap"
+      >
         <span class="font-mono font-semibold break-all">{label(file)}</span>
         <button
           type="button"
@@ -98,7 +104,7 @@ export function FileCard({
           </span>
         )}
         <label
-          class="viewed-box ml-auto text-sm text-base-content/60 inline-flex items-center gap-1.5 cursor-pointer"
+          class="ml-auto text-sm text-base-content/60 inline-flex items-center gap-1.5 cursor-pointer"
           onClick={e => e.stopPropagation()}
           onKeyDown={e => {
             if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
@@ -106,6 +112,7 @@ export function FileCard({
         >
           <input
             type="checkbox"
+            data-viewed-toggle="1"
             class="checkbox checkbox-xs"
             checked={!open}
             onChange={e => onToggleOpen(!e.currentTarget.checked)}
@@ -114,7 +121,7 @@ export function FileCard({
         </label>
       </summary>
       {headerThreads.length > 0 && (
-        <div class="file-cmts px-2.5 py-1.5">
+        <div class="__ad-file-cmts px-2.5 py-1.5">
           {headerThreads.map(t => (
             <ThreadBox key={t.key} thread={t} view={view} actions={actions} />
           ))}

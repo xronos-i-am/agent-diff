@@ -10,7 +10,7 @@ import {
 } from '@floating-ui/dom';
 import type {RefObject} from 'preact';
 import {useLayoutEffect, useRef} from 'preact/hooks';
-import {lineNum} from '../diffDom.ts';
+import {fileCardIndex, lineNum, rowCodeText} from '../diffDom.ts';
 import type {SelectedSpan, TalkApi} from '../talk.ts';
 import type {Side} from '../types.ts';
 
@@ -26,26 +26,26 @@ export function pickSelection(talk: TalkApi): PickedSelection | null {
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || !sel.anchorNode || !sel.focusNode) return null;
   const el = (n: Node) => (n.nodeType === 1 ? (n as Element) : n.parentElement);
-  const a = el(sel.anchorNode)?.closest('tr');
-  const b = el(sel.focusNode)?.closest('tr');
-  const pane = a?.closest('.d2h-file-side-diff');
-  if (!pane || !a || !b || b.closest('.d2h-file-side-diff') !== pane) return null;
-  const block = pane.closest('details.file');
+  const a = el(sel.anchorNode)?.closest('[data-diff-row]');
+  const b = el(sel.focusNode)?.closest('[data-diff-row]');
+  const pane = a?.closest('[data-diff-pane]');
+  if (!pane || !a || !b || b.closest('[data-diff-pane]') !== pane) return null;
+  const block = pane.closest('[data-file-card]') as HTMLElement | null;
   if (!block) return null;
-  const panes = [...block.querySelectorAll('.d2h-file-side-diff')];
+  const panes = [...block.querySelectorAll('[data-diff-pane]')];
   const sideIdx = panes.indexOf(pane);
-  const all = [...pane.querySelectorAll('tbody tr')] as HTMLTableRowElement[];
-  const [i1, i2] = [all.indexOf(a), all.indexOf(b)].sort((x, y) => x - y);
+  const all = [...pane.querySelectorAll('[data-diff-row]')] as HTMLTableRowElement[];
+  const [i1, i2] = [all.indexOf(a as HTMLTableRowElement), all.indexOf(b as HTMLTableRowElement)].sort((x, y) => x - y);
   const range = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : undefined;
   const fallbackRect = range?.getBoundingClientRect();
 
   // Выделение в рендере вычитки — это строки исходника тех блоков, которых оно коснулось
-  if (sideIdx === 0 && block.querySelector('.doc-row')) {
+  if (sideIdx === 0 && block.querySelector('[data-doc-row]')) {
     const hit = all.slice(i1, i2 + 1).filter(tr => tr.dataset.from);
     if (!hit.length) return null;
     const start = +(hit[0].dataset.from || '0');
     const end = +(hit[hit.length - 1].dataset.to || '0');
-    const rall = [...panes[1].querySelectorAll('tbody tr')] as HTMLTableRowElement[];
+    const rall = [...panes[1].querySelectorAll('[data-diff-row]')] as HTMLTableRowElement[];
     const rrows = rall.filter(tr => {
       const n = lineNum(tr);
       return n !== null && n >= start && n <= end;
@@ -53,11 +53,11 @@ export function pickSelection(talk: TalkApi): PickedSelection | null {
     if (!rrows.length) return null;
     return {
       ...talk.select({
-        file: +block.id.slice(1),
+        file: fileCardIndex(block),
         side: 'new',
         start,
         end,
-        code: rrows.map(tr => tr.querySelector('.d2h-code-line-ctn')?.textContent || '').join('\n'),
+        code: rrows.map(rowCodeText).join('\n'),
       }),
       rows: [...hit, ...rrows],
       range,
@@ -67,7 +67,7 @@ export function pickSelection(talk: TalkApi): PickedSelection | null {
 
   const rows = all.slice(i1, i2 + 1).filter(tr => lineNum(tr) !== null);
   if (!rows.length) return null;
-  const file = +block.id.slice(1);
+  const file = fileCardIndex(block);
   const side: Side = sideIdx === 0 ? 'old' : 'new';
   return {
     ...talk.select({
@@ -75,7 +75,7 @@ export function pickSelection(talk: TalkApi): PickedSelection | null {
       side,
       start: lineNum(rows[0]),
       end: lineNum(rows[rows.length - 1]),
-      code: rows.map(tr => tr.querySelector('.d2h-code-line-ctn')?.textContent || '').join('\n'),
+      code: rows.map(rowCodeText).join('\n'),
     }),
     rows,
     range,
@@ -199,7 +199,11 @@ export function AskPopover({
           }
         }}
       >
-        {title && <div class="where font-mono text-sm text-base-content/60 mb-1.5">{title}</div>}
+        {title && (
+          <div data-ask-where="1" class="font-mono text-sm text-base-content/60 mb-1.5">
+            {title}
+          </div>
+        )}
         {code && (
           <pre class="max-h-40 overflow-auto mb-2 text-sm bg-base-200 border border-base-content/15 rounded-md p-1.5">
             {code}
@@ -207,6 +211,7 @@ export function AskPopover({
         )}
         <textarea
           ref={taRef}
+          data-ask-input="1"
           class="textarea w-full min-h-[70px] text-sm"
           placeholder={title || code ? 'Комментарий к фрагменту' : 'Ответ'}
         />

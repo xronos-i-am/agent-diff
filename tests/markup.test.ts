@@ -7,7 +7,7 @@ const {render, highlight, blocks} = createMarkup();
 
 test('блок кода несёт язык в классе, код внутри экранирован', () => {
   const html = render('```python\nprint("<b>")\n```');
-  assert.match(html, /<pre><code class="language-python">/);
+  assert.match(html, /<pre><code data-md-code="1" class="language-python">/);
   assert.match(html, /&lt;b&gt;/);
   assert.doesNotMatch(html, /<b>/);
 });
@@ -60,7 +60,7 @@ test('ошибка рендера даёт экранированный текс
   }));
   assert.equal(
     broken.render('<b>a</b> & "q"'),
-    '<div class="md" style="white-space:pre-wrap">&lt;b&gt;a&lt;/b&gt; &amp; &quot;q&quot;</div>',
+    '<div class="__ad-md" data-md="1" style="white-space:pre-wrap">&lt;b&gt;a&lt;/b&gt; &amp; &quot;q&quot;</div>',
   );
 });
 

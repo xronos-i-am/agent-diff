@@ -141,42 +141,42 @@ class PageUiTest(unittest.TestCase):
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(url, wait_until="load")
-            page.wait_for_selector("#root details.file[data-drawn]")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
 
             # Контракты window.D и window.rebuild
             has_contract = page.evaluate("() => Boolean(window.D && typeof window.rebuild === 'function')")
             self.assertTrue(has_contract)
 
             # Подсветка markdown через MutationObserver
-            page.wait_for_selector("#general .md pre code[data-highlighted]")
+            page.wait_for_selector("#general [data-md] [data-md-code][data-highlighted]")
 
             # Боковая панель: 3 вкладки и сворачивание каталога в дереве
             page.click("#count-btn")
             page.wait_for_selector("#panel:not([hidden])")
-            self.assertGreater(page.locator("#panel .pitem").count(), 0)
-            page.click('#panel button[data-tab="order"]')
-            self.assertGreater(page.locator("#panel .thead").count(), 0)
-            page.click('#panel button[data-tab="tree"]')
-            self.assertGreater(page.locator("#panel .tdir").count(), 0)
-            first_dir = page.locator("#panel .tdir").first
+            self.assertGreater(page.locator("#panel [data-panel-item]").count(), 0)
+            page.click('#panel [data-tab="order"]')
+            self.assertGreater(page.locator("#panel [data-target]").count(), 0)
+            page.click('#panel [data-tab="tree"]')
+            self.assertGreater(page.locator("#panel [data-dir]").count(), 0)
+            first_dir = page.locator("#panel [data-dir]").first
             first_dir.click()
             self.assertEqual(first_dir.get_attribute("aria-expanded"), "false")
-            page.click('#panel button[data-a="close-panel"]')
+            page.click('#panel [data-a="close-panel"]')
 
             # Вкладка сворачивания/разворачивания и чекбокс "просмотрен"
-            app_sel = 'details.file[data-path="src/app.py"]'
-            extra_sel = 'details.file[data-path="src/extra.py"]'
-            self.assertTrue(page.eval_on_selector(app_sel, "el => el.open"))
-            self.assertFalse(page.eval_on_selector(extra_sel, "el => el.open"))
-            page.click(f"{app_sel} .viewed-box input")
-            self.assertFalse(page.eval_on_selector(app_sel, "el => el.open"))
-            page.click('#barhost button[data-a="open"]')
-            self.assertTrue(page.eval_on_selector(app_sel, "el => el.open"))
+            app_sel = '[data-file-card][data-path="src/app.py"]'
+            extra_sel = '[data-file-card][data-path="src/extra.py"]'
+            self.assertTrue(page.eval_on_selector(app_sel, "el => el.hasAttribute('data-open')"))
+            self.assertFalse(page.eval_on_selector(extra_sel, "el => el.hasAttribute('data-open')"))
+            page.click(f"{app_sel} [data-viewed-toggle]")
+            self.assertFalse(page.eval_on_selector(app_sel, "el => el.hasAttribute('data-open')"))
+            page.click('#barhost [data-a="open"]')
+            self.assertTrue(page.eval_on_selector(app_sel, "el => el.hasAttribute('data-open')"))
 
             # Выделение строки и позиционирование #ask-btn и #ask через @floating-ui/dom внутри окна
             page.evaluate(
                 """(sel) => {
-                const tr = document.querySelectorAll(sel + ' .d2h-file-side-diff')[1].querySelectorAll('tbody tr:not(.cmt-row)')[1];
+                const tr = document.querySelectorAll(sel + ' [data-diff-pane]')[1].querySelectorAll('[data-diff-row]')[1];
                 const ctn = tr.querySelector('.d2h-code-line-ctn');
                 const range = document.createRange();
                 range.selectNodeContents(ctn);
@@ -204,30 +204,30 @@ class PageUiTest(unittest.TestCase):
             self.assertLessEqual(ask_box["x"] + ask_box["width"], 1280)
             self.assertLessEqual(ask_box["y"] + ask_box["height"], 800)
 
-            page.fill("#ask textarea", "Вопрос по строке")
-            page.click('#ask button[data-a="send"]')
-            page.wait_for_selector(f'{app_sel} tr.sent-row:has-text("Вопрос по строке")')
+            page.fill("#ask [data-ask-input]", "Вопрос по строке")
+            page.click('#ask [data-a="send"]')
+            page.wait_for_selector(f'{app_sel} [data-cmt-row][data-cmt-kind="sent"]:has-text("Вопрос по строке")')
 
             # Ответ на комментарий агента и перевод в "решено" + раскрытие обратно
-            page.locator(f"{app_sel} tr.cmt-row:not(.ghost) button.reply-btn").first.click()
+            page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-a="reply"]').first.click()
             page.wait_for_selector("#ask", state="visible")
-            page.fill("#ask textarea", "Уточнение")
-            page.click('#ask button[data-a="send"]')
-            page.locator(f"{app_sel} tr.cmt-row:not(.ghost) button.resolve-btn").first.click()
-            page.wait_for_selector(f"{app_sel} tr.cmt-row:not(.ghost).resolved-note")
-            page.locator(f"{app_sel} tr.cmt-row:not(.ghost).resolved-note").first.click()
-            page.wait_for_function("(sel) => !document.querySelector(sel + ' tr.resolved-note')", arg=app_sel)
+            page.fill("#ask [data-ask-input]", "Уточнение")
+            page.click('#ask [data-a="send"]')
+            page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-a="resolve"]').first.click()
+            page.wait_for_selector(f"{app_sel} [data-cmt-row]:not([data-ghost])[data-resolved-note]")
+            page.locator(f"{app_sel} [data-cmt-row]:not([data-ghost])[data-resolved-note]").first.click()
+            page.wait_for_function("(sel) => !document.querySelector(sel + ' [data-resolved-note]')", arg=app_sel)
 
             # Кнопка "Свернуть всё" и rebuild с сохранением data-drawn
-            page.click('#barhost button[data-a="close"]')
-            page.wait_for_function("(sel) => !document.querySelector(sel).open", arg=extra_sel)
+            page.click('#barhost [data-a="close"]')
+            page.wait_for_function("(sel) => !document.querySelector(sel).hasAttribute('data-open')", arg=extra_sel)
             page.evaluate("() => window.rebuild(JSON.parse(JSON.stringify(window.D)))")
             self.assertTrue(page.eval_on_selector(app_sel, "el => el.dataset.drawn === '1'"))
 
             # Проверка живого экспорта HTML: #root в клоне пуст, в #data exported:true, и копия открывается в VIEW
             with page.expect_download() as dl_info:
                 page.evaluate("() => { delete window.showSaveFilePicker; }")
-                page.click('#barhost button[data-a="save-html"]')
+                page.click('#barhost [data-a="save-html"]')
             download = dl_info.value
             exported_path = os.path.join(self.tmp, "exported.html")
             download.save_as(exported_path)
@@ -239,12 +239,14 @@ class PageUiTest(unittest.TestCase):
             view_page = self._browser.new_page()
             view_page.on("pageerror", lambda e: errors.append(str(e)))
             view_page.goto(f"file://{exported_path}", wait_until="load")
-            view_page.wait_for_selector("#root details.file")
-            self.assertEqual(view_page.locator('#barhost button[data-a="save-html"]').count(), 0)
-            self.assertFalse(view_page.eval_on_selector(app_sel, "el => el.open"))
-            view_page.click(f"{app_sel} > summary")
-            view_page.wait_for_selector(f'{app_sel}[open][data-drawn="1"]')
-            self.assertEqual(view_page.locator(f"{app_sel} tr.cmt-row:not(.ghost).sent-row").count(), 2)
+            view_page.wait_for_selector("#root [data-file-card]")
+            self.assertEqual(view_page.locator('#barhost [data-a="save-html"]').count(), 0)
+            self.assertFalse(view_page.eval_on_selector(app_sel, "el => el.hasAttribute('data-open')"))
+            view_page.click(f"{app_sel} > [data-file-summary]")
+            view_page.wait_for_selector(f'{app_sel}[data-open][data-drawn="1"]')
+            self.assertEqual(
+                view_page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost])[data-cmt-kind="sent"]').count(), 2
+            )
             view_page.close()
             page.close()
             self.assertEqual(errors, [])
@@ -276,24 +278,24 @@ class PageUiTest(unittest.TestCase):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(f"file://{html_path}", wait_until="load")
         page.wait_for_selector("#f0[data-drawn]")
-        # Ждём idle-создания .find-copy у свёрнутого файла #f2
-        page.wait_for_selector("#f2 .find-copy [data-line]", state="attached")
+        # Ждём idle-создания [data-find-copy] у свёрнутого файла #f2
+        page.wait_for_selector("#f2 [data-find-copy] [data-line]", state="attached")
         # Событие beforematch раскрывает #f2 и рисует дифф
         page.evaluate(
             """() => {
-            const row = document.querySelector('#f2 .find-copy [data-line]');
+            const row = document.querySelector('#f2 [data-find-copy] [data-line]');
             row.dispatchEvent(new Event('beforematch', {bubbles: true}));
         }"""
         )
-        page.wait_for_selector('#f2[open][data-drawn="1"]')
-        self.assertEqual(page.locator("#f2 .find-copy").count(), 0)
+        page.wait_for_selector('#f2[data-open][data-drawn="1"]')
+        self.assertEqual(page.locator("#f2 [data-find-copy]").count(), 0)
 
-        # Вычитка markdown на docs/guide.md: слева .doc-row, выделение слева маппится на new: строки
-        doc_sel = 'details.file[data-path="docs/guide.md"]'
-        page.wait_for_selector(f"{doc_sel} .doc-row .doc-cell")
+        # Вычитка markdown на docs/guide.md: слева [data-doc-row], выделение слева маппится на new: строки
+        doc_sel = '[data-file-card][data-path="docs/guide.md"]'
+        page.wait_for_selector(f"{doc_sel} [data-doc-row] [data-doc-cell]")
         page.evaluate(
             """(sel) => {
-            const cell = document.querySelector(sel + ' .doc-row .doc-cell');
+            const cell = document.querySelector(sel + ' [data-doc-row] [data-doc-cell]');
             const range = document.createRange();
             range.selectNodeContents(cell);
             const selObj = window.getSelection();
@@ -306,7 +308,7 @@ class PageUiTest(unittest.TestCase):
         page.wait_for_selector("#ask-btn", state="visible")
         page.click("#ask-btn")
         page.wait_for_selector("#ask", state="visible")
-        self.assertIn("docs/guide.md new:", page.locator("#ask .where").text_content())
+        self.assertIn("docs/guide.md new:", page.locator("#ask [data-ask-where]").text_content())
         page.close()
         self.assertEqual(errors, [])
 

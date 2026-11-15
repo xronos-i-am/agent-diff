@@ -7,7 +7,7 @@ export interface MarkdownToken {
   attrSet(name: string, value: string): void;
 }
 
-export type LinkOpenRule = (
+export type TokenRenderRule = (
   tokens: MarkdownToken[],
   idx: number,
   options: Record<string, unknown>,
@@ -19,7 +19,8 @@ export interface MarkdownItLike {
   options?: Record<string, unknown>;
   renderer: {
     rules: {
-      link_open?: LinkOpenRule;
+      link_open?: TokenRenderRule;
+      fence?: TokenRenderRule;
     };
     render?(tokens: MarkdownToken[], options: Record<string, unknown>, env: unknown): string;
   };
@@ -27,6 +28,8 @@ export interface MarkdownItLike {
   render(src: string, env?: unknown): string;
   parse?(src: string, env: unknown): MarkdownToken[];
 }
+
+export const MD_CODE_PENDING = '[data-md] [data-md-code]:not([data-highlighted])';
 
 export type MarkdownItFactory = (options: {html: boolean; linkify: boolean; breaks: boolean}) => MarkdownItLike;
 
@@ -63,19 +66,27 @@ export const esc = (s: unknown): string =>
 // Опасные схемы ссылок (javascript:, vbscript:, data:, file:) отсекает validateLink самой библиотеки.
 export function createMarkup(factory: MarkdownItFactory = markdownit as unknown as MarkdownItFactory): MarkupApi {
   const md = factory({html: false, linkify: true, breaks: true}).disable('image');
-  const openLink: LinkOpenRule =
+  const openLink: TokenRenderRule =
     md.renderer.rules.link_open || ((tokens, i, options, _env, self) => self.renderToken(tokens, i, options));
   md.renderer.rules.link_open = (tokens, i, options, env, self) => {
     tokens[i].attrSet('rel', 'noopener noreferrer');
     return openLink(tokens, i, options, env, self);
   };
+  const fence = md.renderer.rules.fence;
+  if (fence) {
+    md.renderer.rules.fence = (tokens, i, options, env, self) => {
+      tokens[i].attrSet('data-md-code', '1');
+      return fence(tokens, i, options, env, self);
+    };
+  }
 
   // Ошибка рендера: текст экранируется, переводы строк сохраняются
-  const plain = (text: unknown): string => `<div class="md" style="white-space:pre-wrap">${esc(text ?? '')}</div>`;
+  const plain = (text: unknown): string =>
+    `<div class="__ad-md" data-md="1" style="white-space:pre-wrap">${esc(text ?? '')}</div>`;
 
   function render(text: unknown): string {
     try {
-      return `<div class="md">${md.render(String(text ?? ''))}</div>`;
+      return `<div class="__ad-md" data-md="1">${md.render(String(text ?? ''))}</div>`;
     } catch {
       return plain(text);
     }
@@ -83,7 +94,7 @@ export function createMarkup(factory: MarkdownItFactory = markdownit as unknown 
 
   // Подсвечивает блоки кода под root, у которых язык указан и известен hljs; автоопределения языка нет
   function highlight(root: HljsRoot, hljs: HljsLike): void {
-    for (const code of root.querySelectorAll('.md pre code:not([data-highlighted])')) {
+    for (const code of root.querySelectorAll(MD_CODE_PENDING)) {
       const lang = /(?:^|\s)language-(\S+)/.exec(code.className)?.[1];
       if (!lang || !hljs.getLanguage(lang)) continue;
       try {
@@ -108,7 +119,7 @@ export function createMarkup(factory: MarkdownItFactory = markdownit as unknown 
         result.push({
           start: 1,
           end: skip,
-          html: `<div class="md"><pre><code>${esc(lines.slice(0, skip).join('\n'))}</code></pre></div>`,
+          html: `<div class="__ad-md" data-md="1"><pre><code>${esc(lines.slice(0, skip).join('\n'))}</code></pre></div>`,
         });
       }
     }
@@ -133,7 +144,7 @@ export function createMarkup(factory: MarkdownItFactory = markdownit as unknown 
       result.push({
         start: first.map[0] + 1,
         end: first.map[1],
-        html: `<div class="md">${rendered}</div>`,
+        html: `<div class="__ad-md" data-md="1">${rendered}</div>`,
       });
     });
     return result;

@@ -75,8 +75,11 @@ export interface ThreadActions {
   onReopen: (threadKey: number) => void;
 }
 
+export type ThreadSliceKind = 'sent' | 'agent' | 'wait' | 'resolved-note';
+
 export interface ThreadSlice {
-  cls: string;
+  kind: ThreadSliceKind;
+  resolved: boolean;
   item?: ThreadItem;
   isFirst: boolean;
   isLast: boolean;
@@ -86,14 +89,15 @@ export interface ThreadSlice {
 export function buildThreadSlices(t: Thread): ThreadSlice[] {
   if (t.resolved) {
     const first = t.items[0];
-    const baseCls = first?.type === 'sent' ? 'sent-row' : first?.type === 'agent' ? 'agent' : 'agent-wait';
+    const kind: ThreadSliceKind = first?.type === 'sent' ? 'sent' : first?.type === 'agent' ? 'agent' : 'wait';
     return [
-      {cls: `${baseCls} resolved`, item: first, isFirst: true, isLast: false},
-      {cls: 'resolved resolved-note', isFirst: false, isLast: true, resolvedNote: t.replies},
+      {kind, resolved: true, item: first, isFirst: true, isLast: false},
+      {kind: 'resolved-note', resolved: true, isFirst: false, isLast: true, resolvedNote: t.replies},
     ];
   }
   return t.items.map((item, i) => ({
-    cls: item.type === 'sent' ? 'sent-row' : item.type === 'agent' ? 'agent' : 'agent-wait',
+    kind: item.type === 'sent' ? 'sent' : item.type === 'agent' ? 'agent' : 'wait',
+    resolved: false,
     item,
     isFirst: i === 0,
     isLast: i === t.items.length - 1,
@@ -158,7 +162,8 @@ export function ThreadItemContent({
           {showReply && (
             <button
               type="button"
-              class={`reply-btn ${THREAD_BTN_CLS}`}
+              class={THREAD_BTN_CLS}
+              data-a="reply"
               data-thread={thread.key}
               onClick={e => actions.onReply(thread.key, e.currentTarget)}
             >
@@ -168,7 +173,8 @@ export function ThreadItemContent({
           {showResolve && (
             <button
               type="button"
-              class={`resolve-btn ${THREAD_BTN_CLS}`}
+              class={THREAD_BTN_CLS}
+              data-a="resolve"
               data-thread={thread.key}
               onClick={() => actions.onResolve(thread.key)}
             >
@@ -182,7 +188,7 @@ export function ThreadItemContent({
 }
 
 function boxSliceClass(slice: ThreadSlice, isResolved: boolean, isSummary: boolean, view: boolean): string {
-  const isSent = slice.cls.includes('sent-row');
+  const isSent = slice.kind === 'sent';
   const tone = isSent ? 'bg-[var(--mine)] border-l-[var(--mine-edge)]' : 'bg-[var(--cmt)] border-l-[var(--cmt-edge)]';
   const spacing = isSummary ? 'px-2.5 my-0' : 'px-2.5 my-1';
   const padAndText =

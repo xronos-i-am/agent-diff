@@ -271,7 +271,10 @@ def analysis(args):
     target = resolve_doc(root, args.target) if args.doc else resolve(root, args.target)
     result = Analysis(root, target, args.renames, args.min_lines)
     if not result.items:
-        print(f"{target.title}: изменений нет")
+        if args.review and target.on_default:
+            print("На основной ветке (или без ветки от основной) изменений для ревью нет")
+        else:
+            print(f"{target.title}: изменений нет")
         # Разбирать нечего, как и при ошибке: агент заканчивает по коду выхода, не читая вывод
         sys.exit(NOTHING)
 
@@ -306,7 +309,7 @@ def analysis(args):
             f"дифф для агента: {catalog.read_diff_file(path)}, строк: {catalog.read_diff_lines(path)}\n"
             f"дифф механики и удалённых: {catalog.other_diff_file(path)}"
         )
-        print(f"правила аннотации: {rules}")
+        print(f"правила: {rules}")
 
 
 if __name__ == "__main__":

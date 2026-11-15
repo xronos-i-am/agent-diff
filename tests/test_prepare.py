@@ -1,5 +1,5 @@
 """Дифф файла для страницы и агента: смена одного отступа — контекст в любом файле;
-и правила аннотации проекта, которые находит --prepare."""
+и правила проекта, которые находит --prepare."""
 
 import contextlib
 import io
@@ -197,7 +197,7 @@ class RepoCase(unittest.TestCase):
 
 
 class ProjectRules(RepoCase):
-    """Строка «правила аннотации:» вывода --prepare: по ней агент читает файл правил перед аннотацией."""
+    """Строка «правила:» вывода --prepare: по ней агент читает файл правил перед разбором."""
 
     def prepare(self):
         """Вывод --prepare и map.json разбора; запуск из подкаталога — правила ищутся от корня репозитория."""
@@ -215,7 +215,7 @@ class ProjectRules(RepoCase):
             return out, json.load(f)
 
     def named(self, out):
-        return re.search(r"\nправила аннотации: (.+)\n", out).group(1)
+        return re.search(r"\nправила: (.+)\n", out).group(1)
 
     def test_sample_is_named_without_copies(self):
         out, data = self.prepare()
@@ -223,15 +223,20 @@ class ProjectRules(RepoCase):
         self.assertEqual(data["rules"], os.path.realpath(rules.CHANGES.sample))
 
     def test_personal_file_overrides_sample_and_project_overrides_personal(self):
-        personal = os.path.join(self.tmp, "config", "agent-diff", rules.CHANGES.personal)
+        # Старые пути *-annotations.md больше не читаются
+        self.write("docs/agents/agent-diff-annotations.md", "- старый путь\n")
+        out, _ = self.prepare()
+        self.assertEqual(self.named(out), os.path.realpath(rules.CHANGES.sample))
+
+        personal = os.path.join(self.tmp, "config", "agent-diff", "rules.md")
         os.makedirs(os.path.dirname(personal))
         with open(personal, "w") as f:
             f.write("- личное\n")
         out, _ = self.prepare()
         self.assertEqual(self.named(out), os.path.realpath(personal))
-        self.write(rules.CHANGES.project, "- Комментарии к строкам пиши по-английски.\n")
+        self.write("docs/agents/agent-diff-rules.md", "- Комментарии к строкам пиши по-английски.\n")
         out, data = self.prepare()
-        project = os.path.join(os.path.realpath(self.repo), rules.CHANGES.project)
+        project = os.path.join(os.path.realpath(self.repo), "docs/agents/agent-diff-rules.md")
         self.assertEqual(self.named(out), project)
         self.assertEqual(data["rules"], project)
 
@@ -324,13 +329,15 @@ class DocReading(RepoCase):
         self.assertNotEqual(first["head"], changed["head"])
 
     def test_rules_are_the_reading_ones(self):
-        self.write(rules.CHANGES.project, "- правила разбора правок\n")
+        self.write("docs/agents/agent-diff-rules.md", "- правила разбора правок\n")
         out, data = self.read("README.md")
         self.assertEqual(data["rules"], os.path.realpath(rules.READING.sample))
-        self.write(rules.READING.project, "- правила вычитки\n")
+        self.write("docs/agents/agent-diff-read-rules.md", "- правила вычитки\n")
         out, data = self.read("README.md")
-        self.assertEqual(data["rules"], os.path.join(os.path.realpath(self.repo), rules.READING.project))
-        self.assertIn("правила аннотации:", out.stdout)
+        self.assertEqual(
+            data["rules"], os.path.join(os.path.realpath(self.repo), "docs/agents/agent-diff-read-rules.md")
+        )
+        self.assertIn("правила:", out.stdout)
 
     def test_several_paths_are_only_for_doc(self):
         out = subprocess.run(
@@ -371,28 +378,28 @@ class ReviewMode(RepoCase):
         )
 
     def test_review_uses_its_own_rules_hierarchy(self):
-        self.write(rules.CHANGES.project, "- правила разбора правок\n")
-        self.write(rules.READING.project, "- правила вычитки\n")
+        self.write("docs/agents/agent-diff-rules.md", "- правила разбора правок\n")
+        self.write("docs/agents/agent-diff-read-rules.md", "- правила вычитки\n")
         out_dir = os.path.join(self.tmp, "out")
         r = self.tool("--review", "--prepare", out_dir)
         self.assertEqual(r.returncode, 0, r.stderr)
         data = catalog.read_analysis(out_dir)
         self.assertEqual(data["rules"], os.path.realpath(rules.REVIEW.sample))
-        self.assertIn(f"правила аннотации: {os.path.realpath(rules.REVIEW.sample)}\n", r.stdout)
+        self.assertIn(f"правила: {os.path.realpath(rules.REVIEW.sample)}\n", r.stdout)
 
-        personal = os.path.join(self.tmp, "config", "agent-diff", rules.REVIEW.personal)
+        personal = os.path.join(self.tmp, "config", "agent-diff-review", "rules.md")
         os.makedirs(os.path.dirname(personal), exist_ok=True)
         with open(personal, "w") as f:
             f.write("- личные правила ревью\n")
         r = self.tool("--review", "--prepare", out_dir)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(f"правила аннотации: {os.path.realpath(personal)}\n", r.stdout)
+        self.assertIn(f"правила: {os.path.realpath(personal)}\n", r.stdout)
 
-        self.write(rules.REVIEW.project, "- проектные правила ревью\n")
+        self.write("docs/agents/agent-diff-review-rules.md", "- проектные правила ревью\n")
         r = self.tool("--review", "--prepare", out_dir)
         self.assertEqual(r.returncode, 0, r.stderr)
-        project = os.path.join(os.path.realpath(self.repo), rules.REVIEW.project)
-        self.assertIn(f"правила аннотации: {project}\n", r.stdout)
+        project = os.path.join(os.path.realpath(self.repo), "docs/agents/agent-diff-review-rules.md")
+        self.assertIn(f"правила: {project}\n", r.stdout)
 
     def test_review_prepare_uses_isolated_default_dir_and_sets_live_flag(self):
         tmpdir = os.path.join(self.tmp, "t")
@@ -411,6 +418,12 @@ class ReviewMode(RepoCase):
     def test_review_rejects_target_and_doc(self):
         self.assertEqual(self.tool("--review", "HEAD").returncode, gitcmd.USAGE)
         self.assertEqual(self.tool("--review", "--doc").returncode, gitcmd.USAGE)
+
+    def test_review_on_default_branch_explains_why_empty(self):
+        self.run_git("-C", self.repo, "commit", "-qam", "clean")
+        r = self.tool("--review", "--prepare")
+        self.assertEqual(r.returncode, gitcmd.NOTHING)
+        self.assertIn("основной ветке", r.stdout)
 
 
 class Platform(unittest.TestCase):

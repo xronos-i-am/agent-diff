@@ -1340,7 +1340,7 @@ function build(prev) {
   let h =
     `<h1>${esc(D.title)}</h1><div class="meta">${esc(D.repo)} · ${esc(D.range || `${D.old.slice(0, 10)}..${D.head.slice(0, 10)}`)}` +
     ` · файлов ${D.files.length}, +${total[0]} −${total[1]}` +
-    (D.rules ? ` · правила аннотации: <code>${esc(D.rules)}</code>` : '') +
+    (D.rules ? ` · правила: <code>${esc(D.rules)}</code>` : '') +
     `</div>`;
   if (A.summary) h += `<div class="summary">${md(A.summary)}</div>`;
   // Только проблемы: без них блока нет

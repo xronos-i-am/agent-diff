@@ -12,8 +12,8 @@ from collections import namedtuple
 
 from gitcmd import ENV, USAGE, GitError, git, out
 
-# База, голова, заголовок карты и строка диапазона — что именно разобрано
-Target = namedtuple("Target", "old head title span")
+# База, голова, заголовок карты, строка диапазона и признак работы на основной ветке без своей ветки
+Target = namedtuple("Target", "old head title span on_default", defaults=(False,))
 # Пустое дерево: у корневого коммита нет родителя, и все его файлы — новые
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
@@ -424,7 +424,11 @@ def resolve_worktree(root):
     def_name = def_b[len(rem) + 1 :] if rem and def_b.startswith(f"{rem}/") else def_b
     if not branch or not def_b or branch == def_name:
         return Target(
-            out(root, "rev-parse", "HEAD"), head, "Рабочее дерево", f"{branch or def_name or 'HEAD'} + незакоммиченное"
+            out(root, "rev-parse", "HEAD"),
+            head,
+            "Рабочее дерево",
+            f"{branch or def_name or 'HEAD'} + незакоммиченное",
+            True,
         )
     return Target(
         out(root, "merge-base", def_b, "HEAD"), head, f"Ветка {branch}", f"{def_b}...{branch} + незакоммиченное"

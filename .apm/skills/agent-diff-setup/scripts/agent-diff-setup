@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Копирует образец правил подачи аннотации из assets скиллов agent-diff, agent-diff-read и agent-diff-review.
+"""Копирует образец правил подачи аннотации и ревью из assets скиллов agent-diff, agent-diff-read и agent-diff-review.
 
-  agent-diff-setup annotations --to project|personal [--replace]
-  agent-diff-setup read-annotations --to project|personal [--replace]
-  agent-diff-setup review-annotations --to project|personal [--replace]
+  agent-diff-setup copy-rules --to project|personal [--replace]
+  agent-diff-setup copy-read-rules --to project|personal [--replace]
+  agent-diff-setup copy-review-rules --to project|personal [--replace]
   agent-diff-setup tools
 
-project — docs/agents/ репозитория, в котором запущена команда; personal — ${XDG_CONFIG_HOME:-~/.config}/agent-diff/.
+project — docs/agents/ репозитория, в котором запущена команда; personal — ${XDG_CONFIG_HOME:-~/.config}/.
 tools — какие из необязательных утилит есть в PATH и что без них недоступно.
 Существующую копию не трогает: показывает её дифф с образцом и выходит с кодом 2, а заменяет только с --replace."""
 
@@ -25,13 +25,13 @@ except ImportError:
 
 DIFFERS = 2
 SAMPLES = {
-    "annotations": rules.CHANGES,
-    "read-annotations": rules.READING,
-    "review-annotations": rules.REVIEW,
+    "copy-rules": rules.CHANGES,
+    "copy-read-rules": rules.READING,
+    "copy-review-rules": rules.REVIEW,
 }
 # Необязательные утилиты: что даёт каждая, когда она есть
 TOOLS = (
-    ("difft", "difftastic: файлы, где поменялось только форматирование, уходят в механику, а не в «читать»"),
+    ("difft", "difftastic: файлы, где поменялось только форматирование, не будут отображаться измененными"),
     ("gh", "GitHub CLI: разбор по ссылке на issue GitHub"),
     ("glab", "GitLab CLI: разбор по ссылке на issue GitLab"),
 )
@@ -72,7 +72,7 @@ def main():
             return
         if not args.replace:
             sys.stdout.writelines(difflib.unified_diff(old, new, f"копия {dest}", f"образец {k.sample}"))
-            print(f"\nкопия не тронута: {dest}; заменить — тот же вызов с --replace")
+            print(f"\nкопия не тронута: {dest}")
             sys.exit(DIFFERS)
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     shutil.copyfile(k.sample, dest)

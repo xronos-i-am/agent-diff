@@ -12,29 +12,29 @@ class Kind(NamedTuple):
     """Один вид правил: где лежат файл проекта, личный файл и образец и какой скилл ставит образец."""
 
     project: str  # путь от корня репозитория: docs/agents/ — место правил агента, и один путь во всех проектах агент находит без настройки
-    personal: str  # имя файла в ${XDG_CONFIG_HOME:-~/.config}/agent-diff/
+    personal: str  # путь от ${XDG_CONFIG_HOME:-~/.config}/
     sample: str  # образец в assets скилла: без копий разбор идёт по нему и получает его улучшения с новой версией
     skill: str
 
 
 # Разбор правок
 CHANGES = Kind(
-    "docs/agents/agent-diff-annotations.md",
-    "annotations.md",
+    "docs/agents/agent-diff-rules.md",
+    "agent-diff/rules.md",
     os.path.join(SKILLS, "agent-diff", "assets", "rules.md"),
     "agent-diff",
 )
 # Вычитка файлов: замечания к тексту, а не к правкам, поэтому свои правила
 READING = Kind(
-    "docs/agents/agent-diff-read-annotations.md",
-    "read-annotations.md",
+    "docs/agents/agent-diff-read-rules.md",
+    "agent-diff-read/rules.md",
     os.path.join(SKILLS, "agent-diff-read", "assets", "rules.md"),
     "agent-diff-read",
 )
-# Ревью ветки: Находки code-review в аннотации, поэтому свои правила подачи
+# Ревью ветки: чем ревьюить и как подавать Находки, поэтому свои правила
 REVIEW = Kind(
-    "docs/agents/agent-diff-review-annotations.md",
-    "review-annotations.md",
+    "docs/agents/agent-diff-review-rules.md",
+    "agent-diff-review/rules.md",
     os.path.join(SKILLS, "agent-diff-review", "assets", "rules.md"),
     "agent-diff-review",
 )
@@ -45,7 +45,7 @@ def kind(mode="changes"):
 
 
 def config_dir():
-    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "agent-diff")
+    return os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 
 
 def missing_sample(k):

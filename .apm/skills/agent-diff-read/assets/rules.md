@@ -1,4 +1,4 @@
-Образец правил подачи замечаний для `agent-diff-read`. Скопируйте его в `docs/agents/agent-diff-read-annotations.md` проекта или в `${XDG_CONFIG_HOME:-~/.config}/agent-diff/read-annotations.md` и правьте под себя (`agent-diff-setup` сделает копию): файл берётся целиком, а не дополняет образец.
+Образец правил подачи замечаний для `agent-diff-read`. Скопируйте его в `docs/agents/agent-diff-read-rules.md` проекта или в `${XDG_CONFIG_HOME:-~/.config}/agent-diff-read/rules.md` и правьте под себя (`agent-diff-setup` сделает копию): файл берётся целиком, а не дополняет образец.
 
 - Замечание касается только текста: ясность, структура, повторы, противоречия внутри вычитываемых документов; соответствие коду — за границей вычитки.
 

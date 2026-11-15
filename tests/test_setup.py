@@ -38,9 +38,9 @@ class Setup(unittest.TestCase):
 
     def test_project_copy_of_each_sample(self):
         for name, sample, dest in (
-            ("annotations", SAMPLE, "docs/agents/agent-diff-annotations.md"),
-            ("read-annotations", READ_SAMPLE, "docs/agents/agent-diff-read-annotations.md"),
-            ("review-annotations", REVIEW_SAMPLE, "docs/agents/agent-diff-review-annotations.md"),
+            ("copy-rules", SAMPLE, "docs/agents/agent-diff-rules.md"),
+            ("copy-read-rules", READ_SAMPLE, "docs/agents/agent-diff-read-rules.md"),
+            ("copy-review-rules", REVIEW_SAMPLE, "docs/agents/agent-diff-review-rules.md"),
         ):
             out = self.run_setup(name, "--to", "project")
             self.assertEqual(out.returncode, 0, out.stderr)
@@ -48,29 +48,31 @@ class Setup(unittest.TestCase):
 
     def test_personal_copy(self):
         for name, sample, dest in (
-            ("read-annotations", READ_SAMPLE, "read-annotations.md"),
-            ("review-annotations", REVIEW_SAMPLE, "review-annotations.md"),
+            ("copy-rules", SAMPLE, "agent-diff/rules.md"),
+            ("copy-read-rules", READ_SAMPLE, "agent-diff-read/rules.md"),
+            ("copy-review-rules", REVIEW_SAMPLE, "agent-diff-review/rules.md"),
         ):
             out = self.run_setup(name, "--to", "personal")
             self.assertEqual(out.returncode, 0, out.stderr)
-            self.assertEqual(self.read(os.path.join(self.tmp, "config", "agent-diff", dest)), self.read(sample))
+            self.assertEqual(self.read(os.path.join(self.tmp, "config", dest)), self.read(sample))
 
     def test_existing_copy_is_not_overwritten_without_replace(self):
-        dest = os.path.join(self.repo, "docs", "agents", "agent-diff-annotations.md")
+        dest = os.path.join(self.repo, "docs", "agents", "agent-diff-rules.md")
         os.makedirs(os.path.dirname(dest))
         with open(dest, "w", encoding="utf-8") as f:
             f.write("- моё правило\n")
-        out = self.run_setup("annotations", "--to", "project")
+        out = self.run_setup("copy-rules", "--to", "project")
         self.assertEqual(out.returncode, 2)
         self.assertIn("-- моё правило", out.stdout)
+        self.assertNotIn("--replace", out.stdout)
         self.assertEqual(self.read(dest), "- моё правило\n")
-        out = self.run_setup("annotations", "--to", "project", "--replace")
+        out = self.run_setup("copy-rules", "--to", "project", "--replace")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(self.read(dest), self.read(SAMPLE))
 
     def test_identical_copy_is_left_alone(self):
-        self.run_setup("annotations", "--to", "project")
-        out = self.run_setup("annotations", "--to", "project")
+        self.run_setup("copy-rules", "--to", "project")
+        out = self.run_setup("copy-rules", "--to", "project")
         self.assertEqual(out.returncode, 0)
         self.assertIn("уже совпадает", out.stdout)
 
@@ -79,9 +81,10 @@ class Setup(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         for name in ("difft", "gh", "glab"):
             self.assertRegex(out.stdout, rf"(есть|нет ) {name} — ")
+        self.assertIn("не будут отображаться измененными", out.stdout)
 
     def test_copy_needs_target(self):
-        self.assertEqual(self.run_setup("annotations").returncode, 2)
+        self.assertEqual(self.run_setup("copy-rules").returncode, 2)
 
 
 if __name__ == "__main__":

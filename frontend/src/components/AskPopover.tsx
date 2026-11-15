@@ -174,7 +174,7 @@ export function AskPopover({
       <button
         type="button"
         id="ask-btn"
-        class="btn btn-sm btn-primary shadow-md absolute z-30"
+        class="btn btn-sm btn-primary text-base shadow-md absolute z-30"
         ref={btnRef}
         disabled={Boolean(agentOff)}
         style={{display: buttonVisible && !askOpen ? 'inline-flex' : 'none'}}
@@ -199,22 +199,28 @@ export function AskPopover({
           }
         }}
       >
-        <div class="where font-mono text-sm text-base-content/60 mb-1.5">{title}</div>
-        <pre class="max-h-40 overflow-auto mb-2 text-sm bg-base-200 border border-base-content/15 rounded-md p-1.5">
-          {code}
-        </pre>
-        <textarea ref={taRef} class="textarea w-full min-h-[70px] text-sm" placeholder="Комментарий к фрагменту" />
+        {title && <div class="where font-mono text-sm text-base-content/60 mb-1.5">{title}</div>}
+        {code && (
+          <pre class="max-h-40 overflow-auto mb-2 text-sm bg-base-200 border border-base-content/15 rounded-md p-1.5">
+            {code}
+          </pre>
+        )}
+        <textarea
+          ref={taRef}
+          class="textarea w-full min-h-[70px] text-sm"
+          placeholder={title || code ? 'Комментарий к фрагменту' : 'Ответ'}
+        />
         <div class="flex gap-2 items-center mt-1.5">
           <button
             type="button"
-            class="btn btn-sm btn-primary"
+            class="btn btn-sm btn-primary text-base"
             data-a="send"
             disabled={Boolean(agentOff)}
             onClick={submit}
           >
             Отправить агенту
           </button>
-          <button type="button" class="btn btn-sm btn-ghost" data-a="cancel" onClick={onCancel}>
+          <button type="button" class="btn btn-sm btn-ghost text-base" data-a="cancel" onClick={onCancel}>
             Отмена
           </button>
           <span class="ml-auto text-xs text-base-content/60">Ctrl+Enter — отправить, Esc — отмена</span>

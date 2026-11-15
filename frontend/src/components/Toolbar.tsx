@@ -31,6 +31,8 @@ export interface ToolbarProps {
   onSaveHtml: () => void;
 }
 
+const TOOLBAR_BTN_CLS = 'btn btn-sm text-base';
+
 export function Toolbar({
   view,
   hasLive,
@@ -70,7 +72,7 @@ export function Toolbar({
       >
         <button
           type="button"
-          class={`btn btn-sm${panelOpen ? ' btn-active' : ''}`}
+          class={`${TOOLBAR_BTN_CLS}${panelOpen ? ' btn-active' : ''}`}
           data-a="panel"
           id="count-btn"
           aria-controls="panel"
@@ -80,17 +82,17 @@ export function Toolbar({
         >
           {view ? `💬 ${counts.total}` : `💬 ${counts.total} · ⏳ ${counts.waiting}`}
         </button>
-        <button type="button" class="btn btn-sm" data-a="open" onClick={onExpandAll}>
+        <button type="button" class={TOOLBAR_BTN_CLS} data-a="open" onClick={onExpandAll}>
           🔽 Развернуть всё
         </button>
-        <button type="button" class="btn btn-sm" data-a="close" onClick={onCollapseAll}>
+        <button type="button" class={TOOLBAR_BTN_CLS} data-a="close" onClick={onCollapseAll}>
           🔼 Свернуть всё
         </button>
         {hasLive && !view && (
           <>
             <button
               type="button"
-              class="btn btn-sm"
+              class={TOOLBAR_BTN_CLS}
               data-a="reanalyze"
               hidden={Boolean(agentOff)}
               title="Агент разберёт текущее рабочее дерево заново"
@@ -106,7 +108,7 @@ export function Toolbar({
         {!view && (
           <button
             type="button"
-            class="btn btn-sm"
+            class={TOOLBAR_BTN_CLS}
             data-a="save-html"
             title="Сохранить страницу в HTML-файл для чтения"
             onClick={onSaveHtml}

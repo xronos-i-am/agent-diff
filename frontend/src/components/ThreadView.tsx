@@ -15,6 +15,7 @@ export interface EntryStatusProps {
 
 const STATUS_MARK_CLS = 'inline-block w-4 text-center font-bold';
 const ICON_COL_CLS = 'inline-block w-6 text-center';
+const THREAD_BTN_CLS = 'btn btn-xs h-7 text-[15px]';
 
 function StatusIcon({state, err, view}: {state: ReplyState; err?: string; view: boolean}) {
   if (state === 'sending' && !view) {
@@ -157,7 +158,7 @@ export function ThreadItemContent({
           {showReply && (
             <button
               type="button"
-              class="reply-btn btn btn-xs"
+              class={`reply-btn ${THREAD_BTN_CLS}`}
               data-thread={thread.key}
               onClick={e => actions.onReply(thread.key, e.currentTarget)}
             >
@@ -167,7 +168,7 @@ export function ThreadItemContent({
           {showResolve && (
             <button
               type="button"
-              class="resolve-btn btn btn-xs"
+              class={`resolve-btn ${THREAD_BTN_CLS}`}
               data-thread={thread.key}
               onClick={() => actions.onResolve(thread.key)}
             >

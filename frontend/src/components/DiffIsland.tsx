@@ -169,7 +169,7 @@ export function DiffIsland({
           ))}
         </div>
       )}
-      <div class="diff" ref={diffRef} />
+      <div class="diff-view" ref={diffRef} />
     </>
   );
 }

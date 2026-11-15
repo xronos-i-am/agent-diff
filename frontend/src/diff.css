@@ -34,42 +34,42 @@
 }
 
 /* Совместимость с diff2html и строки разбора/обсуждений внутри таблиц диффа */
-.diff .d2h-file-header {
+.diff-view .d2h-file-header {
   display: none;
 }
-.diff .d2h-diff-table {
+.diff-view .d2h-diff-table {
   font-size: 15px;
   table-layout: fixed;
 }
 /* Длинная строка кода переносится в ширине колонки, а не уводит колонку вбок: номер — обычная ячейка слева от кода */
-.diff .d2h-file-side-diff {
+.diff-view .d2h-file-side-diff {
   overflow-x: hidden;
 }
-.diff td.d2h-code-side-linenumber {
+.diff-view td.d2h-code-side-linenumber {
   position: static;
   display: table-cell;
   width: 4em;
 }
-.diff .d2h-code-side-line {
+.diff-view .d2h-code-side-line {
   display: block;
   width: auto;
   padding: 0 0.5em;
   white-space: normal;
 }
-.diff .d2h-code-line-ctn {
+.diff-view .d2h-code-line-ctn {
   display: inline;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 /* Выделенное слово переносится вместе со строкой, а не уходит на новую строку целым блоком */
-.diff .d2h-code-side-line ins,
-.diff .d2h-code-side-line del {
+.diff-view .d2h-code-side-line ins,
+.diff-view .d2h-code-side-line del {
   display: inline;
 }
-.diff .d2h-diff-tbody td {
+.diff-view .d2h-diff-tbody td {
   vertical-align: top;
 }
-.diff .d2h-file-wrapper {
+.diff-view .d2h-file-wrapper {
   border: 0;
   margin: 0;
   border-radius: 0;
@@ -160,8 +160,7 @@ td.expand button {
   cursor: pointer;
 }
 td.expand button:hover {
-  background: var(--color-primary);
-  color: var(--color-primary-content);
+  background: color-mix(in oklab, var(--color-primary) 15%, transparent);
 }
 
 /* Вспышка при переходе к строке или блоку обсуждения: плавно гаснет до обычного фона (JS снимает класс через 1,5 с) */
@@ -178,11 +177,11 @@ tr.jump td,
 
 /* Вычитка: слева отрендеренный markdown вместо пустой стороны «старой версии». Блок встаёт напротив первой строки
    исходника и тянет строку на свою высоту */
-.diff tr.doc-row td {
+.diff-view tr.doc-row td {
   background: transparent !important;
   vertical-align: top;
 }
-.diff .doc-cell {
+.diff-view .doc-cell {
   padding: 0 0.75em;
   white-space: normal;
   overflow-wrap: anywhere;

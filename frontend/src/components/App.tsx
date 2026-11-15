@@ -337,7 +337,7 @@ export function App({initialData, categories}: AppProps) {
       alignQueued = true;
       requestAnimationFrame(() => {
         alignQueued = false;
-        document.querySelectorAll('details.file[open] .diff').forEach(alignRows);
+        document.querySelectorAll('details.file[open] .diff-view').forEach(alignRows);
       });
     };
     addEventListener('resize', onResize);
@@ -345,7 +345,7 @@ export function App({initialData, categories}: AppProps) {
   }, []);
 
   useEffect(() => {
-    requestAnimationFrame(() => document.querySelectorAll('details.file[open] .diff').forEach(alignRows));
+    requestAnimationFrame(() => document.querySelectorAll('details.file[open] .diff-view').forEach(alignRows));
   }, [panelOpen]);
 
   // Закрытие выдвижной панели на узком экране по клику мимо и Esc
@@ -482,21 +482,12 @@ export function App({initialData, categories}: AppProps) {
       if (t.author === 'agent') {
         picked.code = undefined;
         picked.context = t.text;
-        setAsk({
-          buttonVisible: false,
-          open: true,
-          title: `ответ на ${t.origin === 'agent_question' ? 'вопрос' : 'комментарий'} ${t.id} · ${where(picked)}`,
-          code: picked.context,
-          picked,
-          reference: anchorEl,
-        });
-        return;
       }
       setAsk({
         buttonVisible: false,
         open: true,
-        title: `ответ в ветке #${t.id} · ${where(picked)}`,
-        code: picked.code || '',
+        title: '',
+        code: '',
         picked,
         reference: anchorEl,
       });

@@ -264,7 +264,7 @@ export function Panel({
         </button>
         <button
           type="button"
-          class="btn btn-ghost btn-xs ml-auto"
+          class="btn btn-ghost btn-xs text-sm ml-auto"
           data-a="close-panel"
           title="Закрыть (Esc)"
           aria-label="закрыть панель"

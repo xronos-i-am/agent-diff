@@ -618,22 +618,10 @@ button:disabled {
   direction: rtl;
   text-align: left;
 }
-.prow {
-  display: flex;
-  align-items: flex-start;
+.pgroup.psub h4 {
+  margin-left: 26px;
 }
-.prow .pitem {
-  flex: 1;
-  min-width: 0;
-  width: auto;
-}
-.pact {
-  flex: none;
-  margin: 4px 8px 0 0;
-  padding: 0 8px;
-  font-size: 13px;
-}
-.prow.pres .pitem {
+.pitem.pres {
   opacity: 0.55;
 }
 .pitem {
@@ -643,7 +631,7 @@ button:disabled {
   border: 0;
   border-left: 3px solid transparent;
   border-radius: 0;
-  padding: 4px 12px;
+  padding: 4px 12px 4px 26px;
   background: transparent;
   font-size: 14px;
   line-height: 1.4;
@@ -736,7 +724,8 @@ button:disabled {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  direction: rtl;
+  /* .pgroup h4 задаёт direction: rtl для путей файлов во вкладке «Обсуждения»; названия групп обрезаются справа */
+  direction: ltr;
 }
 /* Вспышка блока обсуждения вне строки диффа: у строки диффа своя — tr.jump */
 .flash {

@@ -548,18 +548,13 @@ function panelItem(t, withPath) {
     .filter(Boolean)
     .join(' · ');
   const where = (withPath && t.path !== null ? t.path : '') + lineLabel(t);
-  // Кнопка статуса рядом с пунктом, а не в нём: кнопка в кнопке не бывает
-  const act =
-    t.discussion === undefined || VIEW
-      ? ''
-      : `<button class="pact" data-a="status" data-key="${t.key}">${t.resolved ? 'вернуть' : '✓'}</button>`;
   return (
-    `<div class="prow${t.resolved ? ' pres' : ''}"><button class="pitem${t.key === lastOpened ? ' cur' : ''}" data-key="${t.key}">` +
+    `<button class="pitem${t.resolved ? ' pres' : ''}${t.key === lastOpened ? ' cur' : ''}" data-key="${t.key}">` +
     `<span class="pl1"><span>${t.author === 'agent' ? '🤖' : '👤'}</span>` +
     (where ? `<span class="pwhere">${esc(where)}</span>` : '') +
     `<span class="ptext">${esc(t.text)}</span>${mark}</span>` +
     (meta ? `<span class="pmeta">${meta}</span>` : '') +
-    `</button>${act}</div>`
+    `</button>`
   );
 }
 
@@ -641,8 +636,8 @@ function drawOrderList(list) {
           const title = sec.title || CATEGORY[sec.key];
           return (
             (sec.theme ? `<div class="ptheme">${esc(sec.theme)}</div>` : '') +
-            `<section class="pgroup"><h4><button class="thead" data-target="${sec.target}" title="${esc(title)}"><bdi>${esc(title)}</bdi></button></h4>` +
-            sec.files.map(i => tocFile(i, label(D.files[i]), 0)).join('') +
+            `<section class="pgroup${sec.nested ? ' psub' : ''}"><h4><button class="thead" data-target="${sec.target}" title="${esc(title)}">${esc(title)}</button></h4>` +
+            sec.files.map(i => tocFile(i, label(D.files[i]), sec.nested ? 2 : 1)).join('') +
             `</section>`
           );
         })
@@ -729,12 +724,6 @@ function openDiscussion(key) {
 panelEl.addEventListener('click', e => {
   if (e.target.closest('[data-a=close-panel]')) {
     setPanel(false);
-    return;
-  }
-  const act = e.target.closest('[data-a=status]');
-  if (act) {
-    const t = talk.thread(+act.dataset.key);
-    if (t) changeStatus(t.key, t.resolved ? 'open' : 'resolved');
     return;
   }
   const tab = e.target.closest('.ptab');
@@ -1304,7 +1293,7 @@ ask.addEventListener('keydown', e => {
 });
 
 // Сохранение страницы в HTML-файл для чтения: D.exported включает VIEW, и копия не ходит к серверу
-function exportHtml() {
+async function exportHtml() {
   const data = {...D, exported: true, discussions: talk.snapshot()};
   data.files = D.files.map((f, i) => ({...f, open: document.getElementById(`f${i}`)?.open}));
   // Отрисованное build и drawPanel нарисуют заново при открытии копии: в файл идёт только каркас
@@ -1313,11 +1302,37 @@ function exportHtml() {
   doc.querySelector('#panel').hidden = true;
   for (const sel of ['#ask', '#ask-btn']) doc.querySelector(sel).removeAttribute('style');
   doc.querySelector('#data').textContent = JSON.stringify(data).replace(/<\//g, '<\\/');
-  const url = URL.createObjectURL(new Blob([`<!doctype html>\n${doc.outerHTML}`], {type: 'text/html'}));
+  const name = `agent-diff-${D.repo.replace(/^.*[\\/]/, '')}-${D.head.slice(0, 10)}.html`;
+  const html = `<!doctype html>\n${doc.outerHTML}`;
+  // В окне Chrome --app= нет кнопки загрузок на тулбаре, и пузырь <a download> уезжает за левый край: диалог обходит его
+  if (typeof window.showSaveFilePicker === 'function') {
+    let handle;
+    try {
+      handle = await window.showSaveFilePicker({
+        suggestedName: name,
+        types: [{description: 'HTML', accept: {'text/html': ['.html']}}],
+      });
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+    }
+    if (handle) {
+      try {
+        const writable = await handle.createWritable();
+        await writable.write(html);
+        await writable.close();
+        showToast(`Сохранено: ${handle.name}`);
+      } catch (err) {
+        showToast(`Не удалось сохранить: ${err.message}`);
+      }
+      return;
+    }
+  }
+  const url = URL.createObjectURL(new Blob([html], {type: 'text/html'}));
   const a = document.createElement('a');
   a.href = url;
-  a.download = `agent-diff-${D.repo.replace(/^.*[\\/]/, '')}-${D.head.slice(0, 10)}.html`;
+  a.download = name;
   a.click();
+  showToast(`Сохранено в загрузки: ${name}`);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 

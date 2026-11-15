@@ -58,10 +58,10 @@ test('порядок чтения: у первой группы темы — з�
   ];
   const sections = toc.reading(files, groups, CATS);
   assert.deepEqual(
-    sections.map(s => [s.title, s.theme]),
+    sections.map(s => [s.title, s.theme, s.nested]),
     [
-      ['1.1. Ядро', '1. Разбор'],
-      ['1.2. Тесты', ''],
+      ['1.1. Ядро', '1. Разбор', true],
+      ['1.2. Тесты', '', true],
     ],
   );
 });

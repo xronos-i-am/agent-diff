@@ -38,6 +38,7 @@ const fileToc = (() => {
       kind: 'group',
       key: `g${k}`,
       theme: numbers[k].theme ? `${numbers[k].top}. ${numbers[k].theme}` : '',
+      nested: Boolean(g.theme),
       title: `${numbers[k].label}. ${g.title}`,
       target: `g${k}`,
       files: g.files.map(x => x.file),

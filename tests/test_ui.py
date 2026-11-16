@@ -167,6 +167,8 @@ class PageUiTest(unittest.TestCase):
             # Вкладка сворачивания/разворачивания и чекбокс "просмотрен"
             app_sel = '[data-file-card][data-path="src/app.py"]'
             extra_sel = '[data-file-card][data-path="src/extra.py"]'
+            self.assertEqual(page.locator(f"{app_sel} > [data-file-summary] .badge").count(), 0)
+            self.assertEqual(page.locator(f"{extra_sel} > [data-file-summary] .badge").text_content(), "то же самое")
             self.assertTrue(page.eval_on_selector(app_sel, "el => el.hasAttribute('data-open')"))
             self.assertFalse(page.eval_on_selector(extra_sel, "el => el.hasAttribute('data-open')"))
             page.click(f"{app_sel} [data-viewed-toggle]")

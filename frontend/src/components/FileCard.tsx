@@ -61,11 +61,9 @@ export function FileCard({
   };
 
   const roleBadgeCls =
-    role === 'read'
-      ? 'badge badge-sm badge-outline badge-primary'
-      : role === 'differs'
-        ? 'badge badge-sm badge-outline badge-warning'
-        : 'badge badge-sm badge-outline text-base-content/60 border-base-content/20';
+    role === 'differs'
+      ? 'badge badge-sm badge-outline badge-warning'
+      : 'badge badge-sm badge-outline text-base-content/60 border-base-content/20';
 
   return (
     <details
@@ -97,7 +95,7 @@ export function FileCard({
           {copied ? '✓' : '📋'}
         </button>
         <span class="font-mono text-sm text-base-content/60">{stat(file)}</span>
-        {role && <span class={roleBadgeCls}>{ROLE_LABELS[role] || role}</span>}
+        {role && role !== 'read' && <span class={roleBadgeCls}>{ROLE_LABELS[role] || role}</span>}
         {note && (
           <span class="text-base-content/60">
             <InlineCode text={note} />

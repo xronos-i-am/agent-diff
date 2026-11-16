@@ -4,7 +4,6 @@ import * as fileToc from './toc.ts';
 import type {AnalysisFile, CategoryKey, MovePair, PageData, Side} from './types.ts';
 
 export const ROLE_LABELS: Record<string, string> = {
-  read: 'читать',
   same: 'то же самое',
   differs: 'отличается',
 };

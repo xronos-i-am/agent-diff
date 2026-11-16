@@ -9,3 +9,4 @@ apm.lock.yaml
 .worktrees/
 .venv/
 frontend/node_modules/
+.pnpm-store/

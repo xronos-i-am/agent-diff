@@ -85,7 +85,7 @@ from ask import ask, withdraw
 from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, check_git, out, repo_root
 from page import violations
 from prepare import prepare
-from resolve import doc_specs, resolve, resolve_doc, short_target
+from resolve import doc_specs, is_current_branch, resolve, resolve_doc, short_target
 from server import NEXT_WAIT, next_notes, open_page, send_reply, serve, start, stop
 
 
@@ -312,11 +312,11 @@ def analysis(args):
         path = default_prepare_dir(root, args)
     if path:
         path = os.path.abspath(path)
-        # Рабочее дерево меняется и после разбора: сервер страницы снимает его заново теми же параметрами
+        # Рабочее дерево меняется и после разбора: сервер страницы снимает его заново теми же параметрами;
+        # если цель — текущая ветка или её PR/MR, живой режим тоже остаётся включённым
+        is_live = not args.target or args.doc or is_current_branch(root, target)
         live = (
-            None
-            if args.target and not args.doc
-            else {
+            {
                 "root": root,
                 "renames": args.renames,
                 "min_lines": args.min_lines,
@@ -324,10 +324,15 @@ def analysis(args):
                 **({"doc": args.target} if args.doc else {}),
                 **({"review": True} if args.review else {}),
             }
+            if is_live
+            else None
         )
         rules = prepare(root, path, result.data(), live)
+        mode = (
+            "live (следит за правками рабочего дерева)" if live else "фиксированный снимок (без слежения за правками)"
+        )
         print(
-            f"\nкаталог: {path}\nревизия MR: {target.head}\nданные: {catalog.analysis_file(path)}\n"
+            f"\nкаталог: {path}\nрежим: {mode}\nревизия MR: {target.head}\nданные: {catalog.analysis_file(path)}\n"
             f"дифф для агента: {catalog.read_diff_file(path)}, строк: {catalog.read_diff_lines(path)}\n"
             f"дифф механики и удалённых: {catalog.other_diff_file(path)}"
         )

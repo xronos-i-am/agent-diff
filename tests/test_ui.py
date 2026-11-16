@@ -144,9 +144,11 @@ class PageUiTest(unittest.TestCase):
             page.goto(url, wait_until="load")
             page.wait_for_selector("#root [data-file-card][data-drawn]")
 
-            # Контракты window.D и window.rebuild
+            # Контракты window.D и window.rebuild + подсветка режима в шапке (live vs снимок)
             has_contract = page.evaluate("() => Boolean(window.D && typeof window.rebuild === 'function')")
             self.assertTrue(has_contract)
+            self.assertEqual(page.locator('[data-mode="live"]').count(), 1)
+            self.assertIn("live", page.locator('[data-mode="live"]').text_content())
 
             # Подсветка markdown через MutationObserver
             page.wait_for_selector("#general [data-md] [data-md-code][data-highlighted]")
@@ -226,6 +228,14 @@ class PageUiTest(unittest.TestCase):
             page.wait_for_function("(sel) => !document.querySelector(sel).hasAttribute('data-open')", arg=extra_sel)
             page.evaluate("() => window.rebuild(JSON.parse(JSON.stringify(window.D)))")
             self.assertTrue(page.eval_on_selector(app_sel, "el => el.dataset.drawn === '1'"))
+            # При отсутствии live в данных шапка показывает фиксированный снимок, а затем можно вернуть live
+            page.evaluate("() => { const d = JSON.parse(JSON.stringify(window.D)); d.live = null; window.rebuild(d); }")
+            self.assertEqual(page.locator('[data-mode="snapshot"]').count(), 1)
+            self.assertIn("снимок", page.locator('[data-mode="snapshot"]').text_content())
+            page.evaluate(
+                "() => { const d = JSON.parse(JSON.stringify(window.D)); d.live = {root: '.'}; window.rebuild(d); }"
+            )
+            self.assertEqual(page.locator('[data-mode="live"]').count(), 1)
 
             # Проверка живого экспорта HTML: #root в клоне пуст, в #data exported:true, и копия открывается в VIEW
             with page.expect_download() as dl_info:

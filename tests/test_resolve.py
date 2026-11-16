@@ -625,6 +625,28 @@ class WorkTree(Base):
         commit(worktree, "w.txt", "1")
         self.assertIn("не на ветке", self.fails(None, root=worktree))
 
+    def test_is_current_branch_matches_branch_and_pr_only(self):
+        # Пока мы на main, PR и ветка не совпадают с текущей веткой рабочего дерева
+        self.assertFalse(resolve.is_current_branch(self.work, resolve.resolve(self.work, "6")))
+        # Переключаемся на коммит PR #6 как на ветку feature
+        sh("git", "fetch", "-q", "upstream", "refs/pull/6/head:feature", cwd=self.work)
+        sh("git", "checkout", "-q", "feature", cwd=self.work)
+        self.assertTrue(resolve.is_current_branch(self.work, resolve.resolve(self.work, "feature")))
+        self.assertTrue(resolve.is_current_branch(self.work, resolve.resolve(self.work, "6")))
+        self.assertTrue(resolve.is_current_branch(self.work, resolve.resolve(self.work, "origin/main...feature")))
+        # Один коммит (даже если это HEAD) и диапазон A..B — не ветка
+        self.assertFalse(resolve.is_current_branch(self.work, resolve.resolve(self.work, self.feature)))
+        self.assertFalse(
+            resolve.is_current_branch(self.work, resolve.resolve(self.work, f"{self.feature1}..{self.feature}"))
+        )
+        # После нового локального коммита PR #6 уже не совпадает с текущей веткой
+        commit(self.work, "f.txt", "3")
+        self.assertFalse(resolve.is_current_branch(self.work, resolve.resolve(self.work, "6")))
+        self.assertTrue(resolve.is_current_branch(self.work, resolve.resolve(self.work, "feature")))
+        # В detached HEAD ни одна цель не является текущей веткой
+        sh("git", "checkout", "-q", "--detach", "HEAD", cwd=self.work)
+        self.assertFalse(resolve.is_current_branch(self.work, resolve.resolve(self.work, "feature")))
+
 
 class Removed(Base):
     def test_base_and_remote_keys_are_gone(self):

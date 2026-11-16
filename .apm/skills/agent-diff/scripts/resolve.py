@@ -12,8 +12,9 @@ from collections import namedtuple
 
 from gitcmd import ENV, USAGE, GitError, git, out
 
-# База, голова, заголовок карты, строка диапазона и признак работы на основной ветке без своей ветки
-Target = namedtuple("Target", "old head title span on_default", defaults=(False,))
+# База, голова, заголовок карты, строка диапазона, признак основной ветки и допустимость live-слежения за текущей веткой
+Target = namedtuple("Target", "old head title span on_default tracks_branch", defaults=(False, False))
+WorktreeBase = namedtuple("WorktreeBase", "old on_default branch in_worktree base_name")
 # Пустое дерево: у корневого коммита нет родителя, и все его файлы — новые
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
@@ -184,7 +185,9 @@ def resolve_mr(root, kind, path, n, remote):
             old = out(root, "merge-base", parents[0], parents[1])
             return Target(old, head, title, f"{label} влит в {short(root, merge)}")
     old = out(root, "merge-base", b, ref)
-    return Target(old, head, title, span(root, f"{b}...{head_name(root, remote, head, label)}", old, head))
+    return Target(
+        old, head, title, span(root, f"{b}...{head_name(root, remote, head, label)}", old, head), tracks_branch=True
+    )
 
 
 def local_commit(root, sha):
@@ -330,7 +333,7 @@ def branch_target(root, arg):
         b = need_default_branch(root, f"ветки {arg}", remote)
         old, head = out(root, "merge-base", b, ref), out(root, "rev-parse", ref)
         shown = name[len("heads/") :] if name.startswith("heads/") else name[len("remotes/") :]
-        return Target(old, head, f"Ветка {arg}", span(root, f"{b}...{shown}", old, head))
+        return Target(old, head, f"Ветка {arg}", span(root, f"{b}...{shown}", old, head), tracks_branch=True)
     return None
 
 
@@ -404,35 +407,45 @@ def main_checkout_branch(root):
     return None
 
 
-def resolve_worktree(root):
-    """Рабочее дерево без цели. На основной ветке (или в отсоединённом HEAD) — только незакоммиченные правки
-    поверх HEAD. На отдельной ветке — все её коммиты от общего предка с основной веткой и незакоммиченное.
-    В worktree — коммиты от общего предка с веткой основного чекаута."""
+def worktree_base(root):
+    """База рабочего дерева без снимка (WorktreeBase)."""
     git_dir, common_dir = out(root, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").split("\n")
-    head = snapshot(root)
     branch = out(root, "branch", "--show-current")
     if git_dir != common_dir:
         b = main_checkout_branch(root)
         if not b:
             raise GitError("основной чекаут не на ветке — не знаю, куда вольётся worktree; переключите его на ветку")
-        branch = branch or "HEAD"
-        return Target(
-            out(root, "merge-base", b, "HEAD"), head, f"Worktree {branch}", f"{b}...{branch} + незакоммиченное"
-        )
+        return WorktreeBase(out(root, "merge-base", b, "HEAD"), False, branch or "HEAD", True, b)
     def_b = default_branch(root)
     rem = def_b.split("/", 1)[0] if def_b and "/" in def_b else ""
     def_name = def_b[len(rem) + 1 :] if rem and def_b.startswith(f"{rem}/") else def_b
     if not branch or not def_b or branch == def_name:
-        return Target(
-            out(root, "rev-parse", "HEAD"),
-            head,
-            "Рабочее дерево",
-            f"{branch or def_name or 'HEAD'} + незакоммиченное",
-            True,
-        )
-    return Target(
-        out(root, "merge-base", def_b, "HEAD"), head, f"Ветка {branch}", f"{def_b}...{branch} + незакоммиченное"
-    )
+        return WorktreeBase(out(root, "rev-parse", "HEAD"), True, branch or def_name or "HEAD", False, def_b)
+    return WorktreeBase(out(root, "merge-base", def_b, "HEAD"), False, branch, False, def_b)
+
+
+def is_current_branch(root, target):
+    """Цель — ветка или PR/MR текущей ветки рабочего дерева: правки после --prepare относятся к этому же разбору."""
+    if not target.tracks_branch or not out(root, "branch", "--show-current"):
+        return False
+    try:
+        wt = worktree_base(root)
+    except GitError:
+        return False
+    return not wt.on_default and target.old == wt.old and target.head == out(root, "rev-parse", "HEAD")
+
+
+def resolve_worktree(root):
+    """Рабочее дерево без цели. На основной ветке (или в отсоединённом HEAD) — только незакоммиченные правки
+    поверх HEAD. На отдельной ветке — все её коммиты от общего предка с основной веткой и незакоммиченное.
+    В worktree — коммиты от общего предка с веткой основного чекаута."""
+    wt = worktree_base(root)
+    head = snapshot(root)
+    if wt.in_worktree:
+        return Target(wt.old, head, f"Worktree {wt.branch}", f"{wt.base_name}...{wt.branch} + незакоммиченное")
+    if wt.on_default:
+        return Target(wt.old, head, "Рабочее дерево", f"{wt.branch} + незакоммиченное", True)
+    return Target(wt.old, head, f"Ветка {wt.branch}", f"{wt.base_name}...{wt.branch} + незакоммиченное")
 
 
 # Что вычитывать без аргументов: *.md из корня и рекурсивно из docs/ и .apm/
@@ -550,7 +563,7 @@ def resolve(root, target):
     if "..." in target:
         b, h = target.split("...", 1)
         old, head = out(root, "merge-base", b or "HEAD", h or "HEAD"), out(root, "rev-parse", h or "HEAD")
-        return Target(old, head, target, span(root, target, old, head))
+        return Target(old, head, target, span(root, target, old, head), tracks_branch=True)
     if ".." in target:
         b, h = target.split("..", 1)
         old, head = out(root, "rev-parse", b or "HEAD"), out(root, "rev-parse", h or "HEAD")

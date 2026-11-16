@@ -313,20 +313,57 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(data["ann"]["comments"], [])
         self.assertEqual(warnings, ["annotations.json: от прошлого разбора — запиши аннотацию заново"])
 
-    def test_link_review_is_not_live(self):
-        self.write("a.py", self.lines("line1 FIX"))
-        sh("git", "commit", "-qam", "fix", cwd=self.repo)
-        sh(
+    def run_prepare(self, *args, out_dir=None):
+        """Запускает --prepare с заданными аргументами и возвращает stdout команды."""
+        return sh(
             sys.executable,
             "-B",
             os.path.join(SCRIPTS, "agent-diff"),
-            "HEAD~1..HEAD",
+            *args,
             "--prepare",
-            self.dir,
+            out_dir or self.dir,
             cwd=self.repo,
         )
+
+    def test_link_review_is_not_live(self):
+        self.write("a.py", self.lines("line1 FIX"))
+        sh("git", "commit", "-qam", "fix", cwd=self.repo)
+        out = self.run_prepare("HEAD~1..HEAD")
+        self.assertIn("\nрежим: фиксированный снимок", out)
         self.write("a.py", self.lines("line1 FIX2"))
         self.assertFalse(live.refresh(self.dir))
+
+    def test_branch_and_pr_of_current_branch_stay_live(self):
+        sh("git", "checkout", "-q", "-b", "feature", cwd=self.repo)
+        self.write("a.py", self.lines("line1 FIX"))
+        sh("git", "commit", "-qam", "fix", cwd=self.repo)
+        # Имя текущей ветки оставляет live-режим
+        out = self.run_prepare("feature")
+        self.assertIn("\nрежим: live", out)
+        with open(os.path.join(self.dir, "map.json")) as f:
+            self.assertIsNotNone(json.load(f)["live"])
+        self.write("a.py", self.lines("line1 FIX2"))
+        self.assertTrue(live.refresh(self.dir))
+
+        # PR с головой на текущем коммите ветки тоже оставляет live-режим
+        sh("git", "checkout", "-q", "feature", "--", "a.py", cwd=self.repo)
+        remote = os.path.join(self.tmp, "remote.git")
+        sh("git", "clone", "-q", "--bare", self.repo, remote)
+        sh("git", "-C", remote, "symbolic-ref", "HEAD", "refs/heads/main")
+        sh("git", "-C", remote, "update-ref", "refs/pull/42/head", sh("git", "rev-parse", "HEAD", cwd=self.repo))
+        sh("git", "remote", "add", "origin", remote, cwd=self.repo)
+        sh("git", "fetch", "-q", "origin", cwd=self.repo)
+        pr_dir = os.path.join(self.tmp, "pr-review")
+        out = self.run_prepare("42", out_dir=pr_dir)
+        self.assertIn("\nрежим: live", out)
+        self.write("a.py", self.lines("line1 FIX3"))
+        self.assertTrue(live.refresh(pr_dir))
+
+        # Но один коммит на той же ветке с 1 коммитом от базы остаётся фиксированным снимком
+        snap_dir = os.path.join(self.tmp, "snap-review")
+        out = self.run_prepare("HEAD~1..HEAD", out_dir=snap_dir)
+        self.assertIn("\nрежим: фиксированный снимок", out)
+        self.assertFalse(live.refresh(snap_dir))
 
     def test_refresh_does_not_touch_process_directory(self):
         # Каталог общий у всех потоков сервера

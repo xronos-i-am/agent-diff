@@ -751,6 +751,22 @@ export function App({initialData, categories}: AppProps) {
           <div class="text-base-content/60">
             {data.repo} · {data.range || `${data.old.slice(0, 10)}..${data.head.slice(0, 10)}`} · файлов{' '}
             {data.files.length}, +{total[0]} −{total[1]}
+            {!view && (
+              <>
+                {' '}
+                ·{' '}
+                <span
+                  data-mode={data.live ? 'live' : 'snapshot'}
+                  title={
+                    data.live
+                      ? 'Страница сама подтягивает новые правки рабочего дерева'
+                      : 'Разбор по цели: новые правки рабочего дерева на страницу не попадают'
+                  }
+                >
+                  {data.live ? 'live — следит за правками' : 'фиксированный снимок'}
+                </span>
+              </>
+            )}
             {data.rules && (
               <>
                 {' '}

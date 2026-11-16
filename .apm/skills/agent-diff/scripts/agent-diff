@@ -82,7 +82,7 @@ if sys.platform.startswith("win"):
 import catalog
 from analysis import Analysis
 from ask import ask, withdraw
-from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, check_git, repo_root
+from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, check_git, out, repo_root
 from page import violations
 from prepare import prepare
 from resolve import doc_specs, resolve, resolve_doc, short_target
@@ -262,6 +262,32 @@ def doc_name(specs):
     return f"doc-{(specs[0] if specs else 'all')[:30]}-{digest}"
 
 
+def sanitize_part(text, max_bytes):
+    """Безопасный фрагмент имени каталога не длиннее max_bytes байт UTF-8."""
+    clean = re.sub(r"[^\w.-]+", "_", text)
+    return clean.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore").rstrip("._-")
+
+
+def default_prepare_dir(root, args):
+    """Уникальный временный каталог нового разбора в $TMPDIR/agent-diff/, чтобы разборы не делили переписку."""
+    if args.doc:
+        slug = doc_name(args.target)
+    elif args.target:
+        slug = short_target(args.target)
+    else:
+        branch = out(root, "branch", "--show-current")
+        slug = f"worktree-{branch}" if branch else "worktree"
+    parts = [
+        p
+        for p in (sanitize_part(os.path.basename(root), 40), "review" if args.review else "", sanitize_part(slug, 60))
+        if p
+    ]
+    prefix = "-".join(parts) + "-" if parts else ""
+    base = os.path.join(tempfile.gettempdir(), "agent-diff")
+    os.makedirs(base, exist_ok=True)
+    return tempfile.mkdtemp(prefix=prefix, dir=base)
+
+
 def analysis(args):
     """Разбор цели: карта в stdout, а с --prepare — каталог разметки."""
     root = repo_root(".")
@@ -283,11 +309,7 @@ def analysis(args):
 
     path = args.prepare
     if not path and args.prepare is not None:
-        slug = doc_name(args.target) if args.doc else short_target(args.target)
-        if args.review:
-            slug = f"review-{slug}"
-        name = re.sub(r"[^\w.-]+", "_", f"{os.path.basename(root)}-{slug}")
-        path = os.path.join(tempfile.gettempdir(), "agent-diff", name)
+        path = default_prepare_dir(root, args)
     if path:
         path = os.path.abspath(path)
         # Рабочее дерево меняется и после разбора: сервер страницы снимает его заново теми же параметрами

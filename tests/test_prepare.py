@@ -26,6 +26,7 @@ import mechanics
 import page
 import prepare
 import rules
+import server
 from patch import numbered, side_lines
 from resolve import resolve
 
@@ -424,6 +425,86 @@ class ReviewMode(RepoCase):
         r = self.tool("--review", "--prepare")
         self.assertEqual(r.returncode, gitcmd.NOTHING)
         self.assertIn("основной ветке", r.stdout)
+
+
+class DefaultPrepareDir(RepoCase):
+    """Каталог --prepare без DIR: каждый новый разбор изолируется, а переданный DIR переиспользуется."""
+
+    STATE_FILES = ("feedback.jsonl", "replies.jsonl", "resolved.json")
+
+    def setUp(self):
+        super().setUp()
+        self.tmpdir = os.path.join(self.tmp, "t")
+        os.makedirs(self.tmpdir)
+
+    def catalog_dir(self, completed):
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        return re.search(r"\nкаталог: (.+)\n", completed.stdout).group(1)
+
+    def prepare(self, *args):
+        env = dict(self.env, TMPDIR=self.tmpdir)
+        r = subprocess.run(
+            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), *args],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        return self.catalog_dir(r)
+
+    def test_worktree_prepare_without_dir_isolates_each_analysis(self):
+        first = self.prepare("--prepare")
+        for name in self.STATE_FILES:
+            with open(os.path.join(first, name), "w") as f:
+                f.write("{}\n")
+
+        second = self.prepare("--prepare")
+        self.assertNotEqual(first, second)
+        for name in self.STATE_FILES:
+            self.assertFalse(os.path.exists(os.path.join(second, name)))
+
+        self.run_git("-C", self.repo, "checkout", "-q", "-b", "feature/login")
+        third = self.prepare("--prepare")
+        self.assertNotIn(third, (first, second))
+        self.assertIn("feature_login", os.path.basename(third))
+
+    def test_explicit_dir_is_reused_for_reanalysis(self):
+        first = self.prepare("--prepare")
+        for name in self.STATE_FILES:
+            with open(os.path.join(first, name), "w") as f:
+                f.write('{"keep": true}\n')
+        before_head = catalog.read_analysis(first)["head"]
+
+        self.write("a.txt", "три\n")
+        cmd = server.prepare_cmd(first)
+        self.assertIsNotNone(cmd)
+        r = subprocess.run(cmd, shell=True, capture_output=True, text=True, env=self.env, check=False)
+        self.assertEqual(self.catalog_dir(r), first)
+        self.assertNotEqual(catalog.read_analysis(first)["head"], before_head)
+        for name in self.STATE_FILES:
+            with open(os.path.join(first, name)) as f:
+                self.assertEqual(f.read(), '{"keep": true}\n')
+
+    def test_target_and_doc_prepare_without_dir_isolate_each_analysis(self):
+        self.run_git("-C", self.repo, "commit", "-qam", "two")
+        t1 = self.prepare("HEAD~..HEAD", "--prepare")
+        t2 = self.prepare("HEAD~..HEAD", "--prepare")
+        self.assertNotEqual(t1, t2)
+
+        d1 = self.prepare("--doc", "a.txt", "--prepare")
+        d2 = self.prepare("--doc", "a.txt", "--prepare")
+        self.assertNotEqual(d1, d2)
+
+    def test_detached_head_and_long_branch_without_dir(self):
+        self.run_git("-C", self.repo, "checkout", "-q", "--detach")
+        detached = self.prepare("--prepare")
+        self.assertIn("-worktree-", os.path.basename(detached))
+
+        self.run_git("-C", self.repo, "checkout", "-q", "-b", "ветка-" + "я" * 100)
+        long_branch = self.prepare("--prepare")
+        self.assertLessEqual(len(os.path.basename(long_branch).encode("utf-8")), 130)
+        self.assertNotEqual(detached, long_branch)
 
 
 class Platform(unittest.TestCase):

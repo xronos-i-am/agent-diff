@@ -16,6 +16,7 @@ import unittest
 import urllib.error
 import urllib.request
 from typing import ClassVar
+from unittest import mock
 
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
@@ -26,6 +27,7 @@ os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
 import catalog
 from server import (
     DELIVER_WAIT,
+    ENV,
     EVENTS_WAIT,
     LISTEN_TTL,
     NO_AGENT_IDLE,
@@ -33,8 +35,10 @@ from server import (
     WINDOW_IDLE,
     listening,
     next_notes,
+    open_page,
     pending_events,
     should_stop,
+    stop,
     unanswered,
     wait_agent,
 )
@@ -326,6 +330,30 @@ class ExchangeTest(unittest.TestCase):
             next_notes(self.dir, wait=0.05)
         self.assertEqual(buf.getvalue(), "разбор окончен: сервер страницы погас\n")
         self.assertFalse(os.path.exists(url_file))
+
+    def test_next_keeps_url_when_loopback_fails_while_server_is_alive(self):
+        # Изолированный loopback в песочнице: HTTP на 127.0.0.1 отказывает, но живой сервер держит замок в каталоге
+        url_file = os.path.join(self.dir, "server.url")
+        self.assertTrue(os.path.exists(url_file))
+        buf = io.StringIO()
+        with (
+            mock.patch.object(urllib.request, "urlopen", side_effect=ConnectionRefusedError),
+            contextlib.redirect_stdout(buf),
+        ):
+            next_notes(self.dir, wait=0.05)
+        self.assertEqual(buf.getvalue(), f"фрагментов нет — ждать дальше: {TOOL} --next {self.dir} --wait 0.05\n")
+        self.assertTrue(os.path.exists(url_file))
+
+    def test_stop_stops_server_via_catalog_when_loopback_fails(self):
+        buf = io.StringIO()
+        with (
+            mock.patch.object(urllib.request, "urlopen", side_effect=ConnectionRefusedError),
+            contextlib.redirect_stdout(buf),
+        ):
+            stop(self.dir)
+        self.assertEqual(buf.getvalue(), "сервер остановлен\n")
+        self.assertEqual(self.server.wait(timeout=5), 0)
+        self.assertFalse(catalog.has_url(self.dir))
 
     def test_agent_alive_from_previous_server_does_not_count(self):
         alive = os.path.join(self.dir, "agent.alive")
@@ -640,6 +668,18 @@ class ExchangeTest(unittest.TestCase):
         with open(self.chrome_args) as f:
             self.assertIn(f"--app={self.url}", f.read().split("\n"))
 
+    def test_open_does_not_restart_live_server_when_loopback_fails(self):
+        err = io.StringIO()
+        with (
+            mock.patch.object(urllib.request, "urlopen", side_effect=ConnectionRefusedError),
+            contextlib.redirect_stderr(err),
+        ):
+            code = open_page(self.dir)
+        self.assertEqual(code, ENV)
+        self.assertEqual(catalog.read_url(self.dir), self.url)
+        self.assertIn(self.url, err.getvalue())
+        self.assertIn("песочниц", err.getvalue())
+
     def test_open_after_server_stopped_restarts_it(self):
         self.server.send_signal(signal.SIGTERM)
         self.server.wait(timeout=5)
@@ -707,10 +747,19 @@ class StartTest(unittest.TestCase):
         subprocess.run([sys.executable, "-B", self.tool, "--stop", self.dir], capture_output=True, check=False)
         shutil.rmtree(self.dir)
 
-    def run_tool(self, *args):
+    def run_tool(self, *args, env=None):
         return subprocess.run(
-            [sys.executable, "-B", self.tool, *args], capture_output=True, text=True, timeout=30, check=False
+            [sys.executable, "-B", self.tool, *args], capture_output=True, text=True, env=env, timeout=30, check=False
         )
+
+    def make_chrome(self, body):
+        bin_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, bin_dir)
+        chrome = os.path.join(bin_dir, "google-chrome")
+        with open(chrome, "w") as f:
+            f.write(f"#!/bin/sh\n{body}\n")
+        os.chmod(chrome, 0o755)
+        return bin_dir, {**os.environ, "PATH": bin_dir + os.pathsep + os.environ["PATH"]}
 
     def test_serve_returns_when_listening_and_stop_shuts_it(self):
         catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
@@ -785,6 +834,54 @@ class StartTest(unittest.TestCase):
         r = self.run_tool("--stop", self.dir)
         self.assertEqual(r.returncode, 3)
         self.assertEqual(r.stderr.strip(), "agent-diff: сервер страницы погас")
+
+    def test_serve_fails_when_browser_crashes_on_start(self):
+        catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
+        _, env = self.make_chrome('echo "chrome: no access to cache" >&2\nexit 1')
+        r = self.run_tool("--serve", self.dir, env=env)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertNotIn("страница:", r.stdout)
+        self.assertIn("chrome: no access to cache", r.stderr)
+        self.assertIn("не удалось открыть окно браузера", r.stderr)
+        self.assertIn(f"лог: {catalog.log_file(self.dir)}", r.stderr)
+        self.assertFalse(catalog.has_url(self.dir))
+
+    def test_serve_succeeds_when_browser_stays_open(self):
+        catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
+        pid_file = os.path.join(self.dir, "chrome.pid")
+        _, env = self.make_chrome(f'echo $$ > {pid_file}\ntrap "exit 0" TERM\nwhile :; do sleep 1; done')
+        r = self.run_tool("--serve", self.dir, env=env)
+        try:
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("страница: http://127.0.0.1:", r.stdout)
+            self.assertTrue(os.path.exists(pid_file))
+        finally:
+            if os.path.exists(pid_file):
+                with open(pid_file) as f, contextlib.suppress(OSError):
+                    os.kill(int(f.read().strip()), signal.SIGTERM)
+
+    def test_serve_succeeds_without_browsers_in_path(self):
+        catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
+        empty = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, empty)
+        os.symlink(shutil.which("git"), os.path.join(empty, "git"))
+        env = {**os.environ, "PATH": empty}
+        r = self.run_tool("--serve", self.dir, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("откройте адрес вручную", r.stdout)
+        self.assertIn("страница: http://127.0.0.1:", r.stdout)
+
+    def test_open_fails_when_browser_crashes(self):
+        catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
+        _, env = self.make_chrome('echo "chrome: display missing" >&2\nexit 1')
+        s = self.run_tool("--serve", self.dir, "--no-open", env=env)
+        self.assertEqual(s.returncode, 0, s.stdout + s.stderr)
+        r = self.run_tool("--open", self.dir, env=env)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertNotIn("страница:", r.stdout)
+        self.assertIn("chrome: display missing", r.stderr)
+        self.assertIn(f"лог: {catalog.log_file(self.dir)}", r.stderr)
+        self.assertTrue(catalog.has_url(self.dir))
 
 
 if __name__ == "__main__":

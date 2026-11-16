@@ -47,9 +47,9 @@ WINDOW_IDLE = 60
 EVENTS_WAIT = 25
 # Как часто POST events проверяет файлы: ответ агента появляется на странице с такой задержкой
 EVENTS_POLL = 0.3 * POLL_SCALE
-# Агент зовёт next следующим шагом после старта сервера, обычно за десяток секунд; окно ждёт его,
-# чтобы страница не начинала с «агент не слушает», а без next всё равно открывается и честно это показывает
-OPEN_WAIT = 30
+# Сколько ждём сразу после запуска окна браузера: падение из-за прав, отсутствия дисплея или битого профиля
+# случается за доли секунды, а живое окно остаётся висеть; при POLL_SCALE=0 ждём немного на быстрый выход
+WINDOW_LAUNCH_WAIT = 1.0 if POLL_SCALE else 0.2
 # next трогает agent.alive раз в 0,5 с: чаще проверять незачем
 LISTEN_POLL = 0.5 * POLL_SCALE
 # Сколько раз GET пробует собрать страницу, пока агент дописывает annotations.json: около трёх секунд
@@ -275,9 +275,11 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
 
         def post_open(self, body):
             cmd = window_cmd(url)
-            if cmd:
-                open_page_window(cmd)
-            self.reply(200, json.dumps({"opened": bool(cmd)}), "application/json")
+            if not cmd:
+                return self.reply(200, json.dumps({"opened": False}), "application/json")
+            ok, err = open_page_window(cmd)
+            payload = {"opened": ok} if ok else {"opened": False, "error": err, "log": catalog.log_file(path)}
+            self.reply(200, json.dumps(payload, ensure_ascii=False), "application/json")
 
         def post_resolve(self, body):
             try:
@@ -318,49 +320,89 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
     url = f"http://127.0.0.1:{srv.server_port}/{token}/"
 
     def open_page_window(cmd):
-        proc = open_window(cmd)
+        log_path = catalog.log_file(path)
+        try:
+            log_pos = os.path.getsize(log_path)
+        except OSError:
+            log_pos = None
+        try:
+            proc = open_window(cmd)
+        except OSError as e:
+            msg = f"не удалось запустить {cmd[0]}: {e}"
+            print(f"agent-diff: {msg}", file=sys.stderr, flush=True)
+            return False, msg
+        try:
+            code = proc.wait(timeout=WINDOW_LAUNCH_WAIT)
+        except subprocess.TimeoutExpired:
+            code = None
+        if code not in (None, 0):
+            detail = ""
+            if log_pos is not None:
+                with contextlib.suppress(OSError), open(log_path, errors="replace") as f:
+                    f.seek(log_pos)
+                    detail = f.read().strip()
+            msg = f"не удалось открыть окно браузера ({cmd[0]} вышел с кодом {code})"
+            print(f"agent-diff: {msg}", file=sys.stderr, flush=True)
+            return False, f"{msg}\n{detail}".strip() if detail else msg
         with lock:
             state["opened_at"] = time.time()
             # Команда-открыватель выходит, как только передала адрес браузеру: её выход не значит, что страницу закрыли
             if cmd[0] not in LAUNCHERS:
                 windows.append(proc)
-
-    def open_after_agent():
-        wait_agent(path, state["started"], OPEN_WAIT)
-        open_page_window(cmd)
+        return True, None
 
     def idle():
+        last_check = time.time()
         while True:
-            time.sleep(5)
+            time.sleep(max(0.05, SHUTDOWN_POLL))
+            if catalog.stop_requested(path):
+                print("сервер остановлен: --stop", flush=True)
+                srv.shutdown()
+                return
+            now = time.time()
+            if now - last_check < 5:
+                continue
+            last_check = now
             with lock:
                 tabs_ = dict(tabs)
                 # poll заодно забирает код выхода закрытого окна, и зомби Chrome не остаётся
                 window_closed = bool(windows) and all(w.poll() is not None for w in windows)
                 started = max(state["started"], state["opened_at"])
-            if should_stop(
-                time.time(), started, tabs_, state["bye_at"], agent_listening(), idle_minutes * 60, window_closed
-            ):
+            if should_stop(now, started, tabs_, state["bye_at"], agent_listening(), idle_minutes * 60, window_closed):
                 print("сервер остановлен: страница закрыта", flush=True)
                 srv.shutdown()
                 return
 
-    try:
-        catalog.write_url(path, url)
-        ready = os.fdopen(ready_fd, "w") if ready_fd is not None else sys.stdout
-        with contextlib.redirect_stdout(ready):
-            # Без браузера строка «откройте адрес вручную» нужна при старте: start повторяет только его вывод
-            cmd = window_cmd(url) if open_browser else None
-            print(f"страница: {url}", flush=True)
-        if ready_fd is not None:
-            ready.write(READY)
-            ready.close()
-        if cmd:
-            threading.Thread(target=open_after_agent, daemon=True).start()
-        threading.Thread(target=idle, daemon=True).start()
-        srv.serve_forever(poll_interval=SHUTDOWN_POLL)
-    finally:
-        # Без server.url next понимает, что разбор окончен, и выходит
-        catalog.remove_url(path)
+    with catalog.server_lock(path):
+        try:
+            catalog.clear_stop(path)
+            catalog.write_url(path, url)
+            serve_thread = threading.Thread(
+                target=srv.serve_forever, kwargs={"poll_interval": SHUTDOWN_POLL}, daemon=True
+            )
+            serve_thread.start()
+            ready = os.fdopen(ready_fd, "w") if ready_fd is not None else sys.stdout
+            try:
+                with contextlib.redirect_stdout(ready):
+                    # Без браузера строка «откройте адрес вручную» нужна при старте: start повторяет только его вывод
+                    cmd = window_cmd(url) if open_browser else None
+                    ok, _ = open_page_window(cmd) if cmd else (True, None)
+                    if not ok:
+                        srv.shutdown()
+                        serve_thread.join()
+                        sys.exit(ENV)
+                    print(f"страница: {url}", flush=True)
+                if ready_fd is not None:
+                    ready.write(READY)
+            finally:
+                if ready_fd is not None:
+                    ready.close()
+            threading.Thread(target=idle, daemon=True).start()
+            serve_thread.join()
+        finally:
+            # Без server.url next понимает, что разбор окончен, и выходит
+            catalog.clear_stop(path)
+            catalog.remove_url(path)
 
 
 def start(path, open_browser, port, idle_minutes=30):
@@ -422,9 +464,12 @@ def stop(path):
     try:
         urllib.request.urlopen(req, timeout=5).close()
     except OSError:
-        # server.url от сервера, которого убили без finally: next ждал бы его до таймаута
-        catalog.remove_url(path)
-        raise ValueError(f"{SERVER_GONE} — server.url от него убран") from None
+        if catalog.server_alive(path) is True:
+            catalog.request_stop(path)
+        else:
+            # server.url от сервера, которого убили без finally: next ждал бы его до таймаута
+            catalog.remove_url(path)
+            raise ValueError(f"{SERVER_GONE} — server.url от него убран") from None
     deadline = time.time() + STOP_WAIT
     while catalog.has_url(path):
         if time.time() >= deadline:
@@ -614,6 +659,12 @@ def next_notes(path, wait=None):
 
 def server_gone(path):
     """Сервер из server.url не отвечает: его убили без finally, и файл убирается, чтобы next не ждал его вечно."""
+    alive = catalog.server_alive(path)
+    if alive is True:
+        return False
+    if alive is False:
+        catalog.remove_url(path)
+        return True
     try:
         url = catalog.read_url(path)
         # Адрес без действия: живой сервер отвечает 404, а погасший не принимает соединение
@@ -660,14 +711,34 @@ def open_page(path):
     Окно нового сервера открывает он сам: второе окно от --open встало бы рядом."""
     try:
         url = catalog.read_url(path)
-        req = urllib.request.Request(url + "open", b"{}", {"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=5) as r:
-            opened = json.load(r)["opened"]
-    except OSError:
-        # server.url от сервера, которого убили без finally, новый сервер перепишет
-        code = start(path, True, 0)
-        if code == OK:
-            print(f"{SERVER_GONE} и запущен заново: --next вышел вместе с ним — ждать фрагментов: {TOOL} --next {path}")
-        return code
-    print(f"страница: {url}" if opened else f"нет ни Chrome, ни xdg-open или open — откройте адрес вручную: {url}")
-    return OK
+    except FileNotFoundError:
+        url = None
+    if url:
+        try:
+            req = urllib.request.Request(url + "open", b"{}", {"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                res = json.load(r)
+        except OSError:
+            if catalog.server_alive(path) is True:
+                print(
+                    f"agent-diff: сервер страницы жив, но недоступен на 127.0.0.1 (изолированная сеть песочницы): "
+                    f"откройте {url} или запустите --open вне песочницы",
+                    file=sys.stderr,
+                )
+                return ENV
+        else:
+            if res.get("error"):
+                print(f"agent-diff: {res['error']}", file=sys.stderr)
+                if res.get("log") and os.path.exists(res["log"]):
+                    print(f"лог: {res['log']}", file=sys.stderr)
+                return ENV
+            print(
+                f"страница: {url}"
+                if res.get("opened")
+                else f"нет ни Chrome, ни xdg-open или open — откройте адрес вручную: {url}"
+            )
+            return OK
+    code = start(path, True, 0)
+    if code == OK:
+        print(f"{SERVER_GONE} и запущен заново: --next вышел вместе с ним — ждать фрагментов: {TOOL} --next {path}")
+    return code

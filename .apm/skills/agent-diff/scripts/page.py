@@ -276,8 +276,9 @@ def window_cmd(url):
     return [opener, url]
 
 
-def open_window(cmd):
-    return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+def open_window(cmd, log=None):
+    err = sys.stderr if log is None else log
+    return subprocess.Popen(cmd, stdout=err, stderr=err, start_new_session=True)
 
 
 def violations(path, need_annotations=False):

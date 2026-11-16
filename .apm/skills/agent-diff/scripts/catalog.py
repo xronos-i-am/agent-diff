@@ -31,6 +31,8 @@ _OWNER = "next.owner"
 _ALIVE = "agent.alive"
 _URL = "server.url"
 _LOG = "server.log"
+_SERVER_LOCK = "server.lock"
+_SERVER_STOP = "server.stop"
 
 _NOTE_FIELDS = ("kind", "path", "side", "start", "end", "code", "text", "thread", "snapshot", "client_id")
 
@@ -359,3 +361,44 @@ def write_url(path, url):
 
 def remove_url(path):
     _remove(path, _URL)
+
+
+@contextlib.contextmanager
+def server_lock(path):
+    """Удерживает замок живого сервера: по нему --next, --stop и --open видят сервер без сети на 127.0.0.1."""
+    with open(_file(path, _SERVER_LOCK), "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError(f"сервер для {path} уже запущен") from None
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def server_alive(path):
+    """Жив ли сервер по замку в каталоге: True — держит замок, False — замок свободен, None — файла замка нет."""
+    try:
+        with open(_file(path, _SERVER_LOCK)) as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(f, fcntl.LOCK_UN)
+            return False
+    except FileNotFoundError:
+        return None
+
+
+def request_stop(path):
+    """Просит живой сервер погаснуть через каталог, когда HTTP 127.0.0.1 недоступен из песочницы."""
+    _write(path, _SERVER_STOP, "")
+
+
+def stop_requested(path):
+    return os.path.exists(_file(path, _SERVER_STOP))
+
+
+def clear_stop(path):
+    _remove(path, _SERVER_STOP)

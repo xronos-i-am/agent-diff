@@ -84,8 +84,12 @@ def log_file(path):
 
 
 def open_log(path):
-    """Открывает лог сервера страницы на запись."""
-    return open(_file(path, _LOG), "w")
+    """Открывает лог сервера страницы: старое содержимое стирается, а новые строки пишутся в конец.
+
+    Конец, а не собственное смещение дескриптора: окно браузера пишет в тот же лог своим файлом, и две
+    позиции без O_APPEND перезаписали бы вывод друг друга."""
+    fd = os.open(_file(path, _LOG), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_APPEND)
+    return os.fdopen(fd, "w", errors="replace")
 
 
 def read_log(path):

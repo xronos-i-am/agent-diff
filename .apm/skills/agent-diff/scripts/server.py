@@ -322,11 +322,10 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
     def open_page_window(cmd):
         log_path = catalog.log_file(path)
         try:
-            log_pos = os.path.getsize(log_path)
-        except OSError:
-            log_pos = None
-        try:
-            proc = open_window(cmd)
+            # stderr и stdout окна идут в лог сервера: в песочнице терминала нет, а хвост лога попадает в сообщение об ошибке
+            with open(log_path, "a") as log:
+                log_pos = os.fstat(log.fileno()).st_size
+                proc = open_window(cmd, log=log)
         except OSError as e:
             msg = f"не удалось запустить {cmd[0]}: {e}"
             print(f"agent-diff: {msg}", file=sys.stderr, flush=True)
@@ -337,10 +336,9 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
             code = None
         if code not in (None, 0):
             detail = ""
-            if log_pos is not None:
-                with contextlib.suppress(OSError), open(log_path, errors="replace") as f:
-                    f.seek(log_pos)
-                    detail = f.read().strip()
+            with contextlib.suppress(OSError), open(log_path, errors="replace") as f:
+                f.seek(log_pos)
+                detail = f.read().strip()
             msg = f"не удалось открыть окно браузера ({cmd[0]} вышел с кодом {code})"
             print(f"agent-diff: {msg}", file=sys.stderr, flush=True)
             return False, f"{msg}\n{detail}".strip() if detail else msg
@@ -658,7 +656,9 @@ def next_notes(path, wait=None):
 
 
 def server_gone(path):
-    """Сервер из server.url не отвечает: его убили без finally, и файл убирается, чтобы next не ждал его вечно."""
+    """Сервер из server.url погас: замок и ping говорят, что его нет, и файл убирается, чтобы next не ждал его вечно.
+
+    Живой сервер — замок держится или адрес отвечает ping — файлы каталога не трогает: возвращает False."""
     alive = catalog.server_alive(path)
     if alive is True:
         return False

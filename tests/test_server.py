@@ -753,13 +753,14 @@ class StartTest(unittest.TestCase):
         )
 
     def make_chrome(self, body):
+        """Фейковый google-chrome в PATH: его окружение — единственное, что нужно вызывающим."""
         bin_dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, bin_dir)
         chrome = os.path.join(bin_dir, "google-chrome")
         with open(chrome, "w") as f:
             f.write(f"#!/bin/sh\n{body}\n")
         os.chmod(chrome, 0o755)
-        return bin_dir, {**os.environ, "PATH": bin_dir + os.pathsep + os.environ["PATH"]}
+        return {**os.environ, "PATH": bin_dir + os.pathsep + os.environ["PATH"]}
 
     def test_serve_returns_when_listening_and_stop_shuts_it(self):
         catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
@@ -837,7 +838,7 @@ class StartTest(unittest.TestCase):
 
     def test_serve_fails_when_browser_crashes_on_start(self):
         catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
-        _, env = self.make_chrome('echo "chrome: no access to cache" >&2\nexit 1')
+        env = self.make_chrome('echo "chrome: no access to cache" >&2\nexit 1')
         r = self.run_tool("--serve", self.dir, env=env)
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertNotIn("страница:", r.stdout)
@@ -849,7 +850,7 @@ class StartTest(unittest.TestCase):
     def test_serve_succeeds_when_browser_stays_open(self):
         catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
         pid_file = os.path.join(self.dir, "chrome.pid")
-        _, env = self.make_chrome(f'echo $$ > {pid_file}\ntrap "exit 0" TERM\nwhile :; do sleep 1; done')
+        env = self.make_chrome(f'echo $$ > {pid_file}\ntrap "exit 0" TERM\nwhile :; do sleep 1; done')
         r = self.run_tool("--serve", self.dir, env=env)
         try:
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -873,7 +874,7 @@ class StartTest(unittest.TestCase):
 
     def test_open_fails_when_browser_crashes(self):
         catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
-        _, env = self.make_chrome('echo "chrome: display missing" >&2\nexit 1')
+        env = self.make_chrome('echo "chrome: display missing" >&2\nexit 1')
         s = self.run_tool("--serve", self.dir, "--no-open", env=env)
         self.assertEqual(s.returncode, 0, s.stdout + s.stderr)
         r = self.run_tool("--open", self.dir, env=env)

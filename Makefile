@@ -68,5 +68,5 @@ ifeq (release,$(firstword $(MAKECMDGOALS)))
   $(eval $(RELEASE_PART):;@:)
 endif
 release:
-	SKIP_GLOBAL_INSTALL=1 $(KIT)/release.sh $(RELEASE_PART)
+	$(KIT)/release.sh $(RELEASE_PART)
 	$(MAKE) --no-print-directory install

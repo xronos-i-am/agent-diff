@@ -3,7 +3,7 @@ import type {ReferenceElement} from '@floating-ui/dom';
 import {Fragment} from 'preact';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'preact/hooks';
 import {copyText, postJson, saveExportedHtml} from '../browser.ts';
-import {alignRows, fileCardIndex, flash, getHljs, jumpToMoveRows, queueFindCopies, showMatch} from '../diffDom.ts';
+import {alignRows, fileCardIndex, flash, hljs, jumpToMoveRows, queueFindCopies, showMatch} from '../diffDom.ts';
 import {
   buildReadingList,
   computeInitialOpen,
@@ -257,8 +257,7 @@ export function App({initialData, categories}: AppProps) {
     let highlightQueued = false;
     const runHighlight = () => {
       if (!document.querySelector(MD_CODE_PENDING)) return;
-      const h = getHljs();
-      if (h) markup.highlight(document, h);
+      markup.highlight(document, hljs);
     };
     runHighlight();
     const obs = new MutationObserver(() => {

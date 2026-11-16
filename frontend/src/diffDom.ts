@@ -1,4 +1,7 @@
 // Изолированная DOM-логика вокруг diff2html: отрисовка диффа, вычитка, перенесённые строки, расширение контекста и ветки.
+import {ColorSchemeType} from 'diff2html/lib-esm/types.js';
+import {Diff2HtmlUI} from 'diff2html/lib-esm/ui/js/diff2html-ui-slim.js';
+import {hljs as slimHljs} from 'diff2html/lib-esm/ui/js/highlight.js-slim.js';
 import {h, render} from 'preact';
 import {
   buildThreadSlices,
@@ -13,26 +16,7 @@ import {markup} from './markupInstance.ts';
 import type {Thread} from './talk.ts';
 import type {AnalysisFile, MovePair, PageData, Side} from './types.ts';
 
-export interface Diff2HtmlUiInstance {
-  draw(): void;
-  highlightCode(): void;
-  hljs?: HljsLike;
-}
-
-declare const Diff2HtmlUI: new (
-  target: HTMLElement,
-  diffInput: string,
-  configuration?: Record<string, unknown>,
-) => Diff2HtmlUiInstance;
-
-let cachedHljs: HljsLike | undefined;
-
-export function getHljs(): HljsLike | undefined {
-  if (!cachedHljs && typeof Diff2HtmlUI !== 'undefined') {
-    cachedHljs = new Diff2HtmlUI(document.createElement('div'), '').hljs;
-  }
-  return cachedHljs;
-}
+export const hljs = slimHljs as unknown as HljsLike;
 
 export const fileCardIndex = (el: HTMLElement): number => +(el.dataset.fileIndex || '0');
 
@@ -214,8 +198,7 @@ function renderDoc(f: AnalysisFile, el: HTMLElement) {
       tr.lastElementChild.innerHTML = `<div class="__ad-doc-cell" data-doc-cell="1">${b.html}</div>`;
     }
   }
-  const h = getHljs();
-  if (h) markup.highlight(sides[0], h);
+  markup.highlight(sides[0], hljs);
 }
 
 function decorateMovesAndFresh(
@@ -366,7 +349,7 @@ export function drawDiff(
     matching: 'lines',
     diffStyle: 'word',
     highlight: true,
-    colorScheme: 'auto',
+    colorScheme: ColorSchemeType.AUTO,
     fileContentToggle: false,
     stickyFileHeaders: false,
   });

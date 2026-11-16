@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -263,8 +264,13 @@ class PageUiTest(unittest.TestCase):
             js = f.read()
         with open(page_mod.EMBEDDED["PAGE_CSS"]) as f:
             css = f.read()
-        html = tmpl.replace("__TITLE__", "test").replace("__PAGE_CSS__", css).replace("__PAGE_JS__", js)
-        html = html.replace("__DATA__", json.dumps(data).replace("</", "<\\/"))
+        parts = {
+            "TITLE": "test",
+            "PAGE_CSS": css,
+            "PAGE_JS": js,
+            "DATA": json.dumps(data).replace("</", "<\\/"),
+        }
+        html = re.sub(r"__([A-Z_]+?)__", lambda m: parts.get(m.group(1), m.group(0)), tmpl)
         html_path = os.path.join(self.tmp, "doc.html")
         with open(html_path, "w") as f:
             f.write(html)

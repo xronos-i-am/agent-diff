@@ -66,6 +66,12 @@ class BuildPage(unittest.TestCase):
         self.assertIn("<title>__DATA__ и __PAGE_JS__</title>", html)
         self.assertEqual(html.count(asset("page.js")), 1)
 
+    def test_no_external_cdn_tags(self):
+        """Собранная страница и шаблон автономны: внешних <script src> и <link> нет."""
+        html = self.build("")
+        head = html.split("</head>", 1)[0]
+        self.assertIsNone(re.search(r"<(?:script|link)\b[^>]*(?:src|href)\s*=\s*[\"']?https?://", head, re.IGNORECASE))
+
 
 class Categories(unittest.TestCase):
     def test_page_titles_every_category(self):

@@ -12,8 +12,10 @@ from collections import namedtuple
 
 from gitcmd import ENV, USAGE, GitError, git, out
 
-# База, голова, заголовок карты, строка диапазона, признак основной ветки и допустимость live-слежения за текущей веткой
-Target = namedtuple("Target", "old head title span on_default tracks_branch", defaults=(False, False))
+# База, голова, заголовок карты, строка диапазона, признак основной ветки, допустимость live-слежения
+# за текущей веткой и review — {kind: "pr"|"mr", number} у PR/MR: их знает кнопка «В PR/MR» и публикация
+# комментария агентом; у прочих целей review нет
+Target = namedtuple("Target", "old head title span on_default tracks_branch review", defaults=(False, False, None))
 WorktreeBase = namedtuple("WorktreeBase", "old on_default branch in_worktree base_name")
 # Пустое дерево: у корневого коммита нет родителя, и все его файлы — новые
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -163,6 +165,7 @@ def head_name(root, remote, head, fallback):
 def resolve_mr(root, kind, path, n, remote):
     """MR или PR без CLI: голова — fetch refs/pull/N/head или refs/merge-requests/N/head, база — основная ветка remote."""
     ref = f"refs/{kind}/{n}"
+    review = {"kind": kind, "number": int(n)}
     b = need_default_branch(root, f"{'PR' if kind == 'pr' else 'MR'} {n}", remote)
     head_ref = f"refs/pull/{n}/head" if kind == "pr" else f"refs/merge-requests/{n}/head"
     refspecs = [f"+{head_ref}:{ref}"]
@@ -183,10 +186,15 @@ def resolve_mr(root, kind, path, n, remote):
             # merge^1...merge^2: от общего предка, а не от первого родителя, иначе коммиты основной ветки,
             # ушедшей вперёд за время жизни MR, попали бы в разбор как удалённые
             old = out(root, "merge-base", parents[0], parents[1])
-            return Target(old, head, title, f"{label} влит в {short(root, merge)}")
+            return Target(old, head, title, f"{label} влит в {short(root, merge)}", review=review)
     old = out(root, "merge-base", b, ref)
     return Target(
-        old, head, title, span(root, f"{b}...{head_name(root, remote, head, label)}", old, head), tracks_branch=True
+        old,
+        head,
+        title,
+        span(root, f"{b}...{head_name(root, remote, head, label)}", old, head),
+        tracks_branch=True,
+        review=review,
     )
 
 

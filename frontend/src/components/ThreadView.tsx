@@ -73,6 +73,8 @@ export interface ThreadActions {
   onReply: (threadKey: number, anchorEl: HTMLElement) => void;
   onResolve: (threadKey: number) => void;
   onReopen: (threadKey: number) => void;
+  // Публикация ветки комментарием в PR/MR; undefined у разборов не по PR/MR — кнопки нет
+  onToReview?: (threadKey: number) => void;
 }
 
 export type ThreadSliceKind = 'sent' | 'agent' | 'wait' | 'resolved-note';
@@ -122,8 +124,13 @@ export function ThreadItemContent({
   if (!item) return null;
 
   const isQuestion = slice.isFirst && thread.origin === 'agent_question';
-  const showReply = !view && slice.isLast && !thread.resolved && thread.canReply;
-  const showResolve = !view && slice.isLast && !thread.resolved && thread.discussion !== undefined;
+  const actionable = !view && slice.isLast && !thread.resolved;
+  const showReply = actionable && thread.canReply;
+  const showResolve = actionable && thread.discussion !== undefined;
+  // Публикация итога в PR/MR: у ветки должна быть строка в диффе, и разбор — по PR/MR
+  const onToReview = actions.onToReview;
+  const showToReview =
+    actionable && thread.canReply && thread.start !== null && thread.file >= 0 && onToReview !== undefined;
 
   return (
     <>
@@ -157,7 +164,7 @@ export function ThreadItemContent({
           <span class="text-base-content/60">думает…</span>
         </>
       )}
-      {(showReply || showResolve) && (
+      {(showReply || showResolve || showToReview) && (
         <div class="mt-1.5 flex gap-1.5">
           {showReply && (
             <button
@@ -168,6 +175,17 @@ export function ThreadItemContent({
               onClick={e => actions.onReply(thread.key, e.currentTarget)}
             >
               ↩ ответить
+            </button>
+          )}
+          {showToReview && (
+            <button
+              type="button"
+              class={THREAD_BTN_CLS}
+              data-a="to-review"
+              data-thread={thread.key}
+              onClick={() => onToReview(thread.key)}
+            >
+              В PR/MR
             </button>
           )}
           {showResolve && (

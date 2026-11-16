@@ -94,6 +94,8 @@ export interface PageData {
   old: string;
   head: string;
   range?: string;
+  // PR или MR, когда разбор по нему: кнопка «В PR/MR» в ветках есть только здесь
+  review?: {kind: 'pr' | 'mr'; number: number} | null;
   analyzed?: string;
   rules?: string | null;
   version: number;

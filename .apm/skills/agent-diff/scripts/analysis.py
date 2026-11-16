@@ -89,6 +89,8 @@ class Analysis:
         return {
             "title": self.target.title,
             "range": self.target.span,
+            # review только у PR/MR: у прочих разборов ключа нет — по нему и кнопка «В PR/MR», и публикация агентом
+            **({"review": self.target.review} if self.target.review else {}),
             "env": self.env,
             "repo": os.path.basename(self.root),
             "old": self.target.old,

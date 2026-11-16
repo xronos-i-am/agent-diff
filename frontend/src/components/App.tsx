@@ -15,7 +15,7 @@ import {
 } from '../format.ts';
 import {MD_CODE_PENDING} from '../markup.ts';
 import {markup} from '../markupInstance.ts';
-import {createTalk, type TalkApi} from '../talk.ts';
+import {createTalk, type TalkApi, type Thread} from '../talk.ts';
 import * as fileToc from '../toc.ts';
 import type {CategoryKey, DiscussionStatus, PageData, Side} from '../types.ts';
 import {AskPopover, type PickedSelection, pickSelection, selectionReference} from './AskPopover.tsx';
@@ -28,6 +28,18 @@ import {Toast} from './Toast.tsx';
 import {type ReaskState, setBarHeight, Toolbar} from './Toolbar.tsx';
 
 const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
+// Текст реплики, которую кнопка «В PR/MR» постит в ветку; тот же текст агент опознаёт по SKILL.md
+const TO_REVIEW_TEXT = 'Отправь итог этого обсуждения комментарием в PR/MR.';
+
+// Выделение для реплики в существующей ветке: код автора обсуждения не шлётся — его контекст и так в ветке
+function threadPicked(talk: TalkApi, t: Thread): PickedSelection {
+  const picked: PickedSelection = {...talk.select(t), thread: t.id, rows: []};
+  if (t.author === 'agent') {
+    picked.code = undefined;
+    picked.context = t.text;
+  }
+  return picked;
+}
 const wide = () => matchMedia('(min-width: 1280px)').matches;
 const BOX_CLS = 'bg-base-200 border border-base-content/15 rounded-md px-3 py-2 my-3';
 const SECTION_H2 = 'text-[19px] font-bold mt-8 mb-1 pt-2 border-t border-base-content/15';
@@ -483,11 +495,7 @@ export function App({initialData, categories}: AppProps) {
       }
       const t = talk.thread(threadKey);
       if (!t) return;
-      const picked: PickedSelection = {...talk.select(t), thread: t.id, rows: []};
-      if (t.author === 'agent') {
-        picked.code = undefined;
-        picked.context = t.text;
-      }
+      const picked = threadPicked(talk, t);
       setAsk({
         buttonVisible: false,
         open: true,
@@ -500,22 +508,11 @@ export function App({initialData, categories}: AppProps) {
     [talk, showToast],
   );
 
-  const threadActions: ThreadActions = useMemo(
-    () => ({
-      onReply: handleReply,
-      onResolve: key => void changeStatus(key, 'resolved'),
-      onReopen: key => void changeStatus(key, 'open'),
-    }),
-    [handleReply, changeStatus],
-  );
-
-  const handleSend = useCallback(
-    async (text: string) => {
-      const p = askRef.current.picked;
-      if (!p || !text || agentOffRef.current) return;
-      const {key, payload} = talk.send({...p, text});
+  const sendNote = useCallback(
+    async (picked: PickedSelection, text: string) => {
+      if (!text || agentOffRef.current) return;
+      const {key, payload} = talk.send({...picked, text});
       bumpTalk();
-      closeAsk();
       window.getSelection()?.removeAllRanges();
       try {
         const res = await postJson('note', {...payload, snapshot: dataRef.current.head});
@@ -528,7 +525,42 @@ export function App({initialData, categories}: AppProps) {
         showToast(`Комментарий не отправлен: ${(err as Error).message}`);
       }
     },
-    [talk, bumpTalk, closeAsk, scheduleHeartbeat, showToast],
+    [talk, bumpTalk, scheduleHeartbeat, showToast],
+  );
+
+  const handleSend = useCallback(
+    async (text: string) => {
+      const p = askRef.current.picked;
+      if (!p || !text || agentOffRef.current) return;
+      closeAsk();
+      await sendNote(p, text);
+    },
+    [sendNote, closeAsk],
+  );
+
+  // Кнопка «В PR/MR»: в ветку уходит обычная реплика-просьба с фиксированным текстом, по нему агент
+  // опознаёт публикацию итога обсуждения; без предпросмотра — ответ агента придёт в ту же ветку
+  const handleToReview = useCallback(
+    (threadKey: number) => {
+      if (agentOffRef.current) {
+        showToast(agentOffRef.current);
+        return;
+      }
+      const t = talk.thread(threadKey);
+      if (!t || t.start === null || t.file < 0) return;
+      void sendNote(threadPicked(talk, t), TO_REVIEW_TEXT);
+    },
+    [talk, sendNote, showToast],
+  );
+
+  const threadActions: ThreadActions = useMemo(
+    () => ({
+      onReply: handleReply,
+      onResolve: key => void changeStatus(key, 'resolved'),
+      onReopen: key => void changeStatus(key, 'open'),
+      onToReview: data.review ? handleToReview : undefined,
+    }),
+    [handleReply, changeStatus, handleToReview, data.review],
   );
 
   const handleReanalyze = useCallback(async () => {

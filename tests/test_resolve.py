@@ -253,6 +253,7 @@ class PullRequest(Base):
         self.assertEqual((t.old, t.head), (self.main, self.feature))
         self.assertEqual(t.title, "PR #6 corp/app")
         self.assertEqual(t.span, f"upstream/main...PR #6 ({s7(self.main)}..{s7(self.feature)})")
+        self.assertEqual(t.review, {"kind": "pr", "number": 6})
 
     def test_cli_is_never_called(self):
         resolve.resolve(self.work, "https://github.com/corp/app/pull/6")
@@ -272,6 +273,7 @@ class PullRequest(Base):
         t = resolve.resolve(self.work, "https://github.com/corp/app/pull/9")
         self.assertEqual((t.old, t.head), (self.main, self.m2))
         self.assertEqual(t.span, f"PR #9 влит в {s7(self.merge)}")
+        self.assertEqual(t.review, {"kind": "pr", "number": 9})
 
     def test_merged_by_squash_is_unchanged(self):
         self.set_head("upstream", "trunk2")
@@ -312,6 +314,7 @@ class MergeRequest(Base):
         self.assertEqual((t.old, t.head), (self.main, self.feature))
         self.assertEqual(t.title, "MR !7 grp/sub/app")
         self.assertEqual(t.span, f"gl/main...MR !7 ({s7(self.main)}..{s7(self.feature)})")
+        self.assertEqual(t.review, {"kind": "mr", "number": 7})
         self.assertEqual(self.cli_calls(), [])
 
     def test_merged_by_merge_commit_shows_its_commits(self):
@@ -327,6 +330,8 @@ class Commit(Base):
         self.assertEqual((t.old, t.head), (self.root, self.main))
         self.assertEqual(t.title, f"Коммит {self.main[:10]} corp/app")
         self.assertEqual(t.span, f"коммит {s7(self.main)}")
+        # У коммита нет PR/MR: кнопки «В PR/MR» на странице не будет
+        self.assertIsNone(t.review)
 
     def test_missing_commit_is_fetched_from_remote_of_repository(self):
         # feature есть только в refs/pull/6/head хостинга: ни в ветках, ни в клоне его нет

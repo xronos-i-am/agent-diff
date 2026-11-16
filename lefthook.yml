@@ -3,6 +3,7 @@ extends:
 
 # Линтеры по застейдженным файлам правят их и заново стейджат, как в gp: проверка без записи — make lint
 pre-commit:
+  piped: true
   jobs:
     - name: ruff
       glob: ["*.py", ".apm/skills/agent-diff/scripts/agent-diff"]
@@ -15,3 +16,6 @@ pre-commit:
     - name: tsc
       glob: ["*.ts", "*.tsx", "frontend/tsconfig.json"]
       run: pnpm --dir frontend exec tsc --noEmit
+    - name: build-assets
+      glob: ["frontend/src/**", "frontend/package.json", "frontend/pnpm-lock.yaml"]
+      run: make build-assets && git add .apm/skills/agent-diff/assets/page.js .apm/skills/agent-diff/assets/page.css

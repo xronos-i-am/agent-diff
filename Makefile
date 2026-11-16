@@ -12,6 +12,7 @@ install:
 	@tag=$$(git ls-remote --tags --sort=-v:refname origin 'v*' | sed -n '1s#.*refs/tags/\(v[^^]*\).*#\1#p'); \
 	[ -n "$$tag" ] || { echo "make install: у origin нет тега vX.Y.Z — выпустите версию: make release" >&2; exit 1; }; \
 	cd ~/.apm && $(APM_GLOBAL_ENV) apm install -g xronos-i-am/agent-diff#$$tag
+	apm install
 
 # После клона и правки своего скилла: ставит apm, pnpm и lefthook из mise.toml, зависимости фронтенда,
 # skill-kit и dev-скиллы, поднимает версию kit в apm.yml до последнего тега и ставит хуки
@@ -67,4 +68,5 @@ ifeq (release,$(firstword $(MAKECMDGOALS)))
   $(eval $(RELEASE_PART):;@:)
 endif
 release:
-	$(KIT)/release.sh $(RELEASE_PART)
+	SKIP_GLOBAL_INSTALL=1 $(KIT)/release.sh $(RELEASE_PART)
+	$(MAKE) --no-print-directory install

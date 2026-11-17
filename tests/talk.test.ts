@@ -601,6 +601,70 @@ test('snapshot отдаёт обсуждения, из которых createTalk
   );
 });
 
+const group = (id: string, index: number, text: string, extra: Partial<ServerDiscussion> = {}): ServerDiscussion => ({
+  id: `g:${id}`,
+  author: 'agent',
+  origin: 'annotation_group',
+  group: index,
+  text,
+  replies: [],
+  status: 'open',
+  anchor: {path: null, side: null, start: null, end: null, lost: false},
+  ...extra,
+});
+
+test('описание группы — ветка под заголовком, а не общее обсуждение', () => {
+  const talk = createTalk({files: FILES, discussions: [group('cli', 0, 'новая команда')]});
+  const g = talk.group(0);
+  assert.ok(g);
+  assert.deepEqual([g.origin, g.group, g.text, g.canReply], ['annotation_group', 0, 'новая команда', true]);
+  assert.deepEqual(talk.general(), []);
+  assert.deepEqual(
+    talk.listing([0]).map(g => g.kind),
+    ['group'],
+  );
+  assert.equal(talk.snapshot()[0].group, 0);
+  assert.equal(talk.counts().total, 1);
+});
+
+test('панель показывает ветки групп отдельным разделом «Группы»', () => {
+  const talk = createTalk({
+    files: FILES,
+    discussions: [group('cli', 0, 'новая команда'), human(1, null, null, null, 'общий вопрос')],
+  });
+  const sections = talk.listing([0]);
+  assert.deepEqual(
+    sections.map(s => s.kind),
+    ['general', 'group'],
+  );
+  assert.deepEqual(
+    sections[1].threads.map(t => t.discussion),
+    ['g:cli'],
+  );
+});
+
+test('ответ человека на описание группы встаёт в ту же ветку', () => {
+  const talk = createTalk({files: FILES, discussions: [group('cli', 0, 'текст')]});
+  const g = talk.group(0);
+  assert.ok(g);
+  const sent = talk.send({path: null, text: 'почему?', thread: g.id});
+  assert.equal(sent.rootKey, g.key);
+  assert.equal(sent.payload.thread, 'g:cli');
+  talk.sent(sent.key, {id: 1, delivered: true});
+  talk.reply({id: 1, text: 'так надо'}, 1);
+  assert.deepEqual(
+    talk.group(0)?.items.map(item => item.type),
+    ['agent', 'sent', 'agent'],
+  );
+});
+
+test('группа переезжает в place по id и номеру группы', () => {
+  const talk = createTalk({files: FILES, discussions: [group('cli', 0, 'старое')]});
+  talk.place({files: FILES, discussions: [group('cli', 1, 'новое')]});
+  assert.equal(talk.group(0), null);
+  assert.equal(talk.group(1)?.text, 'новое');
+});
+
 test('a:summary идёт первым в talk.general(), учитывается в счётчиках, принимает ответы и меняет статус', () => {
   const talk = createTalk({
     files: FILES,

@@ -42,13 +42,14 @@ git remote set-head origin <ветка>.
                                 страница закрыта; --foreground — без фона
   agent-diff --stop DIR         остановить сервер страницы из DIR
   agent-diff --open DIR         снова открыть окно страницы --serve, а погасший сервер запустить заново
-  agent-diff --next DIR         ждать фрагменты со страницы, которые агент ещё не получил, и напечатать
+  agent-diff --next DIR         ждать фрагменты со страницы, которые агент ещё не получил, и вывести
                                 их одной пачкой; без них выходит по своему таймауту или вслед за сервером
   agent-diff --next DIR --wait S
                                 то же, но без фрагментов выходит через S секунд; --reply с --wait
                                 ждёт следующих столько же
   agent-diff --reply DIR N      ответ агента из stdin на фрагмент #N: страница показывает его сама;
-                                ответ, после которого полученных без ответа нет, дальше ждёт, как --next
+                                ответ, после которого полученных без ответа нет, дальше ждёт, как --next.
+                                Ответ и ожидание — один JSON: replied, display, state, fragments, next_cmd
   agent-diff --ask DIR [ТЕКСТ] [--path ФАЙЛ [--side old|new] [--line N]]
                                 вопрос агента человеку на странице; текст — из аргумента или stdin;
                                 без --path вопрос общий, с --path — к файлу, с --line — к строке диффа;
@@ -57,6 +58,10 @@ git remote set-head origin <ветка>.
                                 снять вопрос, как кнопка «✓ решено»: агент нашёл ответ сам
 
 Механика посчитана git и difftastic, а не пересказана; комментарии агента на странице помечены.
+
+Все команды печатают в stdout JSON, всегда и без отдельного ключа. В поле `display` — готовый текст для
+чата: агент печатает его дословно. Исключения — `--render` (нарушения текстом в stderr и код 1) и ошибки
+(`agent-diff: …` в stderr).
 
 Коды выхода:
   0  успех
@@ -83,6 +88,7 @@ import catalog
 from analysis import Analysis
 from ask import ask, withdraw
 from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, check_git, out, repo_root
+from output import emit
 from page import violations
 from prepare import prepare
 from resolve import doc_specs, is_current_branch, resolve, resolve_doc, short_target
@@ -207,14 +213,18 @@ def main():
             text = " ".join(args.ask[1:]).strip() or ("" if sys.stdin.isatty() else sys.stdin.read().strip())
             if not text:
                 die("нужен текст вопроса; передайте его словами после DIR или в stdin", USAGE)
-            print(
-                f"вопрос {ask(os.path.abspath(args.ask[0]), text, args.path, args.side, args.line)} записан: "
-                f"человек увидит его на странице, ответ придёт в --next"
+            question = ask(os.path.abspath(args.ask[0]), text, args.path, args.side, args.line)
+            emit(
+                {
+                    "id": question,
+                    "text": text,
+                    "display": f"вопрос {question} записан: человек увидит его на странице, ответ придёт в --next",
+                }
             )
             return
         if args.withdraw:
             withdraw(os.path.abspath(args.withdraw[0]), args.withdraw[1])
-            print(f"вопрос {args.withdraw[1]} снят")
+            emit({"question": args.withdraw[1], "display": f"вопрос {args.withdraw[1]} снят"})
             return
         if args.render:
             # Код выхода — итог проверки аннотации: агент правит её, пока --render не завершится с 0
@@ -227,17 +237,24 @@ def main():
             serve(os.path.abspath(args.serve), not args.no_open, args.port, args.idle_minutes, args.ready_fd)
             return
         if args.serve:
-            sys.exit(start(os.path.abspath(args.serve), not args.no_open, args.port, args.idle_minutes))
+            code, payload = start(os.path.abspath(args.serve), not args.no_open, args.port, args.idle_minutes)
+            if payload:
+                emit(payload)
+            sys.exit(code)
         if args.stop:
             try:
-                stop(os.path.abspath(args.stop))
+                payload = stop(os.path.abspath(args.stop))
             except ValueError as e:
                 die(e, ENV)
+            emit(payload)
             return
         if args.open:
-            sys.exit(open_page(os.path.abspath(args.open)))
+            code, payload = open_page(os.path.abspath(args.open))
+            if payload:
+                emit(payload)
+            sys.exit(code)
         if args.next:
-            next_notes(os.path.abspath(args.next), args.wait)
+            emit(next_notes(os.path.abspath(args.next), args.wait))
             return
         if args.reply:
             text = sys.stdin.read().strip()
@@ -245,7 +262,7 @@ def main():
                 die(
                     "нужны номер фрагмента и текст ответа в stdin; передайте положительное число и текст в stdin", USAGE
                 )
-            send_reply(os.path.abspath(args.reply[0]), int(args.reply[1]), text, args.wait)
+            emit(send_reply(os.path.abspath(args.reply[0]), int(args.reply[1]), text, args.wait))
             return
         analysis(args)
     except GitError as e:
@@ -298,14 +315,19 @@ def analysis(args):
     result = Analysis(root, target, args.renames, args.min_lines)
     if not result.items:
         if args.review and target.on_default:
-            print("На основной ветке (или без ветки от основной) изменений для ревью нет")
+            message = "На основной ветке (или без ветки от основной) изменений для ревью нет"
         else:
-            print(f"{target.title}: изменений нет")
+            message = f"{target.title}: изменений нет"
         # Разбирать нечего, как и при ошибке: агент заканчивает по коду выхода, не читая вывод
+        emit({"span": target.span, "display": message})
         sys.exit(NOTHING)
 
-    print(result.card, end="")
-    print(result.env_text, end="")
+    payload = {
+        "card": result.card,
+        "display": result.card + result.env_text,
+        "span": target.span,
+        "env": result.env,
+    }
 
     path = args.prepare
     if not path and args.prepare is not None:
@@ -328,15 +350,23 @@ def analysis(args):
             else None
         )
         rules = prepare(root, path, result.data(), live)
-        mode = (
+        mode = "live" if live else "snapshot"
+        mode_display = (
             "live (следит за правками рабочего дерева)" if live else "фиксированный снимок (без слежения за правками)"
         )
-        print(
-            f"\nкаталог: {path}\nрежим: {mode}\nревизия MR: {target.head}\nданные: {catalog.analysis_file(path)}\n"
-            f"дифф для агента: {catalog.read_diff_file(path)}, строк: {catalog.read_diff_lines(path)}\n"
-            f"дифф механики и удалённых: {catalog.other_diff_file(path)}"
+        payload.update(
+            {
+                "mode": mode,
+                "mode_display": mode_display,
+                "dir": path,
+                "data": catalog.analysis_file(path),
+                "read": {"path": catalog.read_diff_file(path), "lines": catalog.read_diff_lines(path)},
+                "other": catalog.other_diff_file(path),
+                "revision": target.head,
+                "rules": rules,
+            }
         )
-        print(f"правила: {rules}")
+    emit(payload)
 
 
 if __name__ == "__main__":

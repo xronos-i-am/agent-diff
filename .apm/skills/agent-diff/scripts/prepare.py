@@ -41,9 +41,14 @@ def rules_mode(live):
 
 def prepare(root, path, data, live=None):
     """Пишет в каталог разметки разбор data. live — как снова снять рабочее дерево: с ним сервер показывает правки
-    после разбора, а без него разбор ссылки или диапазона не меняется. Возвращает путь к файлу правил аннотации."""
+    после разбора, а без него разбор ссылки или диапазона не меняется.
+
+    Возвращает правила аннотации тремя полями: mode — вид правил, path — абсолютный путь, по которому агент
+    читает файл, display — тот же путь с домашним каталогом, заменённым на `~`, для человека."""
     data["live"] = live
-    data["rules"] = rules.find(root, rules_mode(live))
+    mode = rules_mode(live)
+    path_rules = rules.find(root, mode)
+    data["rules"] = {"mode": mode, "path": path_rules, "display": rules.display(path_rules)}
     pairs = data["pairs"]
     reading = [numbered(f["patch"], marks(f, pairs)) for f in data["files"] if f["category"] == "read"]
     other = [numbered(f["patch"], marks(f, pairs)) for f in data["files"] if f["category"] != "read" and f["patch"]]

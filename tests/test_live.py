@@ -112,7 +112,8 @@ class LiveTest(unittest.TestCase):
         self.assertNotEqual(file["key"], analyzed["files"][0]["key"])
 
     def test_page_names_rules_of_analysis_not_of_live_snapshot(self):
-        sample = os.path.realpath(rules.CHANGES.sample)
+        # Человеку страница показывает путь с домашним каталогом, заменённым на `~`
+        sample = rules.display(os.path.realpath(rules.CHANGES.sample))
         self.write("a.py", self.lines("line1 FIX"))
         self.prepare()
         self.annotate([])
@@ -124,9 +125,8 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(page_data(self.dir)[0]["rules"], sample)
         self.prepare()
         self.annotate([])
-        self.assertEqual(
-            page_data(self.dir)[0]["rules"], os.path.join(os.path.realpath(self.repo), rules.CHANGES.project)
-        )
+        project = os.path.join(os.path.realpath(self.repo), rules.CHANGES.project)
+        self.assertEqual(page_data(self.dir)[0]["rules"], rules.display(project))
 
     def test_reverted_edit_brings_back_analyzed_snapshot(self):
         self.write("a.py", self.lines("line1 FIX"))
@@ -274,7 +274,7 @@ class LiveTest(unittest.TestCase):
             text=True,
         )
         try:
-            url = server.stdout.readline().split(" ", 1)[1].strip()
+            url = json.loads(server.stdout.readline())["url"]
             data, _ = page_data(self.dir)
             self.write("a.py", self.lines("line1 FIX2"))
             req = urllib.request.Request(
@@ -314,22 +314,25 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(warnings, ["annotations.json: от прошлого разбора — запиши аннотацию заново"])
 
     def run_prepare(self, *args, out_dir=None):
-        """Запускает --prepare с заданными аргументами и возвращает stdout команды."""
-        return sh(
-            sys.executable,
-            "-B",
-            os.path.join(SCRIPTS, "agent-diff"),
-            *args,
-            "--prepare",
-            out_dir or self.dir,
-            cwd=self.repo,
+        """Запускает --prepare с заданными аргументами и возвращает ответ команды."""
+        return json.loads(
+            sh(
+                sys.executable,
+                "-B",
+                os.path.join(SCRIPTS, "agent-diff"),
+                *args,
+                "--prepare",
+                out_dir or self.dir,
+                cwd=self.repo,
+            )
         )
 
     def test_link_review_is_not_live(self):
         self.write("a.py", self.lines("line1 FIX"))
         sh("git", "commit", "-qam", "fix", cwd=self.repo)
         out = self.run_prepare("HEAD~1..HEAD")
-        self.assertIn("\nрежим: фиксированный снимок", out)
+        self.assertEqual(out["mode"], "snapshot")
+        self.assertIn("фиксированный снимок", out["mode_display"])
         self.write("a.py", self.lines("line1 FIX2"))
         self.assertFalse(live.refresh(self.dir))
 
@@ -339,7 +342,7 @@ class LiveTest(unittest.TestCase):
         sh("git", "commit", "-qam", "fix", cwd=self.repo)
         # Имя текущей ветки оставляет live-режим
         out = self.run_prepare("feature")
-        self.assertIn("\nрежим: live", out)
+        self.assertEqual(out["mode"], "live")
         with open(os.path.join(self.dir, "map.json")) as f:
             self.assertIsNotNone(json.load(f)["live"])
         self.write("a.py", self.lines("line1 FIX2"))
@@ -355,14 +358,14 @@ class LiveTest(unittest.TestCase):
         sh("git", "fetch", "-q", "origin", cwd=self.repo)
         pr_dir = os.path.join(self.tmp, "pr-review")
         out = self.run_prepare("42", out_dir=pr_dir)
-        self.assertIn("\nрежим: live", out)
+        self.assertEqual(out["mode"], "live")
         self.write("a.py", self.lines("line1 FIX3"))
         self.assertTrue(live.refresh(pr_dir))
 
         # Но один коммит на той же ветке с 1 коммитом от базы остаётся фиксированным снимком
         snap_dir = os.path.join(self.tmp, "snap-review")
         out = self.run_prepare("HEAD~1..HEAD", out_dir=snap_dir)
-        self.assertIn("\nрежим: фиксированный снимок", out)
+        self.assertEqual(out["mode"], "snapshot")
         self.assertFalse(live.refresh(snap_dir))
 
     def test_refresh_does_not_touch_process_directory(self):

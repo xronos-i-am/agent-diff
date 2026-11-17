@@ -215,7 +215,13 @@ export function Panel({
   }, [open, tab]);
 
   const groupTitle = (g: ListingGroup) =>
-    g.kind === 'general' ? 'Общие' : g.kind === 'out' ? 'Вне диффа' : label(data.files[g.file ?? 0]);
+    g.kind === 'general'
+      ? 'Общие'
+      : g.kind === 'group'
+        ? 'Группы'
+        : g.kind === 'out'
+          ? 'Вне диффа'
+          : label(data.files[g.file ?? 0]);
 
   const sections = tab === 'order' ? fileToc.reading(data.files, data.ann.groups, Object.keys(categories)) : [];
   const treeNodes = tab === 'tree' && data.files.length ? fileToc.tree(data.files) : [];

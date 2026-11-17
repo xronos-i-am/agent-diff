@@ -115,6 +115,22 @@ class AnnotationsShape(unittest.TestCase):
         self.check_fails({"summary": "", "groups": [1]}, "groups[0]")
         self.check_fails({"summary": "", "groups": [{"title": "", "files": [1]}]}, "groups[0].files[0]")
 
+    def test_file_in_two_groups_is_a_violation(self):
+        raw = {
+            "summary": "",
+            "groups": [
+                {"title": "a", "files": [{"path": "x.py"}]},
+                {"title": "b", "files": [{"path": "x.py"}]},
+            ],
+        }
+        with open(self.ann_file, "w") as f:
+            json.dump(raw, f)
+        with self.assertRaises(page.FormError) as e:
+            page.load_annotations(self.dir, [])
+        self.assertEqual(len(e.exception.lines), 1)
+        self.assertIn("groups[1].files[0]", e.exception.lines[0])
+        self.assertIn("уже в группе groups[0]", e.exception.lines[0])
+
     def test_all_violations_are_listed_with_place(self):
         bad = {"summary": 1, "groups": [{"title": "g", "files": [{"path": "a", "role": "x"}]}]}
         with open(self.ann_file, "w") as f:

@@ -39,9 +39,12 @@ export interface GroupFile {
 }
 
 export interface AnnotationGroup {
+  id?: string;
   title?: string;
   description?: string;
   theme?: string;
+  // Синтетическая группа страницы («Без группы»): ветки обсуждения у неё нет
+  placeholder?: boolean;
   files?: GroupFile[];
 }
 
@@ -79,6 +82,8 @@ export interface ServerDiscussion {
   id?: string;
   author: 'human' | 'agent';
   origin: string;
+  // Номер группы аннотации у обсуждения с origin «annotation_group»
+  group?: number;
   anchor?: Anchor;
   code?: string;
   text?: string;

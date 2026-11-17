@@ -1,5 +1,6 @@
 """Вопросы агента человеку: --ask, --withdraw, обсуждение q:<n> и его ответы."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -145,6 +146,14 @@ class Withdraw(AskCase):
 
 
 class Command(AskCase):
+    def test_ask_prints_json_with_display(self):
+        out = self.tool("--ask", self.dir, "это", "намеренно?")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        payload = json.loads(out.stdout)
+        self.assertEqual(payload["id"], "q:1")
+        self.assertEqual(payload["text"], "это намеренно?")
+        self.assertIn("вопрос q:1 записан", payload["display"])
+
     def test_text_from_argument_and_stdin(self):
         out = self.tool("--ask", self.dir, "это", "намеренно?")
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -166,7 +175,8 @@ class Command(AskCase):
     def test_withdraw_command(self):
         self.tool("--ask", self.dir, "?")
         out = self.tool("--withdraw", self.dir, "q:1")
-        self.assertEqual((out.returncode, out.stdout), (0, "вопрос q:1 снят\n"))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), {"question": "q:1", "display": "вопрос q:1 снят"})
         self.assertEqual(self.tool("--withdraw", self.dir, "q:2").returncode, 4)
         self.assertEqual(catalog.read_resolved(self.dir), {"q:1": "resolved"})
 

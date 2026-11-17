@@ -4,6 +4,7 @@
 import contextlib
 import errno
 import http.server
+import io
 import json
 import os
 import secrets
@@ -21,9 +22,17 @@ import catalog
 import discussions
 import live
 from gitcmd import DATA, ENV, NOTHING, OK, USAGE
+from output import emit
 from page import LAUNCHERS, build_page, open_window, page_data, violations, window_cmd
 
 SERVER_GONE = "сервер страницы погас"
+
+# Состояния ответов --next и --reply: по ним агент решает, что делать дальше
+STATE_FRAGMENTS = "fragments"
+STATE_EMPTY = "empty"
+STATE_DONE = "done"
+STATE_SUPERSEDED = "superseded"
+STATE_WAITING = "waiting"
 
 # Множитель всех пауз опроса ниже: тесты ставят 0 и не ждут интервалов, у человека переменной нет, и паузы как есть
 POLL_SCALE = float(os.environ.get("AGENT_DIFF_POLL_SCALE", "1"))
@@ -379,22 +388,25 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 target=srv.serve_forever, kwargs={"poll_interval": SHUTDOWN_POLL}, daemon=True
             )
             serve_thread.start()
-            ready = os.fdopen(ready_fd, "w") if ready_fd is not None else sys.stdout
-            try:
-                with contextlib.redirect_stdout(ready):
-                    # Без браузера строка «откройте адрес вручную» нужна при старте: start повторяет только его вывод
-                    cmd = window_cmd(url) if open_browser else None
-                    ok, _ = open_page_window(cmd) if cmd else (True, None)
-                    if not ok:
-                        srv.shutdown()
-                        serve_thread.join()
-                        sys.exit(ENV)
-                    print(f"страница: {url}", flush=True)
-                if ready_fd is not None:
+            # Вывод старта собирается в буфер: с --ready-fd он уходит каналом готовности start, а человеку —
+            # полем display ответа --serve
+            shown = io.StringIO()
+            with contextlib.redirect_stdout(shown):
+                # Без браузера строка «откройте адрес вручную» нужна при старте: она входит в display
+                cmd = window_cmd(url) if open_browser else None
+                ok, _ = open_page_window(cmd) if cmd else (True, None)
+                if not ok:
+                    srv.shutdown()
+                    serve_thread.join()
+                    sys.exit(ENV)
+                print(f"страница: {url}")
+            display = shown.getvalue().strip()
+            if ready_fd is not None:
+                with os.fdopen(ready_fd, "w") as ready:
+                    print(display, file=ready)
                     ready.write(READY)
-            finally:
-                if ready_fd is not None:
-                    ready.close()
+            else:
+                emit({"url": url, "display": display, "next_cmd": next_cmd(path)})
             threading.Thread(target=idle, daemon=True).start()
             serve_thread.join()
         finally:
@@ -404,10 +416,10 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
 
 
 def start(path, open_browser, port, idle_minutes=30):
-    """Запускает сервер отдельным процессом и ждёт, пока он не начнёт слушать порт; код выхода — 0, если слушает.
+    """Запускает сервер отдельным процессом и ждёт, пока он не начнёт слушать порт: (0, ответ) или (код ошибки, None).
 
     Готов сервер, когда прислал READY в канал готовности, а не по строке вывода: упавший сервер закрывает
-    канал без READY. Вывод сервера после старта идёт в server.log."""
+    канал без READY. Вывод сервера после старта идёт в server.log. Ответ — адрес, display и команда ожидания."""
     r, w = os.pipe()
     cmd = [
         sys.executable,
@@ -437,8 +449,17 @@ def start(path, open_browser, port, idle_minutes=30):
             chunks.append(chunk)
     shown = b"".join(chunks).decode(errors="replace")
     if shown.endswith(READY):
-        print(shown[: -len(READY)], end="")
-        return OK
+        display = shown[: -len(READY)].strip()
+        url = next(
+            (line.split(": ", 1)[1].strip() for line in display.splitlines() if line.startswith("страница: ")), None
+        )
+        if url is None:
+            print(
+                f"agent-diff: сервер начал слушать, но не назвал адрес страницы; лог: {catalog.log_file(path)}",
+                file=sys.stderr,
+            )
+            return ENV, None
+        return OK, {"url": url, "display": display, "next_cmd": next_cmd(path)}
     if time.time() >= deadline and proc.poll() is None:
         # Срок вышел, а READY нет: сервер завис на старте. Закрытый раньше срока канал — упавший сервер, он выходит сам
         proc.terminate()
@@ -446,14 +467,14 @@ def start(path, open_browser, port, idle_minutes=30):
     proc.wait()
     print(shown + catalog.read_log(path), end="", file=sys.stderr)
     print(f"лог: {catalog.log_file(path)}", file=sys.stderr)
-    return proc.returncode if proc.returncode in (NOTHING, USAGE, ENV, DATA) else ENV
+    return (proc.returncode if proc.returncode in (NOTHING, USAGE, ENV, DATA) else ENV), None
 
 
 def stop(path):
     """Просит сервер страницы из path погаснуть и ждёт, пока он не удалит server.url; сервера нет — ValueError.
 
     Просьба идёт по адресу с токеном, а не сигналом по pid: погасший сервер не отвечает, и чужой процесс
-    с тем же pid её не получит."""
+    с тем же pid её не получит. Возвращает ответ команды с display для чата."""
     try:
         url = catalog.read_url(path)
     except FileNotFoundError:
@@ -473,7 +494,7 @@ def stop(path):
         if time.time() >= deadline:
             raise ValueError(f"сервер страницы не погас за {STOP_WAIT} с")
         time.sleep(STOP_POLL)
-    print("сервер остановлен")
+    return {"display": "сервер остановлен"}
 
 
 # Длинный фрагмент целиком лежит в feedback.jsonl: в выводе агенту хватает начала
@@ -521,13 +542,19 @@ def prepare_cmd(path):
 
 
 def find_comment(path, thread):
-    """Комментарий аннотации по id обсуждения `a:<id>` или None: аннотации нет, её дописывают или id в ней нет."""
+    """Комментарий или описание группы аннотации по id обсуждения `a:<id>` и `g:<id>`; None — аннотации нет,
+    её дописывают или id в ней нет."""
     try:
         ann = catalog.read_annotations(path)
     except ValueError:
         return None
     if thread == "a:summary":
         return {"id": "summary", "text": ann["summary"]} if (ann or {}).get("summary") else None
+    if discussions.is_group(thread):
+        for g in (ann or {}).get("groups", []):
+            if f"g:{discussions.group_id(g)}" == thread and g.get("description"):
+                return {"id": g.get("id") or None, "text": g["description"]}
+        return None
     for c in (ann or {}).get("comments", []):
         if f"a:{discussions.comment_id(c)}" == thread:
             return c
@@ -570,19 +597,29 @@ def note_block(path, r, records, wait=None):
     elif isinstance(thread, str):
         # Ответ на комментарий или вопрос агента: сам текст — в annotations.json или questions.jsonl по id,
         # а не копией в записи фрагмента
-        question = discussions.is_question(thread)
-        kind = "вопрос" if question else "комментарий"
+        # Вид обсуждения задаёт и метку блока, и поиск текста, и файл источника: остальное ниже общее
+        if discussions.is_question(thread):
+            kind, owner, finder, missing = "вопрос", "твой", find_question, "записи о вопросе нет"
+            source = catalog.questions_file(path)
+        elif discussions.is_group(thread):
+            kind, owner, finder = "описание группы", "твоё", find_comment
+            missing = "описание группы убрано из аннотации или её id сменился"
+            source = catalog.annotations_file(path)
+        else:
+            kind, owner, finder, missing = (
+                "комментарий",
+                "твой",
+                find_comment,
+                ("комментарий убран из аннотации или его id сменился"),
+            )
+            source = catalog.annotations_file(path)
         anchor = " ".join(x for x in (r.get("path"), where) if x)
         out_ = [f"◆ agent-diff #{r['id']} · ответ на {kind} {thread}" + (f" · {anchor}" if anchor else "")]
-        found = find_question(path, thread) if question else find_comment(path, thread)
-        source = catalog.questions_file(path) if question else catalog.annotations_file(path)
+        found = finder(path, thread)
         if found is None:
-            out_.append(
-                f"  обсуждение {thread} не найдено в {source}: "
-                + ("записи о вопросе нет" if question else "комментарий убран из аннотации или его id сменился")
-            )
+            out_.append(f"  обсуждение {thread} не найдено в {source}: {missing}")
         else:
-            out_.append(f"  твой {kind}:")
+            out_.append(f"  {owner} {kind}:")
             has_id = found.get("id") is not None
             out_ += quoted(found["text"], f"в {source}, id {found['id']}" if has_id else f"в {source}")
         ids = {x["id"] for x in records if x.get("thread") == thread}
@@ -609,12 +646,42 @@ def note_block(path, r, records, wait=None):
     if wants_reply(r):
         out_.append(f"  комментарий: {r.get('text')}")
         # Номер ответа — этого блока, а не ветки: ответ встаёт под тем фрагментом, на который отвечает
-        out_.append(f"  ответ — текст в stdin: {TOOL} --reply {path} {r['id']}{wait_arg(wait)}")
+        out_.append(f"  ответ — текст в stdin: {reply_cmd(path, r['id'], wait)}")
     return "\n".join(out_)
 
 
+def next_cmd(path, wait=None):
+    """Команда ожидания в ответе --next: цикл ждёт так же долго, как начатый."""
+    return f"{TOOL} --next {path}{wait_arg(wait)}"
+
+
+def reply_cmd(path, note_id, wait=None):
+    """Команда ответа на фрагмент: та же, что стоит строкой «ответ — текст в stdin» блока."""
+    return f"{TOOL} --reply {path} {note_id}{wait_arg(wait)}"
+
+
+def fragment(path, r, wait=None):
+    """Фрагмент ответа --next: данные строки и команда, которой на неё отвечают."""
+    item = {
+        "id": r["id"],
+        "path": r.get("path"),
+        "side": r.get("side"),
+        "start": r.get("start"),
+        "end": r.get("end"),
+        "code": r.get("code"),
+        "comment": r.get("text"),
+    }
+    for key in ("kind", "thread", "snapshot"):
+        if r.get(key) is not None:
+            item[key] = r[key]
+    if wants_reply(r):
+        item["reply_cmd"] = reply_cmd(path, r["id"], wait)
+    return item
+
+
 def next_notes(path, wait=None):
-    """Ждёт фрагменты, которые агент ещё не получил, печатает их одной пачкой и выходит; доставленное помнит в delivered.
+    """Ждёт фрагменты, которые агент ещё не получил, и возвращает ответ команды --next: состояние, фрагменты,
+    display и команду ожидания. Печатает его вызывающий.
 
     Пока ждёт, трогает agent.alive: по нему сервер решает, слушает ли агент. Без фрагментов выходит через wait
     секунд, без wait — через NEXT_WAIT, а когда сервер погас и удалил server.url, — сразу. Ждёт только последний вызов: прежний выходит,
@@ -626,32 +693,50 @@ def next_notes(path, wait=None):
         # Под замком: прежний вызов, ещё не заметивший нового, не напечатает тот же фрагмент второй раз
         with catalog.next_lock(path):
             if not catalog.owns_wait(path, me):
-                print(
-                    "ожидание перешло к новому вызову --next или --reply: этот вышел, звать заново не нужно", flush=True
-                )
-                return
+                return {
+                    "state": STATE_SUPERSEDED,
+                    "fragments": [],
+                    "display": "ожидание перешло к новому вызову --next или --reply: этот вышел, звать заново не нужно",
+                    "next_cmd": None,
+                }
             seen = catalog.read_delivered(path)
             records = catalog.read_notes(path)
             fresh = [r for r in records if r["id"] > seen]
             if fresh:
-                print("\n".join(note_block(path, r, records, wait) for r in fresh))
-                print(
-                    f"ждать следующих: ответ на последний фрагмент ждёт сам, а без строки «ответ — текст в stdin» — "
-                    f"{TOOL} --next {path}{wait_arg(wait)}",
-                    flush=True,
+                blocks = [note_block(path, r, records, wait) for r in fresh]
+                blocks.append(
+                    "ждать следующих: ответ на последний фрагмент ждёт сам, а без строки «ответ — текст в stdin» — "
+                    f"{next_cmd(path, wait)}"
                 )
                 catalog.mark_delivered(path, fresh[-1]["id"])
-                return
+                return {
+                    "state": STATE_FRAGMENTS,
+                    "fragments": [fragment(path, r, wait) for r in fresh],
+                    "display": "\n".join(blocks),
+                    "next_cmd": next_cmd(path, wait),
+                }
         # Фрагменты уже напечатаны: последний комментарий перед закрытием страницы не теряется
         if not catalog.has_url(path):
-            print("разбор окончен: страница закрыта", flush=True)
-            return
+            return {
+                "state": STATE_DONE,
+                "fragments": [],
+                "display": "разбор окончен: страница закрыта",
+                "next_cmd": None,
+            }
         if time.time() >= deadline:
             if server_gone(path):
-                print(f"разбор окончен: {SERVER_GONE}", flush=True)
-            else:
-                print(f"фрагментов нет — ждать дальше: {TOOL} --next {path}{wait_arg(wait)}", flush=True)
-            return
+                return {
+                    "state": STATE_DONE,
+                    "fragments": [],
+                    "display": f"разбор окончен: {SERVER_GONE}",
+                    "next_cmd": None,
+                }
+            return {
+                "state": STATE_EMPTY,
+                "fragments": [],
+                "display": f"фрагментов нет — ждать дальше: {next_cmd(path, wait)}",
+                "next_cmd": next_cmd(path, wait),
+            }
         time.sleep(LISTEN_POLL)
 
 
@@ -679,21 +764,35 @@ def server_gone(path):
 
 
 def send_reply(path, note_id, text, wait=None):
-    """Ответ агента на фрагмент #note_id: страница показывает его под фрагментом.
+    """Ответ агента на фрагмент #note_id: страница показывает его под фрагментом; возвращает ответ команды --reply.
 
     Ответ на последний полученный фрагмент без ответа ждёт следующих, как next: ответ и ожидание — одна
     команда, и цикл не рвётся оттого, что агент забыл позвать --next."""
     catalog.add_reply(path, note_id, text)
     if not catalog.has_url(path):
         # Тем же началом, что у next: агент узнаёт конец разбора по одной строке
-        print(f"разбор окончен: {SERVER_GONE}, ответ на #{note_id} записан — его покажет страница от нового --serve")
-        return
-    print(f"ответ на #{note_id} на странице", flush=True)
+        return {
+            "replied": note_id,
+            "state": STATE_DONE,
+            "fragments": [],
+            "display": f"разбор окончен: {SERVER_GONE}, ответ на #{note_id} записан — "
+            "его покажет страница от нового --serve",
+            "next_cmd": None,
+        }
     waiting = unanswered(path)
     if waiting:
-        print(f"ждут ответа: {', '.join(f'#{i}' for i in waiting)} — ответ на последний ждёт следующих фрагментов")
-        return
-    next_notes(path, wait)
+        return {
+            "replied": note_id,
+            "state": STATE_WAITING,
+            "fragments": [],
+            "display": f"ответ на #{note_id} на странице\n"
+            f"ждут ответа: {', '.join(f'#{i}' for i in waiting)} — ответ на последний ждёт следующих фрагментов",
+            "next_cmd": None,
+        }
+    payload = next_notes(path, wait)
+    payload["replied"] = note_id
+    payload["display"] = f"ответ на #{note_id} на странице\n" + payload["display"]
+    return payload
 
 
 def unanswered(path):
@@ -706,9 +805,11 @@ def unanswered(path):
 
 
 def open_page(path):
-    """Просит запущенный --serve снова открыть окно страницы, а погасший сервер запускает заново; код выхода — как у start.
+    """Просит запущенный --serve снова открыть окно страницы, а погасший сервер запускает заново.
 
-    Окно нового сервера открывает он сам: второе окно от --open встало бы рядом."""
+    Возвращает (код выхода, ответ): код — как у start, ответ — данные и display для чата. Окно нового сервера
+    открывает он сам: второе окно от --open встало бы рядом."""
+    wait_cmd = next_cmd(path)
     try:
         url = catalog.read_url(path)
     except FileNotFoundError:
@@ -725,20 +826,24 @@ def open_page(path):
                     f"откройте {url} или запустите --open вне песочницы",
                     file=sys.stderr,
                 )
-                return ENV
+                return ENV, None
         else:
             if res.get("error"):
                 print(f"agent-diff: {res['error']}", file=sys.stderr)
                 if res.get("log") and os.path.exists(res["log"]):
                     print(f"лог: {res['log']}", file=sys.stderr)
-                return ENV
-            print(
-                f"страница: {url}"
-                if res.get("opened")
-                else f"нет ни Chrome, ни xdg-open или open — откройте адрес вручную: {url}"
+                return ENV, None
+            opened = bool(res.get("opened"))
+            display = (
+                f"страница: {url}" if opened else f"нет ни Chrome, ни xdg-open или open — откройте адрес вручную: {url}"
             )
-            return OK
-    code = start(path, True, 0)
+            return OK, {"url": url, "opened": opened, "display": display, "next_cmd": wait_cmd}
+    code, payload = start(path, True, 0)
     if code == OK:
-        print(f"{SERVER_GONE} и запущен заново: --next вышел вместе с ним — ждать фрагментов: {TOOL} --next {path}")
-    return code
+        payload["restarted"] = True
+        payload["display"] = (
+            payload["display"]
+            + f"\n{SERVER_GONE} и запущен заново: --next вышел вместе с ним — ждать фрагментов: {wait_cmd}"
+        )
+        payload["next_cmd"] = wait_cmd
+    return code, payload

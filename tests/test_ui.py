@@ -86,7 +86,9 @@ class PageUiTest(unittest.TestCase):
                     "summary": "Общее резюме\n\n```python\nok = True\n```",
                     "groups": [
                         {
+                            "id": "main",
                             "title": "Основное",
+                            "description": "Группа с `markdown`\n\n```python\nflag = True\n```",
                             "files": [
                                 {"path": "src/app.py", "role": "read", "note": "проверь `f()`"},
                                 {"path": "docs/guide.md", "role": "read"},
@@ -119,7 +121,7 @@ class PageUiTest(unittest.TestCase):
             text=True,
         )
         try:
-            url = proc.stdout.readline().split(" ", 1)[1].strip()
+            url = json.loads(proc.stdout.readline())["url"]
             yield url
         finally:
             subprocess.run(
@@ -153,10 +155,20 @@ class PageUiTest(unittest.TestCase):
             # Подсветка markdown через MutationObserver
             page.wait_for_selector("#general [data-md] [data-md-code][data-highlighted]")
 
+            # Описание группы — такая же отвечаемая ветка, как общий summary: кнопки ответа и «решено»
+            group_box = page.locator("#g0 [data-sent-file]")
+            self.assertEqual(group_box.count(), 1)
+            self.assertEqual(group_box.locator('[data-a="reply"]').count(), 1)
+            self.assertEqual(group_box.locator('[data-a="resolve"]').count(), 1)
+            page.wait_for_selector("#g0 [data-md] [data-md-code][data-highlighted]")
+            group_box.locator('[data-a="resolve"]').click()
+            page.locator("#g0 [data-sent-file]").get_by_text("✓ решено").wait_for()
+
             # Боковая панель: 3 вкладки и сворачивание каталога в дереве
             page.click("#count-btn")
             page.wait_for_selector("#panel:not([hidden])")
             self.assertGreater(page.locator("#panel [data-panel-item]").count(), 0)
+            self.assertEqual(page.locator('#panel h4:has-text("Группы")').count(), 1)
             page.click('#panel [data-tab="order"]')
             self.assertGreater(page.locator("#panel [data-target]").count(), 0)
             page.click('#panel [data-tab="tree"]')

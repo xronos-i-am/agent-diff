@@ -656,7 +656,14 @@ export function App({initialData, categories}: AppProps) {
       const lit: Element[] = [];
       let target: Element | null = null;
       let at: ScrollLogicalPosition = 'center';
-      if (t.file >= 0) {
+      if (t.group !== null) {
+        // Ветка группы стоит под заголовком своей группы, а не у строки диффа
+        const section = document.getElementById(`g${t.group}`);
+        const box = section?.querySelector(`[data-sent-file="${key}"]`);
+        if (box) lit.push(box);
+        target = section;
+        at = 'start';
+      } else if (t.file >= 0) {
         const d = ensureFileDrawn(t.file);
         if (d) {
           const rows = [...d.querySelectorAll(`[data-sent="${key}"]`)];
@@ -841,26 +848,34 @@ export function App({initialData, categories}: AppProps) {
               </div>
             ))}
           </div>
-          {data.ann.groups.map((g, k) => (
-            <Fragment key={`grp-${k}`}>
-              {numbers[k].theme && (
-                <h2 class="text-[21px] font-bold mt-8 pt-2 border-t border-base-content/15">
-                  {numbers[k].top}. {numbers[k].theme}
-                </h2>
-              )}
-              <section id={`g${k}`} class={SCROLL_MT}>
-                <h2 class={SECTION_H2} data-section-heading="1">
-                  {numbers[k].label}. {g.title || ''}
-                </h2>
-                {g.description && (
-                  <div class="text-[17px] my-3 max-w-[1000px]">
-                    <Markdown text={g.description} />
-                  </div>
+          {data.ann.groups.map((g, k) => {
+            // Описание группы — первая реплика её ветки: на неё отвечают и её решают как общий summary
+            const groupThread = talk.group(k);
+            return (
+              <Fragment key={`grp-${k}`}>
+                {numbers[k].theme && (
+                  <h2 class="text-[21px] font-bold mt-8 pt-2 border-t border-base-content/15">
+                    {numbers[k].top}. {numbers[k].theme}
+                  </h2>
                 )}
-                {(g.files || []).map(x => renderCard(x.file, x.role ?? null, x.note ?? null))}
-              </section>
-            </Fragment>
-          ))}
+                <section id={`g${k}`} class={SCROLL_MT}>
+                  <h2 class={SECTION_H2} data-section-heading="1">
+                    {numbers[k].label}. {g.title || ''}
+                  </h2>
+                  {groupThread ? (
+                    <div class="text-[17px] my-3 max-w-[1000px]">
+                      <ThreadBox thread={groupThread} view={view} actions={threadActions} />
+                    </div>
+                  ) : g.description ? (
+                    <div class="text-[17px] my-3 max-w-[1000px]">
+                      <Markdown text={g.description} />
+                    </div>
+                  ) : null}
+                  {(g.files || []).map(x => renderCard(x.file, x.role ?? null, x.note ?? null))}
+                </section>
+              </Fragment>
+            );
+          })}
           {unplaced.length > 0 && (
             <section id="mech" class={SCROLL_MT}>
               <h2 class={SECTION_H2} data-section-heading="1">

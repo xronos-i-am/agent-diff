@@ -33,6 +33,21 @@ def is_question(thread):
     return isinstance(thread, str) and thread.startswith("q:")
 
 
+def group_id(g):
+    """id обсуждения группы: явный id группы или запасной ключ по хешу заголовка.
+
+    Явный id переживает правку заголовка и описания, а запасной держится за заголовок: без id группа,
+    переименованная при повторном анализе, начинает обсуждение заново."""
+    if g.get("id"):
+        return g["id"]
+    return "~" + hashlib.sha1((g.get("title") or "").encode()).hexdigest()[:_HASH_LEN]
+
+
+def is_group(thread):
+    """thread — id обсуждения группы аннотации."""
+    return isinstance(thread, str) and thread.startswith("g:")
+
+
 def thread_id(thread):
     """id обсуждения, которому принадлежит фрагмент с thread: id обсуждения агента или номер корневого
     фрагмента человека."""
@@ -89,6 +104,24 @@ def collect(ann, files, notes, replies, resolved=None, questions=()):
                 "text": ann["summary"],
                 "replies": thread("a:summary"),
                 "status": resolved.get("a:summary", "open"),
+            }
+        )
+    # Описание группы — первая реплика ветки под заголовком группы; группа без описания ветки не имеет,
+    # а синтетическая группа страницы («Без группы») — не группа агента
+    for gi, g in enumerate(ann.get("groups", [])):
+        if not g.get("description") or g.get("placeholder"):
+            continue
+        key = f"g:{group_id(g)}"
+        found.append(
+            {
+                "id": key,
+                "author": "agent",
+                "origin": "annotation_group",
+                "group": gi,
+                "anchor": _anchor(None, None, None, None, False),
+                "text": g["description"],
+                "replies": thread(key),
+                "status": resolved.get(key, "open"),
             }
         )
     for c in ann["comments"]:

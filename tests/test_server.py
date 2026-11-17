@@ -212,9 +212,10 @@ class ExchangeTest(unittest.TestCase):
             text=True,
             env=env,
         )
-        line = self.server.stdout.readline()
-        self.assertTrue(line.startswith("страница: "), line)
-        self.url = line.split(" ", 1)[1].strip()
+        payload = json.loads(self.server.stdout.readline())
+        self.assertIn("страница: ", payload["display"])
+        self.assertIn(payload["url"], payload["display"])
+        self.url = payload["url"]
         self.procs = [self.server]
 
     def tearDown(self):
@@ -262,8 +263,9 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(self.post("note", self.NOTE), {"id": 1, "delivered": True})
         out, _ = nxt.communicate(timeout=5)
         self.assertEqual(nxt.returncode, 0)
+        payload = json.loads(out)
         self.assertEqual(
-            out,
+            payload["display"],
             "\n".join(
                 [
                     "◆ agent-diff #1 · a.py new:3",
@@ -275,23 +277,46 @@ class ExchangeTest(unittest.TestCase):
                         f"{TOOL} --next {self.dir}"
                     ),
                 ]
-            )
-            + "\n",
+            ),
         )
+        self.assertEqual(
+            payload["fragments"],
+            [
+                {
+                    "id": 1,
+                    "path": "a.py",
+                    "side": "new",
+                    "start": 3,
+                    "end": 3,
+                    "code": "x = 1",
+                    "comment": "зачем?",
+                    "reply_cmd": f"{TOOL} --reply {self.dir} 1",
+                }
+            ],
+        )
+        self.assertEqual(payload["state"], "fragments")
+        self.assertEqual(payload["next_cmd"], f"{TOOL} --next {self.dir}")
         self.assertEqual(self.post("alive", {"tab": "t1"}), {"listening": True, "delivered": 1})
 
     def test_queued_fragments_come_in_one_batch(self):
         self.queue({"id": 1, **self.NOTE}, {"id": 2, **self.NOTE, "start": 7, "end": 9, "text": "а тут?"})
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
-        self.assertIn("◆ agent-diff #1 · a.py new:3\n", out)
-        self.assertIn("◆ agent-diff #2 · a.py new:7–9\n", out)
+        payload = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])
+        self.assertEqual([f["id"] for f in payload["fragments"]], [1, 2])
+        self.assertIn("◆ agent-diff #1 · a.py new:3\n", payload["display"])
+        self.assertIn("◆ agent-diff #2 · a.py new:7–9\n", payload["display"])
         self.assertEqual(self.post("alive", {"tab": "t1"})["delivered"], 2)
 
     def test_next_without_fragments_times_out(self):
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            next_notes(self.dir, wait=0.05)
-        self.assertEqual(buf.getvalue(), f"фрагментов нет — ждать дальше: {TOOL} --next {self.dir} --wait 0.05\n")
+        payload = next_notes(self.dir, wait=0.05)
+        self.assertEqual(
+            payload,
+            {
+                "state": "empty",
+                "fragments": [],
+                "display": f"фрагментов нет — ждать дальше: {TOOL} --next {self.dir} --wait 0.05",
+                "next_cmd": f"{TOOL} --next {self.dir} --wait 0.05",
+            },
+        )
 
     def test_wait_carries_into_printed_commands(self):
         # Фоновый --next с длинным ожиданием не скатывается к короткому через команды из своего вывода
@@ -299,9 +324,10 @@ class ExchangeTest(unittest.TestCase):
         nxt = self.tool("--next", self.dir, "--wait", "540")
         self.assertTrue(wait_agent(self.dir, started, 10))
         self.assertEqual(self.post("note", self.NOTE)["id"], 1)
-        out, _ = nxt.communicate(timeout=5)
-        self.assertIn(f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1 --wait 540\n", out)
-        self.assertTrue(out.endswith(f"{TOOL} --next {self.dir} --wait 540\n"), out)
+        payload = json.loads(nxt.communicate(timeout=5)[0])
+        self.assertIn(f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1 --wait 540\n", payload["display"])
+        self.assertEqual(payload["next_cmd"], f"{TOOL} --next {self.dir} --wait 540")
+        self.assertEqual(payload["fragments"][0]["reply_cmd"], f"{TOOL} --reply {self.dir} 1 --wait 540")
 
     def test_wait_needs_next_or_reply_and_positive_seconds(self):
         for args in (("--wait", "60"), ("--next", self.dir, "--wait", "0")):
@@ -312,46 +338,40 @@ class ExchangeTest(unittest.TestCase):
     def test_new_next_takes_over_waiting(self):
         first = self.next_()
         second = self.next_()
-        out, _ = first.communicate(timeout=5)
+        payload = json.loads(first.communicate(timeout=5)[0])
+        self.assertEqual(payload["state"], "superseded")
         self.assertEqual(
-            out, "ожидание перешло к новому вызову --next или --reply: этот вышел, звать заново не нужно\n"
+            payload["display"], "ожидание перешло к новому вызову --next или --reply: этот вышел, звать заново не нужно"
         )
+        self.assertIsNone(payload["next_cmd"])
         self.assertEqual(self.post("note", self.NOTE), {"id": 1, "delivered": True})
-        out, _ = second.communicate(timeout=5)
-        self.assertTrue(out.startswith("◆ agent-diff #1 · a.py new:3\n"), out)
+        payload = json.loads(second.communicate(timeout=5)[0])
+        self.assertTrue(payload["display"].startswith("◆ agent-diff #1 · a.py new:3\n"), payload["display"])
 
     def test_next_notices_killed_server(self):
         self.server.kill()
         self.server.wait(timeout=5)
         url_file = os.path.join(self.dir, "server.url")
         self.assertTrue(os.path.exists(url_file))
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            next_notes(self.dir, wait=0.05)
-        self.assertEqual(buf.getvalue(), "разбор окончен: сервер страницы погас\n")
+        payload = next_notes(self.dir, wait=0.05)
+        self.assertEqual(payload["state"], "done")
+        self.assertEqual(payload["display"], "разбор окончен: сервер страницы погас")
         self.assertFalse(os.path.exists(url_file))
 
     def test_next_keeps_url_when_loopback_fails_while_server_is_alive(self):
         # Изолированный loopback в песочнице: HTTP на 127.0.0.1 отказывает, но живой сервер держит замок в каталоге
         url_file = os.path.join(self.dir, "server.url")
         self.assertTrue(os.path.exists(url_file))
-        buf = io.StringIO()
-        with (
-            mock.patch.object(urllib.request, "urlopen", side_effect=ConnectionRefusedError),
-            contextlib.redirect_stdout(buf),
-        ):
-            next_notes(self.dir, wait=0.05)
-        self.assertEqual(buf.getvalue(), f"фрагментов нет — ждать дальше: {TOOL} --next {self.dir} --wait 0.05\n")
+        with mock.patch.object(urllib.request, "urlopen", side_effect=ConnectionRefusedError):
+            payload = next_notes(self.dir, wait=0.05)
+        self.assertEqual(payload["state"], "empty")
+        self.assertEqual(payload["display"], f"фрагментов нет — ждать дальше: {TOOL} --next {self.dir} --wait 0.05")
         self.assertTrue(os.path.exists(url_file))
 
     def test_stop_stops_server_via_catalog_when_loopback_fails(self):
-        buf = io.StringIO()
-        with (
-            mock.patch.object(urllib.request, "urlopen", side_effect=ConnectionRefusedError),
-            contextlib.redirect_stdout(buf),
-        ):
-            stop(self.dir)
-        self.assertEqual(buf.getvalue(), "сервер остановлен\n")
+        with mock.patch.object(urllib.request, "urlopen", side_effect=ConnectionRefusedError):
+            payload = stop(self.dir)
+        self.assertEqual(payload, {"display": "сервер остановлен"})
         self.assertEqual(self.server.wait(timeout=5), 0)
         self.assertFalse(catalog.has_url(self.dir))
 
@@ -366,9 +386,12 @@ class ExchangeTest(unittest.TestCase):
         self.tool("--next", self.dir).communicate(timeout=5)
 
         first = self.tool("--reply", self.dir, "1")
-        out, _ = first.communicate("потому что", timeout=5)
+        payload = json.loads(first.communicate("потому что", timeout=5)[0])
+        self.assertEqual(payload["replied"], 1)
+        self.assertEqual(payload["state"], "waiting")
         self.assertEqual(
-            out, "ответ на #1 на странице\nждут ответа: #2 — ответ на последний ждёт следующих фрагментов\n"
+            payload["display"],
+            "ответ на #1 на странице\nждут ответа: #2 — ответ на последний ждёт следующих фрагментов",
         )
 
         started = time.time()
@@ -377,9 +400,13 @@ class ExchangeTest(unittest.TestCase):
         last.stdin.close()
         self.assertTrue(wait_agent(self.dir, started, 10))
         self.assertEqual(self.post("note", {**self.NOTE, "text": "а здесь?"}), {"id": 3, "delivered": True})
-        out = last.stdout.read()
+        payload = json.loads(last.stdout.read())
         self.assertEqual(last.wait(timeout=5), 0)
-        self.assertTrue(out.startswith("ответ на #2 на странице\n◆ agent-diff #3 · a.py new:3\n"), out)
+        self.assertEqual(payload["replied"], 2)
+        self.assertEqual(payload["state"], "fragments")
+        self.assertTrue(
+            payload["display"].startswith("ответ на #2 на странице\n◆ agent-diff #3 · a.py new:3\n"), payload["display"]
+        )
 
     def test_reply_reaches_waiting_page_and_survives_reload(self):
         nxt = self.next_()
@@ -420,7 +447,7 @@ class ExchangeTest(unittest.TestCase):
     def test_status_does_not_reach_agent(self):
         self.queue({"id": 1, **self.NOTE})
         self.post("resolve", {"id": "h:1", "status": "resolved"})
-        out = self.next_().communicate(timeout=5)[0]
+        out = json.loads(self.next_().communicate(timeout=5)[0])["display"]
         self.assertIn("◆ agent-diff #1", out)
         self.assertNotIn("status", out)
         self.assertNotIn("решено", out)
@@ -435,7 +462,7 @@ class ExchangeTest(unittest.TestCase):
         self.queue(
             {"id": 1, "path": "a.py", "side": "new", "start": 3, "end": 3, "text": "а клиенты?", "thread": "a:port"}
         )
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         block = out.split("◆ agent-diff #1")[1]
         self.assertTrue(block.startswith(" · ответ на комментарий a:port · a.py new:3\n"), block)
         self.assertIn("  твой комментарий:\n  🤖 порт сменился\n  🤖 с 8080 на 8000\n", block)
@@ -447,7 +474,7 @@ class ExchangeTest(unittest.TestCase):
         self.queue({"id": 1, "text": "а клиенты?", "thread": "a:port"})
         catalog.add_reply(self.dir, 1, "из окружения")
         self.queue({"id": 2, "text": "точно?", "thread": "a:port"})
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         block = out.split("◆ agent-diff #2")[1]
         self.assertTrue(block.startswith(" · ответ на комментарий a:port\n"), block)
         self.assertIn("  твой последний ответ в ветке:\n  🤖 из окружения", block)
@@ -456,14 +483,14 @@ class ExchangeTest(unittest.TestCase):
     def test_reply_to_agent_comment_old_side_and_long_text(self):
         self.annotate({"id": "gone", "file": 0, "side": "old", "line": 2, "text": "\n".join(f"s{i}" for i in range(8))})
         self.queue({"id": 1, "path": "a.py", "side": "old", "start": 2, "end": 2, "text": "?", "thread": "a:gone"})
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         self.assertIn("ответ на комментарий a:gone · a.py old:2\n", out)
         self.assertIn("  🤖 s4\n  🤖 … ещё 3 строк — ", out)
 
     def test_reply_to_agent_question_names_question_by_id(self):
         catalog.add_question(self.dir, "так задумано?\nили случайно?")
         self.queue({"id": 1, "text": "намеренно", "thread": "q:1"})
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         block = out.split("◆ agent-diff #1")[1]
         self.assertTrue(block.startswith(" · ответ на вопрос q:1\n"), block)
         self.assertIn("  твой вопрос:\n  🤖 так задумано?\n  🤖 или случайно?\n", block)
@@ -476,14 +503,14 @@ class ExchangeTest(unittest.TestCase):
         self.queue({"id": 1, "path": "a.py", "side": "old", "start": 2, "end": 2, "text": "нет", "thread": "q:1"})
         catalog.add_reply(self.dir, 1, "тогда верну")
         self.queue({"id": 2, "path": "a.py", "side": "old", "start": 2, "end": 2, "text": "верни", "thread": "q:1"})
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         self.assertIn("◆ agent-diff #1 · ответ на вопрос q:1 · a.py old:2\n", out)
         block = out.split("◆ agent-diff #2")[1]
         self.assertIn("  твой последний ответ в ветке:\n  🤖 тогда верну", block)
 
     def test_reply_to_missing_agent_question_says_so(self):
         self.queue({"id": 1, "text": "?", "thread": "q:7"})
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         self.assertIn("обсуждение q:7 не найдено в", out)
         self.assertIn("комментарий: ?", out)
 
@@ -491,21 +518,20 @@ class ExchangeTest(unittest.TestCase):
         catalog.add_question(self.dir, "первый?")
         catalog.add_question(self.dir, "второй?")
         self.queue({"id": 1, "text": "да", "thread": "q:2"}, {"id": 2, "text": "нет", "thread": "q:1"})
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         self.assertIn("#1 · ответ на вопрос q:2\n  твой вопрос:\n  🤖 второй?", out)
         self.assertIn("#2 · ответ на вопрос q:1\n  твой вопрос:\n  🤖 первый?", out)
         self.assertEqual(catalog.read_delivered(self.dir), 2)
-        again = io.StringIO()
-        with contextlib.redirect_stdout(again):
-            next_notes(self.dir, wait=0.05)
-        self.assertNotIn("◆ agent-diff", again.getvalue())
+        again = next_notes(self.dir, wait=0.05)
+        self.assertEqual(again["state"], "empty")
+        self.assertNotIn("◆ agent-diff", again["display"])
 
     def test_reply_to_missing_agent_comment_says_so(self):
         self.annotate({"id": "other", "file": 0, "side": "new", "line": 1, "text": "чужой"})
         self.queue(
             {"id": 1, "path": "a.py", "side": "new", "start": 3, "end": 3, "text": "а клиенты?", "thread": "a:port"}
         )
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         self.assertIn("обсуждение a:port не найдено в", out)
         self.assertNotIn("чужой", out)
         self.assertIn("комментарий: а клиенты?", out)
@@ -513,7 +539,7 @@ class ExchangeTest(unittest.TestCase):
     def test_reply_to_summary_prints_summary_text_and_empty_summary_says_missing(self):
         self.annotate(summary="суть MR\nвторая строка")
         self.queue({"id": 1, "text": "уточни", "thread": "a:summary"})
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         block = out.split("◆ agent-diff #1")[1]
         self.assertTrue(block.startswith(" · ответ на комментарий a:summary\n"), block)
         self.assertIn("  твой комментарий:\n  🤖 суть MR\n  🤖 вторая строка\n", block)
@@ -522,9 +548,25 @@ class ExchangeTest(unittest.TestCase):
 
         self.annotate(summary="")
         self.queue({"id": 2, "text": "ещё", "thread": "a:summary"})
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         self.assertIn("обсуждение a:summary не найдено в", out)
         self.assertIn("комментарий: ещё", out)
+
+    def test_reply_to_group_description_names_group_and_its_text(self):
+        with open(catalog.annotations_file(self.dir), "w") as f:
+            json.dump(
+                {
+                    "summary": "",
+                    "groups": [{"id": "cli", "title": "CLI", "description": "новый флаг\nвторая строка", "files": []}],
+                },
+                f,
+            )
+        self.queue({"id": 1, "text": "почему?", "thread": "g:cli"})
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
+        block = out.split("◆ agent-diff #1")[1]
+        self.assertTrue(block.startswith(" · ответ на описание группы g:cli\n"), block)
+        self.assertIn("  твоё описание группы:\n  🤖 новый флаг\n  🤖 вторая строка\n", block)
+        self.assertIn("комментарий: почему?", block)
 
     def test_thread_reply_shows_last_agent_answer_instead_of_code(self):
         self.queue({"id": 1, **self.NOTE})
@@ -532,7 +574,7 @@ class ExchangeTest(unittest.TestCase):
         catalog.add_reply(self.dir, 1, "чтобы `x` был задан")
         self.queue({"id": 2, **self.NOTE, "text": "а если нет?", "thread": 1})
 
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         thread_block = out.split("◆ agent-diff #2")[1]
         self.assertTrue(thread_block.startswith(" · ответ в ветке #1 · a.py new:3"), thread_block)
         self.assertIn("  🤖 чтобы `x` был задан", thread_block)
@@ -556,14 +598,14 @@ class ExchangeTest(unittest.TestCase):
             }
         )
 
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         thread_block = out.split("◆ agent-diff #2")[1]
         self.assertTrue(thread_block.startswith(" · ответ в ветке #1 · a.py new · снимок 0123456789\n"), thread_block)
         self.assertNotIn("None", out)
 
     def test_reanalysis_and_snapshot_reach_agent(self):
         self.queue({"id": 1, **self.NOTE, "snapshot": "0123456789abcdef"}, {"id": 2, "kind": "reanalyze"})
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         self.assertIn("◆ agent-diff #1 · a.py new:3 · снимок 0123456789\n", out)
         # Просьба без комментария: строки ответа у неё нет, следом идёт строка ожидания
         self.assertIn(
@@ -584,7 +626,7 @@ class ExchangeTest(unittest.TestCase):
                 f,
             )
         self.queue({"id": 1, "kind": "reanalyze"})
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         self.assertEqual(
             out.split("\nждать")[0],
             "\n".join(
@@ -607,7 +649,7 @@ class ExchangeTest(unittest.TestCase):
                 f,
             )
         self.queue({"id": 1, "kind": "reanalyze"})
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         self.assertIn(f"  разобрать заново: cd /r && {TOOL} -M 30 --min-lines 3 --prepare {self.dir}\n", out)
 
     def test_reanalysis_command_keeps_review_flag(self):
@@ -621,7 +663,7 @@ class ExchangeTest(unittest.TestCase):
                 f,
             )
         self.queue({"id": 1, "kind": "reanalyze"})
-        out, _ = self.tool("--next", self.dir).communicate(timeout=5)
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         self.assertIn(f"  разобрать заново: cd /r && {TOOL} -M 30 --min-lines 3 --prepare {self.dir} --review\n", out)
 
     def test_reply_to_unknown_fragment_fails(self):
@@ -652,16 +694,18 @@ class ExchangeTest(unittest.TestCase):
         self.server.send_signal(signal.SIGTERM)
         self.assertEqual(self.server.wait(timeout=5), 0)
         self.assertFalse(os.path.exists(os.path.join(self.dir, "server.url")))
-        out, _ = nxt.communicate(timeout=5)
+        payload = json.loads(nxt.communicate(timeout=5)[0])
         self.assertEqual(nxt.returncode, 0)
-        self.assertEqual(out, "разбор окончен: страница закрыта\n")
+        self.assertEqual((payload["state"], payload["display"]), ("done", "разбор окончен: страница закрыта"))
 
     def test_open_asks_server_for_window(self):
         r = subprocess.run(
             [sys.executable, "-B", TOOL, "--open", self.dir], capture_output=True, text=True, check=False
         )
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.strip(), f"страница: {self.url}")
+        payload = json.loads(r.stdout)
+        self.assertEqual(payload["display"], f"страница: {self.url}")
+        self.assertEqual(payload["url"], self.url)
         deadline = time.time() + 5
         while not os.path.exists(self.chrome_args) and time.time() < deadline:
             time.sleep(0.1)
@@ -674,8 +718,8 @@ class ExchangeTest(unittest.TestCase):
             mock.patch.object(urllib.request, "urlopen", side_effect=ConnectionRefusedError),
             contextlib.redirect_stderr(err),
         ):
-            code = open_page(self.dir)
-        self.assertEqual(code, ENV)
+            code, payload = open_page(self.dir)
+        self.assertEqual((code, payload), (ENV, None))
         self.assertEqual(catalog.read_url(self.dir), self.url)
         self.assertIn(self.url, err.getvalue())
         self.assertIn("песочниц", err.getvalue())
@@ -692,11 +736,13 @@ class ExchangeTest(unittest.TestCase):
             check=False,
         )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("страница: http://127.0.0.1:", r.stdout)
+        payload = json.loads(r.stdout)
+        self.assertTrue(payload["restarted"])
+        self.assertIn("страница: http://127.0.0.1:", payload["display"])
         self.assertIn(
             f"сервер страницы погас и запущен заново: --next вышел вместе с ним — ждать фрагментов: "
             f"{TOOL} --next {self.dir}",
-            r.stdout,
+            payload["display"],
         )
         r = subprocess.run(
             [sys.executable, "-B", TOOL, "--stop", self.dir], capture_output=True, text=True, check=False
@@ -766,7 +812,7 @@ class StartTest(unittest.TestCase):
         catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
         r = self.run_tool("--serve", self.dir, "--no-open")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        url = r.stdout.strip().split("\n")[-1].removeprefix("страница: ")
+        url = json.loads(r.stdout)["url"]
         with urllib.request.urlopen(url, timeout=5) as page:
             self.assertEqual(page.status, 200)
         r = self.run_tool("--stop", self.dir)
@@ -854,7 +900,7 @@ class StartTest(unittest.TestCase):
         r = self.run_tool("--serve", self.dir, env=env)
         try:
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertIn("страница: http://127.0.0.1:", r.stdout)
+            self.assertIn("страница: http://127.0.0.1:", json.loads(r.stdout)["display"])
             self.assertTrue(os.path.exists(pid_file))
         finally:
             if os.path.exists(pid_file):
@@ -869,8 +915,9 @@ class StartTest(unittest.TestCase):
         env = {**os.environ, "PATH": empty}
         r = self.run_tool("--serve", self.dir, env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("откройте адрес вручную", r.stdout)
-        self.assertIn("страница: http://127.0.0.1:", r.stdout)
+        display = json.loads(r.stdout)["display"]
+        self.assertIn("откройте адрес вручную", display)
+        self.assertIn("страница: http://127.0.0.1:", display)
 
     def test_open_fails_when_browser_crashes(self):
         catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")

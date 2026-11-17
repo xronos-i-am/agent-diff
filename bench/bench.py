@@ -5,6 +5,7 @@
 
 import argparse
 import contextlib
+import json
 import os
 import random
 import shutil
@@ -247,9 +248,12 @@ def browser_and_idle(review, a):
     try:
         url = None
         for line in server.stdout:
-            if line.startswith("страница: "):
-                url = line.split(": ", 1)[1].strip()
-                break
+            try:
+                payload = json.loads(line)
+            except ValueError:
+                continue
+            url = payload.get("url")
+            break
         if not url:
             sys.exit("сервер не вышел на страницу")
         with sync_playwright() as pw:

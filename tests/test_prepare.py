@@ -5,7 +5,6 @@ import contextlib
 import io
 import json
 import os
-import re
 import runpy
 import shutil
 import subprocess
@@ -216,30 +215,57 @@ class ProjectRules(RepoCase):
             return out, json.load(f)
 
     def named(self, out):
-        return re.search(r"\nправила: (.+)\n", out).group(1)
+        """Путь правил в ответе --prepare: человеку — с `~`, агенту — абсолютный."""
+        return json.loads(out)["rules"]["display"]
 
     def test_sample_is_named_without_copies(self):
         out, data = self.prepare()
-        self.assertEqual(self.named(out), os.path.realpath(rules.CHANGES.sample))
-        self.assertEqual(data["rules"], os.path.realpath(rules.CHANGES.sample))
+        self.assertEqual(self.named(out), rules.display(os.path.realpath(rules.CHANGES.sample)))
+        self.assertEqual(data["rules"]["path"], os.path.realpath(rules.CHANGES.sample))
+        self.assertEqual(data["rules"]["mode"], "changes")
+        self.assertEqual(json.loads(out)["rules"]["path"], os.path.realpath(rules.CHANGES.sample))
 
     def test_personal_file_overrides_sample_and_project_overrides_personal(self):
         # Старые пути *-annotations.md больше не читаются
         self.write("docs/agents/agent-diff-annotations.md", "- старый путь\n")
         out, _ = self.prepare()
-        self.assertEqual(self.named(out), os.path.realpath(rules.CHANGES.sample))
+        self.assertEqual(self.named(out), rules.display(os.path.realpath(rules.CHANGES.sample)))
 
         personal = os.path.join(self.tmp, "config", "agent-diff", "rules.md")
         os.makedirs(os.path.dirname(personal))
         with open(personal, "w") as f:
             f.write("- личное\n")
         out, _ = self.prepare()
-        self.assertEqual(self.named(out), os.path.realpath(personal))
+        self.assertEqual(self.named(out), rules.display(os.path.realpath(personal)))
         self.write("docs/agents/agent-diff-rules.md", "- Комментарии к строкам пиши по-английски.\n")
         out, data = self.prepare()
         project = os.path.join(os.path.realpath(self.repo), "docs/agents/agent-diff-rules.md")
-        self.assertEqual(self.named(out), project)
-        self.assertEqual(data["rules"], project)
+        self.assertEqual(self.named(out), rules.display(project))
+        self.assertEqual(data["rules"]["path"], project)
+
+    def test_prepare_json_names_every_field(self):
+        out, _ = self.prepare()
+        payload = json.loads(out)
+        self.assertEqual(payload["dir"], os.path.join(self.tmp, "out"))
+        self.assertEqual(payload["data"], os.path.join(payload["dir"], "map.json"))
+        self.assertEqual(payload["read"]["path"], os.path.join(payload["dir"], "read.diff"))
+        self.assertEqual(payload["read"]["lines"], catalog.read_diff_lines(payload["dir"]))
+        self.assertEqual(payload["other"], os.path.join(payload["dir"], "other.diff"))
+        self.assertEqual(payload["mode"], "live")
+        self.assertEqual(payload["mode_display"], "live (следит за правками рабочего дерева)")
+        self.assertEqual(payload["revision"], catalog.read_analysis(payload["dir"])["head"])
+        self.assertEqual(payload["rules"]["mode"], "changes")
+        self.assertTrue(payload["rules"]["display"].startswith("~/"))
+        self.assertEqual(payload["env"], [])
+        self.assertIn("диапазон:", payload["card"])
+        self.assertEqual(payload["display"], payload["card"])
+        self.assertIsInstance(payload["span"], str)
+        self.assertTrue(payload["span"])
+
+    def test_display_replaces_home_only_at_its_start(self):
+        home = os.path.expanduser("~")
+        self.assertEqual(rules.display(os.path.join(home, "rules.md")), "~/rules.md")
+        self.assertEqual(rules.display("/etc/agent-diff/rules.md"), "/etc/agent-diff/rules.md")
 
     def test_no_sample_is_an_error_with_what_to_install(self):
         absent = rules.CHANGES._replace(sample=os.path.join(self.tmp, "нет", "rules.md"))
@@ -332,13 +358,13 @@ class DocReading(RepoCase):
     def test_rules_are_the_reading_ones(self):
         self.write("docs/agents/agent-diff-rules.md", "- правила разбора правок\n")
         out, data = self.read("README.md")
-        self.assertEqual(data["rules"], os.path.realpath(rules.READING.sample))
+        self.assertEqual(data["rules"]["path"], os.path.realpath(rules.READING.sample))
+        self.assertEqual(data["rules"]["mode"], "reading")
         self.write("docs/agents/agent-diff-read-rules.md", "- правила вычитки\n")
         out, data = self.read("README.md")
-        self.assertEqual(
-            data["rules"], os.path.join(os.path.realpath(self.repo), "docs/agents/agent-diff-read-rules.md")
-        )
-        self.assertIn("правила:", out.stdout)
+        project = os.path.join(os.path.realpath(self.repo), "docs/agents/agent-diff-read-rules.md")
+        self.assertEqual(data["rules"]["path"], project)
+        self.assertEqual(json.loads(out.stdout)["rules"]["path"], project)
 
     def test_several_paths_are_only_for_doc(self):
         out = subprocess.run(
@@ -385,8 +411,9 @@ class ReviewMode(RepoCase):
         r = self.tool("--review", "--prepare", out_dir)
         self.assertEqual(r.returncode, 0, r.stderr)
         data = catalog.read_analysis(out_dir)
-        self.assertEqual(data["rules"], os.path.realpath(rules.REVIEW.sample))
-        self.assertIn(f"правила: {os.path.realpath(rules.REVIEW.sample)}\n", r.stdout)
+        self.assertEqual(data["rules"]["path"], os.path.realpath(rules.REVIEW.sample))
+        self.assertEqual(data["rules"]["mode"], "review")
+        self.assertEqual(json.loads(r.stdout)["rules"]["display"], rules.display(os.path.realpath(rules.REVIEW.sample)))
 
         personal = os.path.join(self.tmp, "config", "agent-diff-review", "rules.md")
         os.makedirs(os.path.dirname(personal), exist_ok=True)
@@ -394,13 +421,13 @@ class ReviewMode(RepoCase):
             f.write("- личные правила ревью\n")
         r = self.tool("--review", "--prepare", out_dir)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(f"правила: {os.path.realpath(personal)}\n", r.stdout)
+        self.assertEqual(json.loads(r.stdout)["rules"]["display"], rules.display(os.path.realpath(personal)))
 
         self.write("docs/agents/agent-diff-review-rules.md", "- проектные правила ревью\n")
         r = self.tool("--review", "--prepare", out_dir)
         self.assertEqual(r.returncode, 0, r.stderr)
         project = os.path.join(os.path.realpath(self.repo), "docs/agents/agent-diff-review-rules.md")
-        self.assertIn(f"правила: {project}\n", r.stdout)
+        self.assertEqual(json.loads(r.stdout)["rules"]["display"], rules.display(project))
 
     def test_review_prepare_uses_isolated_default_dir_and_sets_live_flag(self):
         tmpdir = os.path.join(self.tmp, "t")
@@ -409,8 +436,8 @@ class ReviewMode(RepoCase):
         review = self.tool("--review", "--prepare", tmpdir=tmpdir)
         self.assertEqual(plain.returncode, 0, plain.stderr)
         self.assertEqual(review.returncode, 0, review.stderr)
-        plain_dir = re.search(r"\nкаталог: (.+)\n", plain.stdout).group(1)
-        review_dir = re.search(r"\nкаталог: (.+)\n", review.stdout).group(1)
+        plain_dir = json.loads(plain.stdout)["dir"]
+        review_dir = json.loads(review.stdout)["dir"]
         self.assertNotEqual(plain_dir, review_dir)
         self.assertIn("-review-", os.path.basename(review_dir))
         data = catalog.read_analysis(review_dir)
@@ -424,7 +451,7 @@ class ReviewMode(RepoCase):
         self.run_git("-C", self.repo, "commit", "-qam", "clean")
         r = self.tool("--review", "--prepare")
         self.assertEqual(r.returncode, gitcmd.NOTHING)
-        self.assertIn("основной ветке", r.stdout)
+        self.assertIn("основной ветке", json.loads(r.stdout)["display"])
 
 
 class DefaultPrepareDir(RepoCase):
@@ -439,7 +466,7 @@ class DefaultPrepareDir(RepoCase):
 
     def catalog_dir(self, completed):
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        return re.search(r"\nкаталог: (.+)\n", completed.stdout).group(1)
+        return json.loads(completed.stdout)["dir"]
 
     def prepare(self, *args):
         env = dict(self.env, TMPDIR=self.tmpdir)
@@ -808,7 +835,7 @@ class Command(RepoCase):
         r = self.tool("HEAD~..HEAD", "--prepare", os.path.join(self.tmp, "out"), cwd=self.repo)
         with open(os.path.join(self.tmp, "out", "read.diff"), newline="\n") as f:
             self.assertEqual(len(f.readlines()), 13)
-        self.assertIn("read.diff, строк: 13\n", r.stdout)
+        self.assertEqual(json.loads(r.stdout)["read"]["lines"], 13)
 
     def test_diffs_are_split_by_category(self):
         self.commit("kept.txt", b"".join(b"line %d\n" % n for n in range(9)))
@@ -924,17 +951,19 @@ class Command(RepoCase):
         self.add_submodule()
         r = self.tool("HEAD~..HEAD", cwd=self.repo)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("ОСТАЛЬНОЕ — читать (1)\n  sub", r.stdout)
+        self.assertIn("ОСТАЛЬНОЕ — читать (1)\n  sub", json.loads(r.stdout)["card"])
 
     def test_card_is_printed_before_files_are_read(self):
         self.add_submodule()
         r = self.tool("HEAD~..HEAD", "--prepare", os.path.join(self.tmp, "out"), cwd=self.repo)
-        self.assertIn("ОСТАЛЬНОЕ — читать (1)\n  sub", r.stdout)
+        self.assertIn("ОСТАЛЬНОЕ — читать (1)\n  sub", json.loads(r.stdout)["card"])
 
     def test_no_changes_is_message_and_exit_1(self):
         self.change()
         r = self.tool("HEAD..HEAD", cwd=self.repo)
-        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "HEAD..HEAD: изменений нет\n", ""))
+        self.assertEqual(
+            (r.returncode, json.loads(r.stdout)["display"], r.stderr), (1, "HEAD..HEAD: изменений нет", "")
+        )
 
     def test_git_failure_is_message_without_traceback(self):
         self.commit("a.txt", b"one\n")
@@ -1002,6 +1031,25 @@ class Command(RepoCase):
         r = self.tool("--render", out, cwd=self.repo)
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stderr.strip(), "annotations.json: нет файла — запиши аннотацию")
+
+    def test_render_names_file_in_two_groups(self):
+        self.change()
+        out = os.path.join(self.tmp, "out")
+        self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
+        with open(catalog.annotations_file(out), "w") as f:
+            json.dump(
+                {
+                    "summary": "",
+                    "groups": [
+                        {"title": "a", "files": [{"path": "a.txt"}]},
+                        {"title": "b", "files": [{"path": "a.txt"}]},
+                    ],
+                },
+                f,
+            )
+        r = self.tool("--render", out, cwd=self.repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("groups[1].files[0]: файл a.txt уже в группе groups[0]", r.stderr)
 
     def test_serve_refuses_wrong_annotation_with_the_same_list(self):
         self.change()

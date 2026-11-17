@@ -59,6 +59,7 @@ export interface Thread {
   id: string | number | undefined;
   author: 'human' | 'agent';
   origin: string;
+  group: number | null;
   file: number;
   path: string | null;
   side: Side | null | undefined;
@@ -78,7 +79,7 @@ export interface Thread {
 }
 
 export interface ListingGroup {
-  kind: 'general' | 'file' | 'out';
+  kind: 'general' | 'group' | 'file' | 'out';
   file?: number;
   threads: Thread[];
 }
@@ -103,6 +104,8 @@ export interface TalkApi {
   ): {id: string; status: DiscussionStatus; was: DiscussionStatus} | null;
   place(data: TalkInitial): number[];
   thread(key: number): Thread | null;
+  // Ветка группы аннотации по номеру группы в D.ann.groups
+  group(index: number): Thread | null;
   fileThreads(file: number): Thread[];
   outOfDiff(): Thread[];
   general(): Thread[];
@@ -128,6 +131,7 @@ interface InternalDiscussion {
   id: string | undefined;
   author: 'human' | 'agent';
   origin: string;
+  group: number | null;
   path: string | null;
   side: Side | null;
   start: number | null;
@@ -209,6 +213,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       id: refOf(disc),
       author: disc.author,
       origin: disc.origin,
+      group: disc.group,
       file: fileFor(disc),
       ...selectionOf(disc),
       lost: disc.lost,
@@ -256,6 +261,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         id: undefined,
         author: 'human',
         origin: 'human_question',
+        group: null,
         path: note.path,
         side: orNull(note.side),
         start: orNull(note.start),
@@ -374,6 +380,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
           id: undefined,
           author: inc.author,
           origin: inc.origin,
+          group: null,
           path: null,
           side: null,
           start: null,
@@ -389,6 +396,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         id: inc.id,
         author: inc.author,
         origin: inc.origin,
+        group: inc.group ?? null,
         path: orNull(anchor?.path),
         side: orNull(anchor?.side),
         start: orNull(anchor?.start),
@@ -439,7 +447,12 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     list.map(disc => thread(disc.key)).filter((t): t is Thread => t !== null);
   const fileThreads = (file: number) => threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) === file));
   const outOfDiff = () => threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) < 0));
-  const general = () => threadsOf(discs.filter(disc => disc.path === null));
+  // Описание группы — ветка под заголовком группы, а не общее обсуждение
+  const groupThreads = () =>
+    threadsOf(discs.filter(disc => disc.origin === 'annotation_group')).sort((a, b) => (a.group ?? 0) - (b.group ?? 0));
+  const group = (index: number) =>
+    threadsOf(discs.filter(disc => disc.origin === 'annotation_group' && disc.group === index))[0] ?? null;
+  const general = () => threadsOf(discs.filter(disc => disc.path === null && disc.origin !== 'annotation_group'));
   const thinking = () =>
     discs
       .flatMap(disc => disc.entries)
@@ -469,6 +482,8 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     const groups: ListingGroup[] = [];
     const common = general();
     if (common.length) groups.push({kind: 'general', threads: lineOrder(common)});
+    const byGroup = groupThreads();
+    if (byGroup.length) groups.push({kind: 'group', threads: byGroup});
     for (const file of all) {
       const threads = fileThreads(file);
       if (threads.length) groups.push({kind: 'file', file, threads: lineOrder(threads)});
@@ -497,6 +512,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         id: disc.id,
         author: disc.author,
         origin: disc.origin,
+        group: disc.group ?? undefined,
         anchor: {path: disc.path, side: disc.side, start: disc.start, end: disc.end, lost: Boolean(disc.lost)},
         code: disc.code,
         status: disc.status || 'open',
@@ -523,6 +539,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     setStatus,
     place,
     thread,
+    group,
     fileThreads,
     outOfDiff,
     general,

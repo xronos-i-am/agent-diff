@@ -53,6 +53,14 @@ def missing_sample(k):
     return f"нет образца правил аннотации {os.path.normpath(k.sample)}: поставьте скилл {k.skill} целиком"
 
 
+def display(path):
+    """Путь для человека: домашний каталог заменён на `~`, чтобы в чате и шапке страницы не было чужого пути."""
+    home = os.path.expanduser("~")
+    if home and home != os.sep and (path == home or path.startswith(home + os.sep)):
+        return "~" + path[len(home) :]
+    return path
+
+
 def find(root, mode="changes"):
     """Путь первого найденного файла правил: проекта root, личный, образец. Правка файла действует со следующего
     разбора без коммита, а MR по ссылке или диапазону, который их правит, разбирается по правилам рабочего дерева,

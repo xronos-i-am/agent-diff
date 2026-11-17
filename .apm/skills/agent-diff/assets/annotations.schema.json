@@ -7,7 +7,10 @@
   "required": ["summary", "groups"],
   "properties": {
     "$schema": {"type": "string", "description": "Ссылка на эту схему: редактор проверяет форму по ней."},
-    "summary": {"type": "string", "description": "Суть MR о поведении системы, а не о файлах."},
+    "summary": {
+      "type": "string",
+      "description": "Суть MR о поведении системы, а не о файлах. Полный markdown: страница рендерит его как в чате."
+    },
     "groups": {
       "type": "array",
       "items": {
@@ -15,9 +18,20 @@
         "additionalProperties": false,
         "required": ["title", "files"],
         "properties": {
-          "theme": {"type": "string", "description": "Тема: группы одной темы идут подряд, а порядок чтения становится вложенным."},
-          "title": {"type": "string", "description": "Идея группы."},
-          "description": {"type": "string", "description": "Что меняется в группе."},
+          "id": {
+            "type": "string",
+            "pattern": "^[^~].*$",
+            "description": "Короткое слово о сути группы: по нему обсуждение группы переживает правку заголовка и описания. Без id — запасной ключ по хешу заголовка."
+          },
+          "theme": {
+            "type": "string",
+            "description": "Тема: группы одной темы идут подряд, а порядок чтения становится вложенным. Простой текст, без markdown."
+          },
+          "title": {"type": "string", "description": "Идея группы. Простой текст, без markdown."},
+          "description": {
+            "type": "string",
+            "description": "Что меняется в группе. Полный markdown: страница рендерит его как в чате, а первая реплика становится веткой обсуждения под заголовком группы."
+          },
           "files": {
             "type": "array",
             "items": {
@@ -30,7 +44,7 @@
                   "enum": ["read", "same", "differs"],
                   "description": "read — образец группы или файл со своей правкой, same — повтор образца, differs — повтор с отступлением. Без role — read."
                 },
-                "note": {"type": "string"}
+                "note": {"type": "string", "description": "Что меняется в файле. Только `код`: страница не рендерит здесь markdown."}
               }
             }
           }
@@ -52,7 +66,7 @@
           "path": {"type": "string"},
           "side": {"enum": ["old", "new"], "description": "Без side — new."},
           "line": {"type": ["integer", "null"], "minimum": 1, "description": "Номер строки на стороне side; null — комментарий к файлу целиком."},
-          "text": {"type": "string"}
+          "text": {"type": "string", "description": "Что меняется в поведении. Полный markdown: страница рендерит его как в чате."}
         }
       }
     }

@@ -60,9 +60,31 @@ class FormError(ValueError):
         )
 
 
+def duplicate_files(groups):
+    """Нарушения: файл стоит больше чем в одной группе — читатель не знает, где его искать, а порядок чтения рвётся."""
+    seen, lines = {}, []
+    for gi, g in enumerate(groups):
+        if not isinstance(g, dict):
+            continue
+        for fi, item in enumerate(g.get("files", [])):
+            if not isinstance(item, dict):
+                continue
+            p = item.get("path")
+            if p is None:
+                continue
+            if p in seen:
+                lines.append(
+                    f"groups[{gi}].files[{fi}]: файл {p} уже в группе groups[{seen[p]}] — оставь его в одной группе"
+                )
+            else:
+                seen[p] = gi
+    return lines
+
+
 def check_annotations(path, ann):
-    """Проверяет форму annotations.json по схеме; не та форма — FormError со всеми нарушениями."""
-    lines = schema.validate(ann)
+    """Проверяет форму annotations.json по схеме и повторы файлов; не та форма — FormError со всеми нарушениями."""
+    groups = ann.get("groups", []) if isinstance(ann, dict) else []
+    lines = schema.validate(ann) + duplicate_files(groups)
     if lines:
         raise FormError(catalog.annotations_file(path), lines)
 
@@ -105,9 +127,11 @@ def load_annotations(path, files):
             "comments": [],
             "groups": [
                 {
+                    "id": "",
                     "title": "Читать",
                     "description": "",
                     "theme": "",
+                    "placeholder": False,
                     "files": [{"file": i, "role": "read", "note": ""} for i in reading],
                 }
             ],
@@ -127,9 +151,11 @@ def load_annotations(path, files):
                 entries_.append({"file": i, "role": item.get("role", "read"), "note": item.get("note", "")})
         groups.append(
             {
+                "id": g.get("id") or "",
                 "title": g.get("title", ""),
                 "description": g.get("description", ""),
                 "theme": g.get("theme") or "",
+                "placeholder": False,
                 "files": entries_,
             }
         )
@@ -142,9 +168,11 @@ def load_annotations(path, files):
         )
         groups.append(
             {
+                "id": "",
                 "title": "Без группы",
                 "description": "Агент не отнёс эти файлы ни к одной группе.",
                 "theme": "",
+                "placeholder": True,
                 "files": [{"file": i, "role": "read", "note": ""} for i in lost],
             }
         )
@@ -224,8 +252,9 @@ def page_data(path):
     # Переписка живёт в файлах каталога, а не на странице: после перезагрузки она снова на своих строках
     data["ann"], data["notes"] = live.carry(ann, catalog.read_notes(path), m, cur)
     data["analyzed"] = m.get("head")
-    # Правила, по которым агент писал аннотацию, — разобранного снимка, а не живого
-    data["rules"] = m.get("rules")
+    # Правила, по которым агент писал аннотацию, — разобранного снимка, а не живого; человеку — путь с `~`
+    rules = m.get("rules")
+    data["rules"] = rules.get("display") if isinstance(rules, dict) else rules
     data["version"] = version
     data["replies"] = catalog.read_replies(path)
     questions = live.carry_notes(catalog.read_questions(path), m, cur)

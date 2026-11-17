@@ -54,6 +54,10 @@ class Discussions(unittest.TestCase):
                 f,
             )
 
+    def annotate_groups(self, groups, comments=(), summary=""):
+        with open(catalog.annotations_file(self.dir), "w") as f:
+            json.dump({"summary": summary, "groups": groups, "comments": list(comments)}, f)
+
     def write_jsonl(self, name, records):
         with open(os.path.join(self.dir, name), "w") as f:
             f.writelines(json.dumps(r) + "\n" for r in records)
@@ -225,6 +229,60 @@ class Discussions(unittest.TestCase):
         self.annotate([{"id": "x", "path": "a.py", "side": "new", "line": 2, "text": "комментарий"}], summary="")
         found, _ = self.discussions()
         self.assertEqual([d["id"] for d in found], ["a:x", "h:1"])
+
+    def test_group_description_is_discussion_of_its_group(self):
+        self.annotate_groups(
+            [
+                {"id": "cli", "title": "CLI", "description": "Новый флаг.", "files": [{"path": "a.py"}]},
+                {"id": "docs", "title": "Документы", "files": [{"path": "gone.py"}]},
+            ]
+        )
+        found, warnings = self.discussions()
+        self.assertEqual(warnings, [])
+        self.assertEqual(
+            found,
+            [
+                {
+                    "id": "g:cli",
+                    "author": "agent",
+                    "origin": "annotation_group",
+                    "group": 0,
+                    "anchor": {"path": None, "side": None, "start": None, "end": None, "lost": False},
+                    "text": "Новый флаг.",
+                    "replies": [],
+                    "status": "open",
+                }
+            ],
+        )
+
+    def test_group_without_id_holds_discussion_by_title_hash_and_without_description_has_none(self):
+        self.annotate_groups([{"title": "CLI", "description": "раз", "files": []}])
+        (first,), _ = self.discussions()
+        self.assertRegex(first["id"], r"^g:~[0-9a-f]{12}$")
+        self.annotate_groups([{"title": "CLI", "description": "два", "files": []}])
+        self.assertEqual(self.discussions()[0][0]["id"], first["id"])
+        self.annotate_groups([{"title": "Другая", "description": "два", "files": []}])
+        self.assertNotEqual(self.discussions()[0][0]["id"], first["id"])
+
+        self.annotate_groups([{"id": "cli", "title": "CLI", "files": []}])
+        self.assertEqual(self.discussions()[0], [])
+
+    def test_group_status_and_replies_hold_by_group_id(self):
+        self.annotate_groups([{"id": "cli", "title": "CLI", "description": "флаг", "files": []}])
+        self.write_jsonl("feedback.jsonl", [{"id": 1, "text": "почему?", "thread": "g:cli"}])
+        self.write_jsonl("replies.jsonl", [{"id": 1, "text": "так надо"}])
+        catalog.set_status(self.dir, "g:cli", "resolved")
+        (d,), _ = self.discussions()
+        self.assertEqual(d["status"], "resolved")
+        self.assertEqual(
+            d["replies"],
+            [{"author": "human", "text": "почему?", "note": 1}, {"author": "agent", "text": "так надо"}],
+        )
+
+    def test_synthetic_group_is_not_a_discussion(self):
+        # gone.py не попал в группу: страница добавит синтетическую «Без группы» с описанием, но ветки у неё нет
+        self.annotate_groups([{"id": "cli", "title": "CLI", "description": "флаг", "files": [{"path": "a.py"}]}])
+        self.assertEqual([d["id"] for d in self.discussions()[0]], ["g:cli"])
 
     def test_summary_keeps_thread_and_status_when_text_changes(self):
         self.annotate([], summary="первый вариант")

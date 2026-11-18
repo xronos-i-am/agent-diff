@@ -538,6 +538,9 @@ def prepare_cmd(path):
         args += ["--doc", "--", *cfg["doc"]]
     elif cfg.get("review"):
         args.append("--review")
+    elif cfg.get("target"):
+        # Исходная цель разбора: без неё повторный анализ взял бы рабочее дерево
+        args.append(cfg["target"])
     return f"cd {shlex.quote(cfg['root'])} && {shlex.join(args)}"
 
 

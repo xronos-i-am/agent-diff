@@ -630,27 +630,33 @@ class WorkTree(Base):
         commit(worktree, "w.txt", "1")
         self.assertIn("не на ветке", self.fails(None, root=worktree))
 
-    def test_is_current_branch_matches_branch_and_pr_only(self):
-        # Пока мы на main, PR и ветка не совпадают с текущей веткой рабочего дерева
-        self.assertFalse(resolve.is_current_branch(self.work, resolve.resolve(self.work, "6")))
+    def test_at_head_for_targets_of_this_worktree(self):
+        def on_head(arg):
+            return resolve.at_head(self.work, resolve.resolve(self.work, arg), arg)
+
+        # Пока мы на main, PR #6 не стоит на голове дерева
+        self.assertFalse(on_head("6"))
         # Переключаемся на коммит PR #6 как на ветку feature
         sh("git", "fetch", "-q", "upstream", "refs/pull/6/head:feature", cwd=self.work)
         sh("git", "checkout", "-q", "feature", cwd=self.work)
-        self.assertTrue(resolve.is_current_branch(self.work, resolve.resolve(self.work, "feature")))
-        self.assertTrue(resolve.is_current_branch(self.work, resolve.resolve(self.work, "6")))
-        self.assertTrue(resolve.is_current_branch(self.work, resolve.resolve(self.work, "origin/main...feature")))
-        # Один коммит (даже если это HEAD) и диапазон A..B — не ветка
-        self.assertFalse(resolve.is_current_branch(self.work, resolve.resolve(self.work, self.feature)))
-        self.assertFalse(
-            resolve.is_current_branch(self.work, resolve.resolve(self.work, f"{self.feature1}..{self.feature}"))
-        )
-        # После нового локального коммита PR #6 уже не совпадает с текущей веткой
+        self.assertTrue(on_head("feature"))
+        self.assertTrue(on_head("6"))
+        self.assertTrue(on_head("origin/main...feature"))
+        # Хеш HEAD и диапазон, кончающийся на HEAD, тоже живые
+        self.assertTrue(on_head(self.feature))
+        self.assertTrue(on_head(f"{self.feature1}..{self.feature}"))
+        # Диапазон не до HEAD — снимок
+        self.assertFalse(on_head(f"{self.feature}..{self.feature1}"))
+        # Локальная ветка из другого чекаута на том же коммите — не живая
+        sh("git", "branch", "side", cwd=self.work)
+        self.assertFalse(on_head("side"))
+        # После нового локального коммита PR #6 уже не совпадает с головой дерева
         commit(self.work, "f.txt", "3")
-        self.assertFalse(resolve.is_current_branch(self.work, resolve.resolve(self.work, "6")))
-        self.assertTrue(resolve.is_current_branch(self.work, resolve.resolve(self.work, "feature")))
-        # В detached HEAD ни одна цель не является текущей веткой
+        self.assertFalse(on_head("6"))
+        self.assertTrue(on_head("feature"))
+        # Отсоединённый HEAD: локальная ветка на этом коммите — не из этого чекаута
         sh("git", "checkout", "-q", "--detach", "HEAD", cwd=self.work)
-        self.assertFalse(resolve.is_current_branch(self.work, resolve.resolve(self.work, "feature")))
+        self.assertFalse(on_head("feature"))
 
 
 class Removed(Base):

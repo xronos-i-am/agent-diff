@@ -12,10 +12,9 @@ from collections import namedtuple
 
 from gitcmd import ENV, USAGE, GitError, git, out
 
-# База, голова, заголовок карты, строка диапазона, признак основной ветки, допустимость live-слежения
-# за текущей веткой и review — {kind: "pr"|"mr", number} у PR/MR: их знает кнопка «В PR/MR» и публикация
-# комментария агентом; у прочих целей review нет
-Target = namedtuple("Target", "old head title span on_default tracks_branch review", defaults=(False, False, None))
+# База, голова, заголовок карты, строка диапазона, признак основной ветки и review — {kind: "pr"|"mr", number}
+# у PR/MR: их знает кнопка «В PR/MR» и публикация комментария агентом; у прочих целей review нет
+Target = namedtuple("Target", "old head title span on_default review", defaults=(False, None))
 WorktreeBase = namedtuple("WorktreeBase", "old on_default branch in_worktree base_name")
 # Пустое дерево: у корневого коммита нет родителя, и все его файлы — новые
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -189,12 +188,7 @@ def resolve_mr(root, kind, path, n, remote):
             return Target(old, head, title, f"{label} влит в {short(root, merge)}", review=review)
     old = out(root, "merge-base", b, ref)
     return Target(
-        old,
-        head,
-        title,
-        span(root, f"{b}...{head_name(root, remote, head, label)}", old, head),
-        tracks_branch=True,
-        review=review,
+        old, head, title, span(root, f"{b}...{head_name(root, remote, head, label)}", old, head), review=review
     )
 
 
@@ -341,7 +335,7 @@ def branch_target(root, arg):
         b = need_default_branch(root, f"ветки {arg}", remote)
         old, head = out(root, "merge-base", b, ref), out(root, "rev-parse", ref)
         shown = name[len("heads/") :] if name.startswith("heads/") else name[len("remotes/") :]
-        return Target(old, head, f"Ветка {arg}", span(root, f"{b}...{shown}", old, head), tracks_branch=True)
+        return Target(old, head, f"Ветка {arg}", span(root, f"{b}...{shown}", old, head))
     return None
 
 
@@ -432,15 +426,18 @@ def worktree_base(root):
     return WorktreeBase(out(root, "merge-base", def_b, "HEAD"), False, branch, False, def_b)
 
 
-def is_current_branch(root, target):
-    """Цель — ветка или PR/MR текущей ветки рабочего дерева: правки после --prepare относятся к этому же разбору."""
-    if not target.tracks_branch or not out(root, "branch", "--show-current"):
+def at_head(root, target, arg=None):
+    """Цель можно переснять с рабочего дерева: её голова — HEAD, а локальная ветка — сама текущая ветка чекаута.
+    На чужом коммите, диапазоне не до HEAD и ветке не из этого чекаута живой режим соврал бы."""
+    if target.head != out(root, "rev-parse", "HEAD"):
         return False
-    try:
-        wt = worktree_base(root)
-    except GitError:
-        return False
-    return not wt.on_default and target.old == wt.old and target.head == out(root, "rev-parse", "HEAD")
+    if arg is None:
+        return True
+    # Локальная ветка живёт только в своём чекауте: в другом worktree она может стоять на том же коммите,
+    # но правки этого дерева к ней не относятся. Remote-ветка, выкачанная и стоящая на HEAD, — живая.
+    if git(root, "rev-parse", "--verify", "-q", f"refs/heads/{arg}", check=False).returncode == 0:
+        return out(root, "branch", "--show-current") == arg
+    return True
 
 
 def resolve_worktree(root):
@@ -535,11 +532,24 @@ def resolve_doc(root, specs):
     return Target(empty_tree(root), head, title, f"файлов {len(files)}, рабочее дерево")
 
 
-def resolve_live(cfg):
-    """Цель живого разбора по его настройкам: файлы вычитки или рабочее дерево."""
+def resolve_live(m):
+    """Цель живого разбора по настройкам разбора m: файлы вычитки или исходная цель (cfg["target"]) — ссылка,
+    номер, ветка, тег, хеш или диапазон, — снятая заново теми же аргументами, с головой из снимка рабочего
+    дерева: правки после разбора попадают на страницу. Без цели — само рабочее дерево.
+
+    None — цель ушла от разбора: её голова больше не HEAD, а база — не база разбора (диапазон от HEAD сдвинулся
+    вместе с ним, тег переставили)."""
+    cfg = m["live"]
+    root = cfg["root"]
     if cfg.get("doc") is not None:
-        return resolve_doc(cfg["root"], cfg["doc"])
-    return resolve(cfg["root"], None)
+        return resolve_doc(root, cfg["doc"])
+    arg = cfg.get("target")
+    if not arg:
+        return resolve_worktree(root)
+    target = resolve(root, arg)
+    if not at_head(root, target, arg) or target.old != m["old"]:
+        return None
+    return target._replace(head=snapshot(root))
 
 
 def short_target(target):
@@ -571,7 +581,7 @@ def resolve(root, target):
     if "..." in target:
         b, h = target.split("...", 1)
         old, head = out(root, "merge-base", b or "HEAD", h or "HEAD"), out(root, "rev-parse", h or "HEAD")
-        return Target(old, head, target, span(root, target, old, head), tracks_branch=True)
+        return Target(old, head, target, span(root, target, old, head))
     if ".." in target:
         b, h = target.split("..", 1)
         old, head = out(root, "rev-parse", b or "HEAD"), out(root, "rev-parse", h or "HEAD")

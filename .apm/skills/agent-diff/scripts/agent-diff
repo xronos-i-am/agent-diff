@@ -91,7 +91,7 @@ from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, check_git, out, repo_roo
 from output import emit
 from page import violations
 from prepare import prepare
-from resolve import doc_specs, is_current_branch, resolve, resolve_doc, short_target
+from resolve import at_head, doc_specs, resolve, resolve_doc, short_target
 from server import NEXT_WAIT, next_notes, open_page, send_reply, serve, start, stop
 
 
@@ -334,9 +334,9 @@ def analysis(args):
         path = default_prepare_dir(root, args)
     if path:
         path = os.path.abspath(path)
-        # Рабочее дерево меняется и после разбора: сервер страницы снимает его заново теми же параметрами;
-        # если цель — текущая ветка или её PR/MR, живой режим тоже остаётся включённым
-        is_live = not args.target or args.doc or is_current_branch(root, target)
+        # Рабочее дерево меняется и после разбора: сервер страницы снимает его заново теми же аргументами;
+        # если цель кончается на его HEAD — живой режим тоже остаётся включённым
+        is_live = not args.target or args.doc or at_head(root, target, args.target)
         live = (
             {
                 "root": root,
@@ -344,6 +344,8 @@ def analysis(args):
                 "min_lines": args.min_lines,
                 # Пути и маски вычитки: сервер заново выбирает по ним файлы, и новый файл по маске попадает на страницу
                 **({"doc": args.target} if args.doc else {}),
+                # Исходная цель: сервер пересчитывает её базу теми же аргументами, а голову берёт из снимка
+                **({"target": args.target} if args.target and not args.doc else {}),
                 **({"review": True} if args.review else {}),
             }
             if is_live

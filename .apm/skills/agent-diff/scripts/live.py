@@ -18,7 +18,7 @@ def load(path, analyzed):
 def refresh(path):
     """Снимает рабочее дерево разбора path и пересобирает live.json, если снимок ушёл от показанного.
 
-    True — данные страницы изменились; разбор ссылки или диапазона не живой и всегда False."""
+    True — данные страницы изменились; у разбора без живого режима и у цели, ушедшей от разбора, всегда False."""
     m = catalog.read_analysis(path)
     cfg = m.get("live")
     if not cfg:
@@ -26,8 +26,8 @@ def refresh(path):
     cur = load(path, m["head"])
     shown = cur["head"] if cur else m["head"]
     root = cfg["root"]
-    target = resolve_live(cfg)
-    if target.head == shown:
+    target = resolve_live(m)
+    if target is None or target.head == shown:
         return False
     if target.head == m["head"]:
         catalog.remove_live(path)

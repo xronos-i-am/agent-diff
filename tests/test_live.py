@@ -327,13 +327,70 @@ class LiveTest(unittest.TestCase):
             )
         )
 
-    def test_link_review_is_not_live(self):
+    def test_target_away_from_head_stays_snapshot(self):
+        # Цель, с головой не на HEAD: диапазон не до HEAD и коммит из другой ветки
+        for n in (1, 2, 3):
+            self.write(f"c{n}.py", self.lines(f"c{n}"))
+            sh("git", "add", f"c{n}.py", cwd=self.repo)
+            sh("git", "commit", "-qm", f"c{n}", cwd=self.repo)
+        sh("git", "checkout", "-q", "-b", "other", cwd=self.repo)
+        self.write("o.py", self.lines("o1"))
+        sh("git", "add", "o.py", cwd=self.repo)
+        sh("git", "commit", "-qm", "other", cwd=self.repo)
+        foreign = sh("git", "rev-parse", "HEAD", cwd=self.repo)
+        sh("git", "checkout", "-q", "main", cwd=self.repo)
+        for i, target in enumerate(("HEAD~3..HEAD~1", foreign)):
+            with self.subTest(target=target):
+                out_dir = os.path.join(self.tmp, f"snap-{i}")
+                out = self.run_prepare(target, out_dir=out_dir)
+                self.assertEqual(out["mode"], "snapshot")
+                self.assertIn("фиксированный снимок", out["mode_display"])
+                with open(os.path.join(out_dir, "map.json")) as f:
+                    self.assertIsNone(json.load(f)["live"])
+                self.write("a.py", self.lines(f"line1 FIX{i}"))
+                self.assertFalse(live.refresh(out_dir))
+
+    def test_targets_on_head_are_live(self):
+        # Хеш HEAD, диапазон до HEAD, тег и выкачанная ветка на HEAD видят правку рабочего дерева
+        sh("git", "checkout", "-q", "-b", "feature", cwd=self.repo)
         self.write("a.py", self.lines("line1 FIX"))
         sh("git", "commit", "-qam", "fix", cwd=self.repo)
-        out = self.run_prepare("HEAD~1..HEAD")
-        self.assertEqual(out["mode"], "snapshot")
-        self.assertIn("фиксированный снимок", out["mode_display"])
+        head = sh("git", "rev-parse", "HEAD", cwd=self.repo)
+        sh("git", "tag", "v1", cwd=self.repo)
+        remote = os.path.join(self.tmp, "remote.git")
+        sh("git", "clone", "-q", "--bare", self.repo, remote)
+        sh("git", "-C", remote, "symbolic-ref", "HEAD", "refs/heads/main")
+        sh("git", "-C", remote, "update-ref", "refs/heads/shared", head)
+        sh("git", "remote", "add", "origin", remote, cwd=self.repo)
+        sh("git", "fetch", "-q", "origin", cwd=self.repo)
+        for i, target in enumerate(
+            (head, "HEAD~..HEAD", "v1", "feature", "origin/shared", f"https://github.com/o/r/commit/{head}")
+        ):
+            with self.subTest(target=target):
+                out_dir = os.path.join(self.tmp, f"live-{i}")
+                out = self.run_prepare(target, out_dir=out_dir)
+                self.assertEqual(out["mode"], "live")
+                with open(os.path.join(out_dir, "map.json")) as f:
+                    self.assertEqual(json.load(f)["live"]["target"], target)
+                self.write(
+                    "a.py", self.lines("line1 FIX line3 line4 line5 line6 line7 line8 line9 line10") + f"EXTRA{i}\n"
+                )
+                self.assertTrue(live.refresh(out_dir))
+                data, warnings = page_data(out_dir)
+                self.assertEqual(warnings, [])
+                self.assertEqual(data["analyzed"], out["revision"])
+                self.assertNotEqual(data["head"], out["revision"])
+                self.assertIn(f"+EXTRA{i}", data["files"][0]["patch"])
+
+    def test_live_range_freezes_when_head_moves_base(self):
+        self.write("a.py", self.lines("line1 FIX"))
+        sh("git", "commit", "-qam", "fix", cwd=self.repo)
+        out = self.run_prepare("HEAD~..HEAD")
+        self.assertEqual(out["mode"], "live")
         self.write("a.py", self.lines("line1 FIX2"))
+        self.assertTrue(live.refresh(self.dir))
+        # Новый коммит сдвигает базу диапазона от HEAD: разбор уже не тот, живой режим замирает
+        sh("git", "commit", "-qam", "next", cwd=self.repo)
         self.assertFalse(live.refresh(self.dir))
 
     def test_branch_and_pr_of_current_branch_stay_live(self):
@@ -361,12 +418,6 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(out["mode"], "live")
         self.write("a.py", self.lines("line1 FIX3"))
         self.assertTrue(live.refresh(pr_dir))
-
-        # Но один коммит на той же ветке с 1 коммитом от базы остаётся фиксированным снимком
-        snap_dir = os.path.join(self.tmp, "snap-review")
-        out = self.run_prepare("HEAD~1..HEAD", out_dir=snap_dir)
-        self.assertEqual(out["mode"], "snapshot")
-        self.assertFalse(live.refresh(snap_dir))
 
     def test_refresh_does_not_touch_process_directory(self):
         # Каталог общий у всех потоков сервера

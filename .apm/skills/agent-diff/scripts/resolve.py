@@ -215,11 +215,17 @@ def commit_target(root, head, label, title):
     return Target(old, head, title, label)
 
 
+def head_commit_target(root, head, path=None):
+    """Коммит против первого родителя: последний коммит HEAD без правок или коммит по ссылке с путём репозитория."""
+    return commit_target(
+        root, head, f"коммит {short(root, head)}", f"Коммит {head[:10]}" + (f" {path}" if path else "")
+    )
+
+
 def resolve_commit(root, host, path, sha):
     """Коммит против первого родителя. Коммиту, который уже есть локально, remote не нужен:
     история та же, что в ссылке."""
-    head = fetch_commit(root, host, path, sha)
-    return commit_target(root, head, f"коммит {short(root, head)}", f"Коммит {head[:10]} {path}")
+    return head_commit_target(root, fetch_commit(root, host, path, sha), path)
 
 
 ISSUE_CLI = {"gh_issue": "gh", "gl_issue": "glab"}
@@ -440,14 +446,18 @@ def at_head(root, target, arg=None):
     return True
 
 
-def resolve_worktree(root):
-    """Рабочее дерево без цели. На основной ветке (или в отсоединённом HEAD) — только незакоммиченные правки
-    поверх HEAD. На отдельной ветке — все её коммиты от общего предка с основной веткой и незакоммиченное.
-    В worktree — коммиты от общего предка с веткой основного чекаута."""
+def resolve_worktree(root, review_mode=False):
+    """Рабочее дерево без цели. На основной ветке (или в отсоединённом HEAD) — незакоммиченные правки
+    поверх HEAD, а когда их нет — последний коммит HEAD, чтобы разбор не был пустым; пустым он остаётся
+    только у ревью: на основной ветке ревьюить нечего. На отдельной ветке — все её коммиты от общего
+    предка с основной веткой и незакоммиченное. В worktree — коммиты от общего предка с веткой
+    основного чекаута."""
     wt = worktree_base(root)
     head = snapshot(root)
     if wt.in_worktree:
         return Target(wt.old, head, f"Worktree {wt.branch}", f"{wt.base_name}...{wt.branch} + незакоммиченное")
+    if wt.on_default and head == wt.old and not review_mode:
+        return head_commit_target(root, head)
     if wt.on_default:
         return Target(wt.old, head, "Рабочее дерево", f"{wt.branch} + незакоммиченное", True)
     return Target(wt.old, head, f"Ветка {wt.branch}", f"{wt.base_name}...{wt.branch} + незакоммиченное")
@@ -545,7 +555,16 @@ def resolve_live(m):
         return resolve_doc(root, cfg["doc"])
     arg = cfg.get("target")
     if not arg:
-        return resolve_worktree(root)
+        target = resolve_worktree(root, review_mode=cfg.get("review", False))
+        # Разбор последнего коммита без незакоммиченного продолжается поверх него, как у цели-хеша:
+        # правки рабочего дерева встают второй головой к его базе, а не заменяют разобранный коммит
+        if (
+            target.old == m["head"]
+            and m["head"] == out(root, "rev-parse", "HEAD")
+            and m["old"] == local_commit(root, f"{m['head']}^")
+        ):
+            return head_commit_target(root, m["head"])._replace(head=target.head)
+        return target
     target = resolve(root, arg)
     if not at_head(root, target, arg) or target.old != m["old"]:
         return None
@@ -565,10 +584,10 @@ def short_target(target):
     return f"{kind}-{ident[:10] if kind == 'commit' else ident}"
 
 
-def resolve(root, target):
+def resolve(root, target, review_mode=False):
     """Цель разбора из ссылки, диапазона, номера, ветки, тега, хеша или рабочего дерева."""
     if not target:
-        return resolve_worktree(root)
+        return resolve_worktree(root, review_mode)
     link = parse_link(target)
     if link and link[0] == "commit":
         return resolve_commit(root, *link[1:])

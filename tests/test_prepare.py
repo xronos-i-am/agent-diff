@@ -814,6 +814,16 @@ class Command(RepoCase):
             check=False,
         )
 
+    def test_clean_checkout_without_target_prepares_head_commit(self):
+        # Основной чекаут без незакоммиченного: разбирается последний коммит, а не «изменений нет»
+        self.change()
+        out = os.path.join(self.tmp, "out")
+        r = self.tool("--prepare", out, cwd=self.repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        payload = json.loads(r.stdout)
+        self.assertEqual(payload["span"], f"коммит {sh('git', 'rev-parse', '--short=7', 'HEAD', cwd=self.repo)}")
+        self.assertEqual(payload["mode"], "live")
+
     def test_relative_prepare_dir_is_from_current_directory(self):
         self.change()
         sub = os.path.join(self.repo, "sub")

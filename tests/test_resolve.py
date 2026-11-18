@@ -539,11 +539,25 @@ def tree(repo, rev):
 
 
 class WorkTree(Base):
-    """Без цели: в основном чекауте клона work — незакоммиченные правки, в worktree — ещё и его коммиты."""
+    """Без цели: в основном чекауте клона work — незакоммиченные правки или, без них, HEAD, а в worktree — ещё и его коммиты."""
 
-    def test_clean_checkout_has_no_changes(self):
-        old, head, *_ = resolve.resolve(self.work, None)
-        self.assertEqual((old, head), (self.main, self.main))
+    def test_clean_checkout_shows_head_commit(self):
+        # Незакоммиченного нет — разбирается последний коммит HEAD, а не пустая страница
+        t = resolve.resolve(self.work, None)
+        self.assertEqual((t.old, t.head), (self.root, self.main))
+        self.assertEqual(t.title, f"Коммит {self.main[:10]}")
+        self.assertEqual(t.span, f"коммит {s7(self.main)}")
+
+    def test_clean_detached_head_shows_head_commit(self):
+        sh("git", "checkout", "-q", "--detach", self.main, cwd=self.work)
+        t = resolve.resolve(self.work, None)
+        self.assertEqual((t.old, t.head), (self.root, self.main))
+
+    def test_clean_feature_branch_without_commits_has_no_changes(self):
+        # Свежая ветка без своих коммитов: последний коммит основной ветки — не её изменения
+        sh("git", "checkout", "-q", "-b", "fresh", "origin/main", cwd=self.work)
+        t = resolve.resolve(self.work, None)
+        self.assertEqual((t.old, t.head), (self.main, self.main))
 
     def test_snapshot_takes_index_unstaged_and_untracked_but_not_ignored(self):
         write(self.work, ".gitignore", "*.log\n")

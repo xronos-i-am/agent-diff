@@ -18,8 +18,9 @@
   agent-diff A..B               от A до B
   agent-diff                    на ветке задачи — все её коммиты от общего предка с основной веткой
                                 и незакоммиченное, с индексом и новыми файлами; на основной ветке
-                                (или в detached HEAD) — только незакоммиченное; в worktree — коммиты
-                                от общего предка с веткой основного чекаута
+                                (или в detached HEAD) — незакоммиченное, а без него — последний
+                                коммит HEAD; в worktree — коммиты от общего предка с веткой
+                                основного чекаута
 
 Основная ветка — <remote>/HEAD; если задача сделана от другой ветки, задайте её:
 git remote set-head origin <ветка>.
@@ -31,7 +32,8 @@ git remote set-head origin <ветка>.
                                 Остальные ключи — как у цели: --doc README.md --prepare
   agent-diff --review --prepare [DIR]
                                 ревью текущей ветки: отдельный каталог и правила подачи для agent-diff-review;
-                                цель не принимает и с --doc несовместим
+                                цель не принимает и с --doc несовместим; на основной ветке изменений
+                                для ревью нет
 
   agent-diff <цель> --prepare [DIR]
                                 данные страницы и дифф с номерами строк для агента; без DIR —
@@ -311,7 +313,7 @@ def analysis(args):
     if args.doc:
         # Пути от корня: от них же сервер страницы заново выбирает файлы, а своего текущего каталога у него нет
         args.target = doc_specs(root, args.target)
-    target = resolve_doc(root, args.target) if args.doc else resolve(root, args.target)
+    target = resolve_doc(root, args.target) if args.doc else resolve(root, args.target, review_mode=args.review)
     result = Analysis(root, target, args.renames, args.min_lines)
     if not result.items:
         if args.review and target.on_default:

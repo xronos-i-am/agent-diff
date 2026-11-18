@@ -81,6 +81,22 @@ class LiveTest(unittest.TestCase):
     def lines(self, text):
         return "".join(f"{t}\n" for t in text.split())
 
+    def test_head_commit_review_keeps_its_base_when_edits_come(self):
+        # Без незакоммиченного разобран последний коммит: правка после разбора встаёт поверх него,
+        # а не заменяет коммит — база остаётся его родителем
+        self.write("a.py", self.lines("line1 FIX line2 line3 line4 line5 line6 line7 line8 line9 line10"))
+        sh("git", "commit", "-qam", "b", cwd=self.repo)
+        analyzed = self.prepare()
+        self.assertTrue(analyzed["range"].startswith("коммит "))
+        self.write("a.py", self.lines("line1 FIX EDIT line2 line3 line4 line5 line6 line7 line8 line9 line10"))
+        self.assertTrue(live.refresh(self.dir))
+        data, warnings = page_data(self.dir)
+        self.assertEqual(warnings, [])
+        self.assertEqual(data["range"], analyzed["range"])
+        self.assertEqual(data["old"], analyzed["old"])
+        self.assertIn("+FIX", data["files"][0]["patch"])
+        self.assertIn("+EDIT", data["files"][0]["patch"])
+
     def test_edit_after_review_is_shown_with_fresh_lines_and_moved_comment(self):
         self.write("a.py", self.lines("line1 line2 line3 line4 FIX line6 line7 line8 line9 line10"))
         analyzed = self.prepare()["head"]

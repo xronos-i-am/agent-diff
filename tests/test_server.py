@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -37,6 +38,7 @@ from server import (
     next_notes,
     open_page,
     pending_events,
+    send_reply,
     should_stop,
     stop,
     unanswered,
@@ -656,6 +658,52 @@ class ExchangeTest(unittest.TestCase):
         thread_block = out.split("◆ agent-diff #2")[1]
         self.assertTrue(thread_block.startswith(" · ответ в ветке #1 · a.py new · снимок 0123456789\n"), thread_block)
         self.assertNotIn("None", out)
+
+    def test_feedback_block_names_kind_and_text(self):
+        self.queue({"id": 1, "kind": "feedback", "text": "не работает кнопка «Фидбек»"})
+        payload = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])
+        self.assertEqual(
+            payload["display"].split("\nждать")[0],
+            "\n".join(
+                [
+                    "◆ agent-diff #1 · фидбек",
+                    "  комментарий: не работает кнопка «Фидбек»",
+                    f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1",
+                ]
+            ),
+        )
+        self.assertEqual(payload["fragments"][0]["kind"], "feedback")
+        self.assertIsNone(payload["fragments"][0]["path"])
+
+    def test_feedback_thread_names_kind_without_path_or_none(self):
+        self.queue({"id": 1, "kind": "feedback", "text": "не работает кнопка"})
+        catalog.add_reply(self.dir, 1, "### Что делали\nнажал кнопку")
+        self.queue({"id": 2, "text": "и ещё вот это", "thread": 1})
+        payload = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])
+        out = payload["display"]
+        block = out.split("◆ agent-diff #2")[1]
+        self.assertTrue(block.startswith(" · фидбек · ответ в ветке #1\n"), block)
+        self.assertIn("  твой последний ответ в ветке:\n  🤖 ### Что делали", block)
+        self.assertNotIn("None", out)
+        self.assertEqual([f.get("kind") for f in payload["fragments"]], ["feedback", "feedback"])
+
+    def test_feedback_draft_too_long_for_issue_url_is_refused_before_writing(self):
+        self.queue({"id": 1, "kind": "feedback", "text": "не работает кнопка"})
+        body = "я" * 700
+        with self.assertRaises(ValueError) as e:
+            send_reply(self.dir, 1, body, wait=0.05)
+        m = re.fullmatch(r"ссылка ([\d ]+) из 4 096 байт — сократи на ([\d ]+)", str(e.exception))
+        self.assertIsNotNone(m, str(e.exception))
+        size, shrink = (int(part.replace(" ", "")) for part in m.groups())
+        self.assertGreater(size, 4096)
+        self.assertEqual(size - shrink, 4096)
+        self.assertEqual(catalog.read_replies(self.dir), [])
+
+    def test_feedback_draft_that_fits_is_written(self):
+        self.queue({"id": 1, "kind": "feedback", "text": "не работает кнопка"})
+        payload = send_reply(self.dir, 1, "### Что получилось\nничего", wait=0.05)
+        self.assertEqual(payload["replied"], 1)
+        self.assertEqual(catalog.read_replies(self.dir), [{"id": 1, "text": "### Что получилось\nничего"}])
 
     def test_reanalysis_and_snapshot_reach_agent(self):
         self.queue({"id": 1, **self.NOTE, "snapshot": "0123456789abcdef"}, {"id": 2, "kind": "reanalyze"})

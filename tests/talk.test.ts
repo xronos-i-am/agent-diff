@@ -761,3 +761,36 @@ test('a:summary идёт первым в talk.general(), учитывается 
   assert.deepEqual(talk.setStatus(sum.key, 'open'), {id: 'a:summary', status: 'open', was: 'resolved'});
   assert.equal(talk.thread(sum.key)?.resolved, false);
 });
+
+test('фидбек без выделения встаёт в «Общие» и несёт kind на сервер', () => {
+  const talk = createTalk({files: FILES});
+  const sent = talk.send({path: null, text: 'не работает кнопка', kind: 'feedback'});
+  assert.equal(sent.payload.kind, 'feedback');
+  assert.equal(sent.payload.path, null);
+  assert.equal(sent.payload.thread, null);
+  const [t] = talk.general();
+  assert.equal(t.kind, 'feedback');
+  assert.equal(t.path, null);
+  assert.equal(t.start, null);
+});
+
+test('kind фидбека переживает place и snapshot, а ответ агента открывает ветку', () => {
+  const note: ServerDiscussion = {
+    id: 'h:1',
+    author: 'human',
+    origin: 'human_question',
+    kind: 'feedback',
+    anchor: {path: null, side: null, start: null, end: null, lost: false},
+    text: 'не работает кнопка',
+    status: 'resolved',
+    replies: [{author: 'agent', text: '### Что делали\nнажал кнопку'}],
+  };
+  const talk = createTalk({files: FILES, discussions: [note]});
+  const [t] = talk.general();
+  assert.equal(t.kind, 'feedback');
+  assert.deepEqual(talk.snapshot()[0].kind, 'feedback');
+
+  talk.reply({id: 1, text: 'второй черновик'}, 1);
+  assert.equal(talk.general()[0].resolved, false);
+  assert.equal(talk.general()[0].replies, 2);
+});

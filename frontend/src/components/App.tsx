@@ -17,7 +17,7 @@ import {MD_CODE_PENDING} from '../markup.ts';
 import {markup} from '../markupInstance.ts';
 import {createTalk, type TalkApi, type Thread} from '../talk.ts';
 import * as fileToc from '../toc.ts';
-import type {CategoryKey, DiscussionStatus, PageData, Side} from '../types.ts';
+import type {CategoryKey, DiscussionKind, DiscussionStatus, PageData, Side} from '../types.ts';
 import {AskPopover, type PickedSelection, pickSelection, selectionReference} from './AskPopover.tsx';
 import type {DiffHandle} from './DiffIsland.tsx';
 import {FileCard, SCROLL_MT} from './FileCard.tsx';
@@ -30,6 +30,8 @@ import {type ReaskState, setBarHeight, Toolbar} from './Toolbar.tsx';
 const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
 // Текст реплики, которую кнопка «В PR/MR» постит в ветку; тот же текст агент опознаёт по SKILL.md
 const TO_REVIEW_TEXT = 'Отправь итог этого обсуждения комментарием в PR/MR.';
+// Текст реплики, которой кнопка «Создать issue» просит агента выпустить черновик фидбека; тот же текст в SKILL.md
+const TO_ISSUE_TEXT = 'Создай issue из этого черновика фидбека.';
 
 // Выделение для реплики в существующей ветке: код автора обсуждения не шлётся — его контекст и так в ветке
 function threadPicked(talk: TalkApi, t: Thread): PickedSelection {
@@ -107,6 +109,8 @@ interface AskState {
   reference: ReferenceElement | null;
   // Правка отправленного, но не полученного агентом фрагмента: его номер и прежний текст
   edit: {note: number; text: string} | null;
+  // Фидбек: якорь — кнопка тулбара, а не выделение строк, и ждать слушающего агента не нужно
+  feedback?: boolean;
 }
 
 const EMPTY_ASK: AskState = {
@@ -513,10 +517,10 @@ export function App({initialData, categories}: AppProps) {
     [talk, showToast],
   );
 
-  const sendNote = useCallback(
-    async (picked: PickedSelection, text: string) => {
-      if (!text || agentOffRef.current) return;
-      const {key, payload} = talk.send({...picked, text});
+  // Отправка заметки: локальная запись, POST серверу и отметка доставки — общая у вопроса и фидбека
+  const postNote = useCallback(
+    async (picked: PickedSelection, text: string, kind?: DiscussionKind) => {
+      const {key, rootKey, payload} = talk.send({...picked, text, ...(kind ? {kind} : {})});
       bumpTalk();
       window.getSelection()?.removeAllRanges();
       try {
@@ -524,13 +528,26 @@ export function App({initialData, categories}: AppProps) {
         talk.sent(key, res);
         bumpTalk();
         if (!res.delivered) scheduleHeartbeat(5000);
+        return {rootKey, res};
       } catch (err) {
         talk.fail(key, (err as Error).message);
         bumpTalk();
+        throw err;
+      }
+    },
+    [talk, bumpTalk, scheduleHeartbeat],
+  );
+
+  const sendNote = useCallback(
+    async (picked: PickedSelection, text: string) => {
+      if (!text || agentOffRef.current) return;
+      try {
+        await postNote(picked, text);
+      } catch (err) {
         showToast(`Комментарий не отправлен: ${(err as Error).message}`);
       }
     },
-    [talk, bumpTalk, scheduleHeartbeat, showToast],
+    [postNote, showToast],
   );
 
   // Правка и отмена — только у фрагмента, которого агент ещё не получил: сервер откажет, если уже получил
@@ -578,6 +595,52 @@ export function App({initialData, categories}: AppProps) {
     [talk],
   );
 
+  // Кнопка тулбара «Фидбек»: якорь поповера — сама кнопка, выделение строк не нужно
+  const handleFeedback = useCallback((anchorEl: HTMLElement) => {
+    if (askRef.current.open) return;
+    setAsk({
+      buttonVisible: false,
+      open: true,
+      title: '',
+      code: '',
+      picked: null,
+      reference: anchorEl,
+      edit: null,
+      feedback: true,
+    });
+  }, []);
+
+  // Новая ветка фидбека в «Общих»: панель открывается на ней, а страница прыгает к её месту
+  const openGeneralThread = useCallback((key: number) => {
+    setPanelTab('talk');
+    setPanelOpen(true);
+    setLastOpened(key);
+    // Ветка появляется в разметке после перерисовки: таймер ждёт её, а requestAnimationFrame мог обогнать
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const box = document.querySelector(`#general [data-sent-file="${key}"]`);
+        document.getElementById('general')?.scrollIntoView({block: 'start'});
+        if (box) flash(box);
+      }),
+    );
+  }, []);
+
+  // Черновик фидбека уходит и без слушающего агента: фрагмент ждёт в очереди, а человек получает ссылку
+  // на форму — претензию можно оставить, даже когда агент уже не слушает
+  const sendFeedback = useCallback(
+    async (text: string) => {
+      const picked: PickedSelection = {...talk.select({path: null}), rows: []};
+      try {
+        const {rootKey, res} = await postNote(picked, text, 'feedback');
+        openGeneralThread(rootKey);
+        if (!res.delivered) showToast(`Агент не слушает — ${dataRef.current.feedback ?? AGENT_OFF}`);
+      } catch (err) {
+        showToast(`Черновик не отправлен: ${(err as Error).message}`);
+      }
+    },
+    [talk, postNote, openGeneralThread, showToast],
+  );
+
   const handleSend = useCallback(
     async (text: string) => {
       const cur = askRef.current;
@@ -589,27 +652,45 @@ export function App({initialData, categories}: AppProps) {
         await editSent(note, text);
         return;
       }
+      // Фидбек не ждёт слушающего агента: его ветка и ссылка на форму нужны человеку и без агента
+      if (cur.feedback) {
+        closeAsk();
+        await sendFeedback(text);
+        return;
+      }
       const p = cur.picked;
       if (!p || agentOffRef.current) return;
       closeAsk();
       await sendNote(p, text);
     },
-    [sendNote, closeAsk, editSent],
+    [sendNote, closeAsk, editSent, sendFeedback],
   );
 
-  // Кнопка «В PR/MR»: в ветку уходит обычная реплика-просьба с фиксированным текстом, по нему агент
-  // опознаёт публикацию итога обсуждения; без предпросмотра — ответ агента придёт в ту же ветку
-  const handleToReview = useCallback(
-    (threadKey: number) => {
+  // Фиксированная просьба в ветку: текст распознаёт агент, а подходит ли ветка — её проверка
+  const handleFixed = useCallback(
+    (threadKey: number, text: string, fits: (t: Thread) => boolean) => {
       if (agentOffRef.current) {
         showToast(agentOffRef.current);
         return;
       }
       const t = talk.thread(threadKey);
-      if (!t || t.start === null || t.file < 0) return;
-      void sendNote(threadPicked(talk, t), TO_REVIEW_TEXT);
+      if (!t || !fits(t)) return;
+      void sendNote(threadPicked(talk, t), text);
     },
     [talk, sendNote, showToast],
+  );
+
+  // Кнопка «В PR/MR»: в ветку уходит обычная реплика-просьба с фиксированным текстом, по нему агент
+  // опознаёт публикацию итога обсуждения; без предпросмотра — ответ агента придёт в ту же ветку
+  const handleToReview = useCallback(
+    (threadKey: number) => handleFixed(threadKey, TO_REVIEW_TEXT, t => t.start !== null && t.file >= 0),
+    [handleFixed],
+  );
+
+  // Кнопка «Создать issue»: черновик — последняя реплика агента, а выпускает его агент по фиксированному тексту
+  const handleToIssue = useCallback(
+    (threadKey: number) => handleFixed(threadKey, TO_ISSUE_TEXT, t => t.kind === 'feedback'),
+    [handleFixed],
   );
 
   const threadActions: ThreadActions = useMemo(
@@ -618,10 +699,11 @@ export function App({initialData, categories}: AppProps) {
       onResolve: key => void changeStatus(key, 'resolved'),
       onReopen: key => void changeStatus(key, 'open'),
       onToReview: data.review ? handleToReview : undefined,
+      onToIssue: data.feedback ? handleToIssue : undefined,
       onEditNote: handleEditNote,
       onCancelNote: note => void cancelSent(note),
     }),
-    [handleReply, changeStatus, handleToReview, data.review, handleEditNote, cancelSent],
+    [handleReply, changeStatus, handleToReview, data.review, handleToIssue, data.feedback, handleEditNote, cancelSent],
   );
 
   const handleReanalyze = useCallback(async () => {
@@ -814,6 +896,7 @@ export function App({initialData, categories}: AppProps) {
         thinkingIds={thinkingIds}
         reask={reask}
         agentOff={agentOff}
+        feedback={data.feedback}
         onTogglePanel={() => {
           if (!panelOpen) setPanelTab('talk');
           setPanelOpen(cur => !cur);
@@ -822,6 +905,7 @@ export function App({initialData, categories}: AppProps) {
         onCollapseAll={() => handleExpandAll(false)}
         onReanalyze={() => void handleReanalyze()}
         onSaveHtml={() => void handleSaveHtml()}
+        onFeedback={handleFeedback}
       />
       <div id="layout" class="flex items-start">
         <Panel
@@ -966,18 +1050,21 @@ export function App({initialData, categories}: AppProps) {
           )}
         </main>
       </div>
-      <AskPopover
-        buttonVisible={ask.buttonVisible}
-        askOpen={ask.open}
-        title={ask.title}
-        code={ask.code}
-        reference={ask.reference}
-        agentOff={ask.edit ? null : agentOff}
-        edit={ask.edit}
-        onOpenFromButton={() => setAsk(cur => (cur.picked ? {...cur, buttonVisible: false, open: true} : cur))}
-        onSend={text => void handleSend(text)}
-        onCancel={closeAsk}
-      />
+      {!view && (
+        <AskPopover
+          buttonVisible={ask.buttonVisible}
+          askOpen={ask.open}
+          title={ask.title}
+          code={ask.code}
+          reference={ask.reference}
+          agentOff={ask.edit || ask.feedback ? null : agentOff}
+          edit={ask.edit}
+          feedback={ask.feedback}
+          onOpenFromButton={() => setAsk(cur => (cur.picked ? {...cur, buttonVisible: false, open: true} : cur))}
+          onSend={text => void handleSend(text)}
+          onCancel={closeAsk}
+        />
+      )}
       <Toast message={toastMsg} />
     </>
   );

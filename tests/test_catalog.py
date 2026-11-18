@@ -261,6 +261,12 @@ class Statuses(CatalogCase):
         catalog.add_reply(self.dir, 1, "готово")
         self.assertEqual(catalog.read_resolved(self.dir), {})
 
+    def test_agent_reply_to_feedback_reopens_its_branch(self):
+        catalog.add_note(self.dir, {"kind": "feedback", "text": "не работает кнопка"})
+        catalog.set_status(self.dir, "h:1", "resolved")
+        catalog.add_reply(self.dir, 1, "черновик")
+        self.assertEqual(catalog.read_resolved(self.dir), {"h:1": "open"})
+
 
 class DataVersion(CatalogCase):
     def test_empty_directory(self):

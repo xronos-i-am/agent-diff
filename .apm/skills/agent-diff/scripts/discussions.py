@@ -7,6 +7,10 @@ import json
 # 12 знаков hex — 48 бит: совпадение ключей двух комментариев одного разбора невероятно, а ключ короток
 _HASH_LEN = 12
 
+# Виды фрагментов, которые не замечание к диффу: просьба разобрать заново и обращение владельцу скилла
+REANALYZE = "reanalyze"
+FEEDBACK = "feedback"
+
 
 def comment_id(c):
     """id комментария аннотации: явный от агента, а у старой аннотации без id — хеш пути, стороны,
@@ -57,6 +61,18 @@ def thread_id(thread):
 def of_note(note):
     """id обсуждения, в которое входит фрагмент note."""
     return human_id(note["id"]) if note.get("thread") is None else thread_id(note["thread"])
+
+
+def feedback_root(note, records):
+    """Корневая заметка ветки фидбека или None: такой может быть и сама note, и её корень по thread."""
+    by_id = {n["id"]: n for n in records}
+    cur = note
+    while cur is not None:
+        if cur.get("kind") == FEEDBACK:
+            return cur
+        thread = cur.get("thread")
+        cur = by_id.get(thread) if isinstance(thread, int) else None
+    return None
 
 
 def _path(f, side):
@@ -154,18 +170,20 @@ def collect(ann, files, notes, replies, resolved=None, questions=()):
         )
     for n in notes:
         # Просьба о повторном анализе — не обсуждение, а фрагмент с thread — ответ в чужой ветке
-        if n.get("kind") or n.get("thread"):
+        if n.get("kind") == REANALYZE or n.get("thread"):
             continue
-        found.append(
-            {
-                "id": human_id(n["id"]),
-                "author": "human",
-                "origin": "human_question",
-                "anchor": _anchor(n.get("path"), n.get("side"), n.get("start"), n.get("end"), n.get("lost", False)),
-                "text": n.get("text", ""),
-                **_extra(n, "code", "client_id"),
-                "replies": thread(n["id"], answers.get(n["id"], [])),
-                "status": resolved.get(human_id(n["id"]), "open"),
-            }
-        )
+        entry = {
+            "id": human_id(n["id"]),
+            "author": "human",
+            "origin": "human_question",
+            "anchor": _anchor(n.get("path"), n.get("side"), n.get("start"), n.get("end"), n.get("lost", False)),
+            "text": n.get("text", ""),
+            **_extra(n, "code", "client_id"),
+            "replies": thread(n["id"], answers.get(n["id"], [])),
+            "status": resolved.get(human_id(n["id"]), "open"),
+        }
+        # Страница отличает ветку фидбека от вопроса по диффу: у заметки без якоря своего признака нет
+        if n.get("kind"):
+            entry["kind"] = n["kind"]
+        found.append(entry)
     return found

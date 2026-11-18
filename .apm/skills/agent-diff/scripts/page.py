@@ -10,6 +10,7 @@ import sys
 
 import catalog
 import discussions
+import feedback
 import live
 import schema
 from analysis import file_key
@@ -257,6 +258,8 @@ def page_data(path):
     # Правила, по которым агент писал аннотацию, — разобранного снимка, а не живого; человеку — путь с `~`
     data["rules"] = (m.get("rules") or {}).get("display")
     data["titles"] = SECTION_TITLES
+    # Адрес формы фидбека отдаёт сервер: во фронтенде своей копии репозитория и шаблона нет
+    data["feedback"] = feedback.template_url()
     data["version"] = version
     data["replies"] = catalog.read_replies(path)
     questions = live.carry_notes(catalog.read_questions(path), m, cur)

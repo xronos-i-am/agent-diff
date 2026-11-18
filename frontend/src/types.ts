@@ -4,6 +4,9 @@ export type CategoryKey = 'renamed' | 'nocontent' | 'deleted' | 'binary' | 'gene
 
 export type DiscussionStatus = 'open' | 'resolved';
 
+// Вид обращения человека в обсуждении: пока только фидбек владельцу скилла
+export type DiscussionKind = 'feedback';
+
 export type ReplyState = 'sending' | 'late' | 'ok' | 'fail';
 
 export interface AnalysisFile {
@@ -90,6 +93,8 @@ export interface ServerDiscussion {
   client_id?: string;
   state?: ReplyState;
   status?: DiscussionStatus;
+  // Вид обращения человека: «feedback» — претензия или пожелание владельцу скилла
+  kind?: DiscussionKind;
   replies?: DiscussionReply[];
 }
 
@@ -105,6 +110,8 @@ export interface PageData {
   rules?: string | null;
   // Названия разделов обсуждений: их отдаёт сервер, а страница только подставляет
   titles: {general: string; group: string; out: string};
+  // Адрес формы фидбека: кнопка тулбара ведёт на него в сохранённой странице
+  feedback?: string;
   version: number;
   exported?: boolean;
   live?: {doc?: unknown} | null;

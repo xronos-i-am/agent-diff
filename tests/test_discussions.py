@@ -176,6 +176,28 @@ class Discussions(unittest.TestCase):
             (d["id"], d["anchor"]), ("h:2", {"path": None, "side": None, "start": None, "end": None, "lost": False})
         )
 
+    def test_feedback_without_file_becomes_general_discussion_with_kind(self):
+        self.write_jsonl(
+            "feedback.jsonl",
+            [
+                {"id": 1, "kind": "feedback", "text": "кнопка не работает"},
+                {"id": 2, "text": "вот подробности", "thread": 1},
+            ],
+        )
+        (d,), warnings = self.discussions()
+        self.assertEqual(warnings, [])
+        self.assertEqual(
+            (d["id"], d["kind"], d["origin"], d["anchor"], d["text"]),
+            (
+                "h:1",
+                "feedback",
+                "human_question",
+                {"path": None, "side": None, "start": None, "end": None, "lost": False},
+                "кнопка не работает",
+            ),
+        )
+        self.assertEqual(d["replies"], [{"author": "human", "text": "вот подробности", "note": 2}])
+
     def test_human_reply_to_agent_comment_joins_its_discussion(self):
         self.annotate([{"id": "x", "path": "a.py", "side": "new", "line": 2, "text": "о B"}])
         self.write_jsonl("feedback.jsonl", [{"id": 1, "text": "почему?", "thread": "a:x"}])

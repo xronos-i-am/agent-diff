@@ -252,6 +252,14 @@ def read_notes(path):
     return [n for n in _read_jsonl(path, _NOTES) if not n.get("canceled")]
 
 
+def find_note(path, note_id, notes=None):
+    """Фрагмент с номером note_id; notes — уже прочитанные фрагменты. Нет такого — ValueError с подсказкой."""
+    note = next((n for n in (read_notes(path) if notes is None else notes) if n["id"] == note_id), None)
+    if note is None:
+        raise ValueError(f"нет фрагмента #{note_id}; проверьте номер в выводе --next")
+    return note
+
+
 def read_replies(path):
     return _read_jsonl(path, _REPLIES)
 
@@ -332,11 +340,10 @@ def add_question(path, text, anchor=None):
 
 def add_reply(path, note_id, text):
     """Дописывает ответ агента на фрагмент #note_id; фрагмента нет — ValueError."""
-    note = next((n for n in read_notes(path) if n["id"] == note_id), None)
-    if note is None:
-        raise ValueError(f"нет фрагмента #{note_id}; проверьте номер в выводе --next")
-    # Ответ агента, как и реплика человека, возвращает решённое обсуждение в открытые; статус — до записи ответа
-    if not note.get("kind"):
+    note = find_note(path, note_id)
+    # Ответ агента, как и реплика человека, возвращает решённое обсуждение в открытые; статус — до записи ответа.
+    # Ветка фидбека — такое же обсуждение, а просьба о повторном анализе обсуждением не является
+    if note.get("kind") != discussions.REANALYZE:
         set_status(path, discussions.of_note(note), "open")
     _append_jsonl(path, _REPLIES, {"id": note_id, "text": text})
 

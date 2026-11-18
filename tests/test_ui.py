@@ -276,6 +276,105 @@ class PageUiTest(unittest.TestCase):
             page.close()
             self.assertEqual(errors, [])
 
+    def test_feedback_button_drafts_issue_and_export_links_to_form(self):
+        with self.serve() as url:
+            page = self._browser.new_page(viewport={"width": 1280, "height": 800})
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 0}'
+                ),
+            )
+            # Агент не слушает: фрагмент всё равно записывается, а его номер возвращается странице
+            page.route(
+                "**/note",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"id": 1, "delivered": true}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            # Страница прокручена: прыжок к новой ветке видно по возврату к «Общим»
+            page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+            self.assertGreater(page.evaluate("() => window.scrollY"), 0)
+
+            button = page.locator('#barhost [data-a="feedback"]')
+            self.assertEqual(button.count(), 1)
+            self.assertEqual(button.evaluate("el => el.tagName"), "BUTTON")
+            button.click()
+            page.wait_for_selector("#ask", state="visible")
+            self.assertEqual(page.get_attribute("#ask [data-ask-input]", "placeholder"), "Опишите, что случилось")
+            page.fill("#ask [data-ask-input]", "кнопка не работает")
+            page.click('#ask [data-a="send"]')
+
+            branch = page.locator('#general [data-sent-file]:has-text("кнопка не работает")')
+            branch.wait_for()
+            page.wait_for_selector("#panel:not([hidden])")
+            page.wait_for_function(
+                "() => Math.abs(document.getElementById('general').getBoundingClientRect().top) < 150"
+            )
+            current = page.locator("#panel [data-panel-item]", has_text="кнопка не работает")
+            self.assertIn("bg-[var(--sent)]", current.get_attribute("class"))
+            # «Создать issue» — только у ответа агента: до черновика публиковать нечего
+            self.assertEqual(
+                page.locator('#general [data-sent-file] [data-a="to-issue"]').count(),
+                0,
+            )
+
+            with page.expect_download() as dl_info:
+                page.evaluate("() => { delete window.showSaveFilePicker; }")
+                page.click('#barhost [data-a="save-html"]')
+            exported_path = os.path.join(self.tmp, "feedback.html")
+            dl_info.value.save_as(exported_path)
+
+            view_page = self._browser.new_page()
+            view_page.on("pageerror", lambda e: errors.append(str(e)))
+            view_page.goto(f"file://{exported_path}", wait_until="load")
+            view_page.wait_for_selector("#root [data-file-card]")
+            link = view_page.locator('#barhost [data-a="feedback"]')
+            self.assertEqual(link.evaluate("el => el.tagName"), "A")
+            self.assertIn("issues/new?template=feedback.md", link.get_attribute("href"))
+            self.assertEqual(link.get_attribute("target"), "_blank")
+            self.assertEqual(view_page.locator("#ask").count(), 0)
+            view_page.close()
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_feedback_late_shows_link_to_form(self):
+        with self.serve() as url:
+            page = self._browser.new_page(viewport={"width": 1280, "height": 800})
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": false, "delivered": 0}'
+                ),
+            )
+            page.route(
+                "**/note",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"id": 1, "delivered": false}'
+                ),
+            )
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+
+            page.click('#barhost [data-a="feedback"]')
+            page.wait_for_selector("#ask", state="visible")
+            page.fill("#ask [data-ask-input]", "не доходит до агента")
+            page.click('#ask [data-a="send"]')
+
+            toast = page.locator("#toast")
+            toast.wait_for()
+            self.assertIn("Агент не слушает —", toast.text_content())
+            self.assertIn("issues/new?template=feedback.md", toast.text_content())
+            # Ветка всё равно в «Общих»: ссылка на форму и ожидание доставки видны человеку
+            page.wait_for_selector("#panel:not([hidden])")
+            item = page.locator("#panel [data-panel-item]", has_text="не доходит до агента")
+            self.assertIn("⏳", item.text_content())
+            page.close()
+
     def test_edit_and_cancel_stuck_message(self):
         # Две реплики одной ветки, отправленные до появления агента: обе в очереди с ⏳, и человек может исправить
         # или отменить каждую, пока --next её не напечатал, а не только последнюю

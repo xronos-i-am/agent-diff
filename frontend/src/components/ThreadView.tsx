@@ -78,6 +78,8 @@ export interface ThreadActions {
   onCancelNote: (note: number) => void;
   // Публикация ветки комментарием в PR/MR; undefined у разборов не по PR/MR — кнопки нет
   onToReview?: (threadKey: number) => void;
+  // Создание issue из черновика фидбека; undefined — кнопки нет
+  onToIssue?: (threadKey: number) => void;
 }
 
 export type ThreadSliceKind = 'sent' | 'agent' | 'wait' | 'resolved-note';
@@ -137,6 +139,9 @@ export function ThreadItemContent({
   const onToReview = actions.onToReview;
   const showToReview =
     actionable && thread.canReply && thread.start !== null && thread.file >= 0 && onToReview !== undefined;
+  // Фидбек-ветка строк в диффе не имеет: кнопка смотрит на её вид, а не на якорь
+  const onToIssue = actions.onToIssue;
+  const showToIssue = actionable && thread.canReply && thread.kind === 'feedback' && onToIssue !== undefined;
 
   return (
     <>
@@ -170,7 +175,7 @@ export function ThreadItemContent({
           <span class="text-base-content/60">думает…</span>
         </>
       )}
-      {(showReply || showResolve || showToReview || pendingNote !== undefined) && (
+      {(showReply || showResolve || showToReview || showToIssue || pendingNote !== undefined) && (
         <div class="mt-1.5 flex gap-1.5">
           {showReply && (
             <button
@@ -192,6 +197,18 @@ export function ThreadItemContent({
               onClick={() => onToReview(thread.key)}
             >
               В PR/MR
+            </button>
+          )}
+          {showToIssue && (
+            <button
+              type="button"
+              class={THREAD_BTN_CLS}
+              data-a="to-issue"
+              data-thread={thread.key}
+              title="Агент создаст issue из последнего черновика"
+              onClick={() => onToIssue(thread.key)}
+            >
+              Создать issue
             </button>
           )}
           {pendingNote !== undefined && (

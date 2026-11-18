@@ -98,6 +98,16 @@ class SectionTitles(unittest.TestCase):
         self.assertEqual(sorted(data["titles"]), ["general", "group", "out"])
         self.assertTrue(all(data["titles"].values()))
 
+    def test_page_data_points_feedback_button_at_issue_form(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        catalog.write_analysis(d, {"title": "t", "files": []}, "", "")
+        data, _ = page.page_data(d)
+        self.assertEqual(
+            data["feedback"],
+            "https://github.com/xronos-i-am/agent-diff/issues/new?template=feedback.md&labels=feedback",
+        )
+
 
 class AnnotationsShape(unittest.TestCase):
     def setUp(self):

@@ -136,6 +136,8 @@ export interface AskPopoverProps {
   agentOff: string | null;
   // Правка уже отправленного фрагмента: прежний текст в поле, кнопка «Сохранить» и подпись правки
   edit?: {text: string} | null;
+  // Режим фидбека: поле стоит у кнопки тулбара, а не у выделенных строк
+  feedback?: boolean;
   onOpenFromButton: () => void;
   onSend: (text: string) => void;
   onCancel: () => void;
@@ -149,6 +151,7 @@ export function AskPopover({
   reference,
   agentOff,
   edit = null,
+  feedback = false,
   onOpenFromButton,
   onSend,
   onCancel,
@@ -189,7 +192,7 @@ export function AskPopover({
       <div
         id="ask"
         role="dialog"
-        aria-label={edit ? 'Правка сообщения' : 'Комментарий к фрагменту'}
+        aria-label={feedback ? 'Фидбек о скилле' : edit ? 'Правка сообщения' : 'Комментарий к фрагменту'}
         class="card bg-base-100 border border-base-content/20 rounded-lg p-2.5 shadow-xl absolute z-[31] w-[min(560px,calc(100vw-32px))]"
         ref={askRef}
         style={{display: askOpen ? 'block' : 'none'}}
@@ -217,7 +220,15 @@ export function AskPopover({
           ref={taRef}
           data-ask-input="1"
           class="textarea w-full min-h-[70px] text-sm"
-          placeholder={edit ? 'Текст сообщения' : title || code ? 'Комментарий к фрагменту' : 'Ответ'}
+          placeholder={
+            feedback
+              ? 'Опишите, что случилось'
+              : edit
+                ? 'Текст сообщения'
+                : title || code
+                  ? 'Комментарий к фрагменту'
+                  : 'Ответ'
+          }
         />
         <div class="flex gap-2 items-center mt-1.5">
           <button
@@ -227,7 +238,7 @@ export function AskPopover({
             disabled={Boolean(agentOff)}
             onClick={submit}
           >
-            {edit ? 'Сохранить' : 'Отправить агенту'}
+            {feedback ? 'Черновик' : edit ? 'Сохранить' : 'Отправить агенту'}
           </button>
           <button type="button" class="btn btn-sm btn-ghost text-base" data-a="cancel" onClick={onCancel}>
             Отмена

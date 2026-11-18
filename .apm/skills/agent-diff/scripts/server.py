@@ -20,6 +20,7 @@ import urllib.request
 
 import catalog
 import discussions
+import feedback
 import live
 from gitcmd import DATA, ENV, NOTHING, OK, USAGE
 from output import emit
@@ -543,7 +544,7 @@ def last_reply(replies, ids):
 
 def wants_reply(r):
     """Фрагмент с комментарием ждёт ответа агента, а просьба о повторном анализе — нет."""
-    return r.get("kind") != "reanalyze" and r.get("text") is not None
+    return r.get("kind") != discussions.REANALYZE and r.get("text") is not None
 
 
 def prepare_cmd(path):
@@ -613,7 +614,10 @@ def note_block(path, r, records, wait=None):
     # разобранного, а левые всегда на базе разбора
     where += f" · снимок {r['snapshot'][:10]}" if r.get("snapshot") and r.get("side") == "new" else ""
     thread = r.get("thread")
-    if r.get("kind") == "reanalyze":
+    if r.get("kind") == discussions.FEEDBACK:
+        # Обращение к владельцу скилла: у заметки нет ни файла, ни строк — заголовок называет её вид
+        out_ = [f"◆ agent-diff #{r['id']} · фидбек"]
+    elif r.get("kind") == discussions.REANALYZE:
         # Просьба без строк и комментария: агенту хватает её названия и команды разбора
         out_ = [f"◆ agent-diff #{r['id']} · повторный анализ", "  человек просит разобрать рабочее дерево заново"]
         cmd = prepare_cmd(path)
@@ -655,7 +659,11 @@ def note_block(path, r, records, wait=None):
     elif thread:
         # Код ветки агент уже видел в её первом фрагменте: вместо кода — его последний ответ в ветке
         ids = {x["id"] for x in records if x["id"] == thread or x.get("thread") == thread}
-        out_ = [f"◆ agent-diff #{r['id']} · ответ в ветке #{thread} · {r.get('path')} {where}"]
+        if discussions.feedback_root(r, records):
+            # Фидбек-ветка без файла и строк: заголовок называет вид, а не место
+            out_ = [f"◆ agent-diff #{r['id']} · фидбек · ответ в ветке #{thread}"]
+        else:
+            out_ = [f"◆ agent-diff #{r['id']} · ответ в ветке #{thread} · {r.get('path')} {where}"]
         answer = last_reply(catalog.read_replies(path), ids - {r["id"]})
         if answer:
             answer_lines = answer.split("\n")
@@ -685,7 +693,7 @@ def reply_cmd(path, note_id, wait=None):
     return f"{TOOL} --reply {path} {note_id}{wait_arg(wait)}"
 
 
-def fragment(path, r, wait=None):
+def fragment(path, r, records, wait=None):
     """Фрагмент ответа --next: данные строки и команда, которой на неё отвечают."""
     item = {
         "id": r["id"],
@@ -696,7 +704,11 @@ def fragment(path, r, wait=None):
         "code": r.get("code"),
         "comment": r.get("text"),
     }
-    for key in ("kind", "thread", "snapshot"):
+    # Вид обсуждения: у ответа в ветке фидбека своего kind нет, но агент должен видеть, куда он отвечает
+    kind = r.get("kind") or (discussions.FEEDBACK if discussions.feedback_root(r, records) else None)
+    if kind is not None:
+        item["kind"] = kind
+    for key in ("thread", "snapshot"):
         if r.get(key) is not None:
             item[key] = r[key]
     if wants_reply(r):
@@ -736,7 +748,7 @@ def next_notes(path, wait=None):
                 catalog.mark_delivered(path, fresh[-1]["id"])
                 return {
                     "state": STATE_FRAGMENTS,
-                    "fragments": [fragment(path, r, wait) for r in fresh],
+                    "fragments": [fragment(path, r, records, wait) for r in fresh],
                     "display": "\n".join(blocks),
                     "next_cmd": next_cmd(path, wait),
                 }
@@ -793,6 +805,14 @@ def send_reply(path, note_id, text, wait=None):
 
     Ответ на последний полученный фрагмент без ответа ждёт следующих, как next: ответ и ожидание — одна
     команда, и цикл не рвётся оттого, что агент забыл позвать --next."""
+    notes = catalog.read_notes(path)
+    record = catalog.find_note(path, note_id, notes)
+    # Черновик фидбека едет в адрес New issue: слишком длинный не откроется формой, и агент узнаёт об этом
+    # до записи ответа — сокращает и присылает заново
+    if discussions.feedback_root(record, notes):
+        problem = feedback.check(text)
+        if problem:
+            raise ValueError(problem)
     catalog.add_reply(path, note_id, text)
     if not catalog.has_url(path):
         # Тем же началом, что у next: агент узнаёт конец разбора по одной строке

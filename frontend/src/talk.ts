@@ -1,7 +1,15 @@
 // Логика Переписки страницы без DOM: бандлится в page.js, а тесты node импортируют этот модуль напрямую.
 // Источник — список обсуждений страницы (D.discussions, схема в docs/discussions.md): модуль сам добавляет в него
 // свежие фрагменты и ответы агента, и из его списка рисуются и панель, и обсуждения под строками.
-import type {AnalysisFile, DiscussionReply, DiscussionStatus, ReplyState, ServerDiscussion, Side} from './types.ts';
+import type {
+  AnalysisFile,
+  DiscussionKind,
+  DiscussionReply,
+  DiscussionStatus,
+  ReplyState,
+  ServerDiscussion,
+  Side,
+} from './types.ts';
 
 export interface Selection {
   path: string | null;
@@ -32,6 +40,8 @@ export interface SendInput {
   code?: string;
   text: string;
   thread?: string | number | null;
+  // Вид обращения: «feedback» — претензия или пожелание владельцу скилла, а не замечание к диффу
+  kind?: DiscussionKind;
   [extra: string]: unknown;
 }
 
@@ -39,6 +49,7 @@ export interface NotePayload extends Selection {
   text: string;
   thread: string | number | null;
   client_id: string;
+  kind?: DiscussionKind;
 }
 
 export interface SendResult {
@@ -59,6 +70,8 @@ export interface Thread {
   id: string | number | undefined;
   author: 'human' | 'agent';
   origin: string;
+  // Вид обращения человека: «feedback» — претензия или пожелание владельцу скилла
+  kind: DiscussionKind | undefined;
   group: number | null;
   file: number;
   path: string | null;
@@ -136,6 +149,7 @@ interface InternalDiscussion {
   id: string | undefined;
   author: 'human' | 'agent';
   origin: string;
+  kind: DiscussionKind | undefined;
   group: number | null;
   path: string | null;
   side: Side | null;
@@ -224,6 +238,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       id: refOf(disc),
       author: disc.author,
       origin: disc.origin,
+      kind: disc.kind,
       group: disc.group,
       file: fileFor(disc),
       ...selectionOf(disc),
@@ -272,6 +287,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         id: undefined,
         author: 'human',
         origin: 'human_question',
+        kind: note.kind,
         group: null,
         path: note.path,
         side: orNull(note.side),
@@ -295,6 +311,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       thread: note.thread || null,
       client_id,
     };
+    if (note.kind) payload.kind = note.kind;
     return {key, rootKey: disc.key, client_id, payload};
   }
 
@@ -411,6 +428,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
           id: undefined,
           author: inc.author,
           origin: inc.origin,
+          kind: undefined,
           group: null,
           path: null,
           side: null,
@@ -427,6 +445,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         id: inc.id,
         author: inc.author,
         origin: inc.origin,
+        kind: inc.kind,
         group: inc.group ?? null,
         path: orNull(anchor?.path),
         side: orNull(anchor?.side),
@@ -548,6 +567,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         code: disc.code,
         status: disc.status || 'open',
       };
+      if (disc.kind) item.kind = disc.kind;
       if (disc.author === 'agent') return {...item, text: disc.text, replies};
       // У вопроса человека первая реплика — сам вопрос: она идёт в text, а не в replies
       const [first, ...rest] = replies;

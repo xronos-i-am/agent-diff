@@ -101,6 +101,7 @@ test('computeInitialOpen: роль same и механика свёрнуты, я
     old: '1',
     head: '2',
     version: 1,
+    titles: {general: 'Общие', group: 'Группы', out: 'Вне диффа'},
     pairs: [],
     files: [
       {old: 'a.py', new: 'a.py', key: 'k0', category: 'read'},

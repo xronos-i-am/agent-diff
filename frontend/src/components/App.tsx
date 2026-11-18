@@ -814,7 +814,9 @@ export function App({initialData, categories}: AppProps) {
             )}
           </div>
           <div class={`${BOX_CLS} ${SCROLL_MT}`} id="general" hidden={!generalThreads.length}>
-            <h3 class="text-base font-semibold mb-1">Общие ({generalThreads.length})</h3>
+            <h3 class="text-base font-semibold mb-1">
+              {data.titles.general} ({generalThreads.length})
+            </h3>
             {generalThreads.map(t => (
               <ThreadBox key={t.key} thread={t} view={view} actions={threadActions} />
             ))}
@@ -840,7 +842,9 @@ export function App({initialData, categories}: AppProps) {
             <ReadingOrder groups={data.ann.groups} hasMech={unplaced.length > 0} />
           </div>
           <div class={`${BOX_CLS} ${SCROLL_MT}`} id="out" hidden={!outThreads.length}>
-            <h3 class="text-base font-semibold mb-1">Вне диффа ({outThreads.length})</h3>
+            <h3 class="text-base font-semibold mb-1">
+              {data.titles.out} ({outThreads.length})
+            </h3>
             {outThreads.map(t => (
               <div key={t.key}>
                 <div class="text-base-content/60 mt-1 text-sm">{where(t)}</div>

@@ -87,6 +87,18 @@ class Categories(unittest.TestCase):
             mechanics.classify("", [e], "", "", False)
 
 
+class SectionTitles(unittest.TestCase):
+    """Названия разделов обсуждений отдаёт сервер: страница их в коде не держит."""
+
+    def test_page_data_names_every_section(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        catalog.write_analysis(d, {"title": "t", "files": []}, "", "")
+        data, _ = page.page_data(d)
+        self.assertEqual(sorted(data["titles"]), ["general", "group", "out"])
+        self.assertTrue(all(data["titles"].values()))
+
+
 class AnnotationsShape(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()

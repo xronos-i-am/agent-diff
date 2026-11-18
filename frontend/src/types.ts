@@ -103,6 +103,8 @@ export interface PageData {
   review?: {kind: 'pr' | 'mr'; number: number} | null;
   analyzed?: string;
   rules?: string | null;
+  // Названия разделов обсуждений: их отдаёт сервер, а страница только подставляет
+  titles: {general: string; group: string; out: string};
   version: number;
   exported?: boolean;
   live?: {doc?: unknown} | null;

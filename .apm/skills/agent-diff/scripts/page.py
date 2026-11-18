@@ -24,6 +24,8 @@ EMBEDDED = {
         ("PAGE_CSS", "page.css"),
     )
 }
+# Названия разделов обсуждений на странице: их отдаёт сервер, а не держит в коде страница
+SECTION_TITLES = {"general": "Общие", "group": "Группы", "out": "Вне диффа"}
 # Свой профиль — свой процесс Chrome: окно уже запущенного Chrome флаги размера пропускает
 CHROME_PROFILE = os.path.join(
     os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "agent-diff", "chrome"
@@ -253,8 +255,8 @@ def page_data(path):
     data["ann"], data["notes"] = live.carry(ann, catalog.read_notes(path), m, cur)
     data["analyzed"] = m.get("head")
     # Правила, по которым агент писал аннотацию, — разобранного снимка, а не живого; человеку — путь с `~`
-    rules = m.get("rules")
-    data["rules"] = rules.get("display") if isinstance(rules, dict) else rules
+    data["rules"] = (m.get("rules") or {}).get("display")
+    data["titles"] = SECTION_TITLES
     data["version"] = version
     data["replies"] = catalog.read_replies(path)
     questions = live.carry_notes(catalog.read_questions(path), m, cur)

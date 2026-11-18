@@ -30,12 +30,12 @@ export function stat(f: AnalysisFile): string {
 
 export const plural = (n: number): string =>
   n % 10 === 1 && n % 100 !== 11
-    ? 'ответ'
+    ? 'сообщение'
     : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100)
-      ? 'ответа'
-      : 'ответов';
+      ? 'сообщения'
+      : 'сообщений';
 
-// Ссылка на тред для панели: у треда человека — номер корневого фрагмента, у треда агента — его id;
+// Ссылка на тред для панели: у треда человека — номер корневого сообщения, у треда агента — его id;
 // у не дошедшего до сервера треда ссылки нет
 export const threadRef = (t: Pick<Thread, 'id' | 'author'>): string =>
   t.id === undefined ? '' : t.author === 'agent' ? String(t.id) : `#${t.id}`;

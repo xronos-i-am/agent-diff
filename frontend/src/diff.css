@@ -130,10 +130,10 @@ td.d2h-code-side-linenumber[data-fresh] {
 .__ad-cmt-row[data-resolved] td {
   cursor: pointer;
 }
-.__ad-cmt-row[data-resolved]:not([data-resolved-note]) .__ad-cmt-body {
+.__ad-cmt-row[data-resolved]:not([data-resolved-message]) .__ad-cmt-body {
   opacity: 0.6;
 }
-.__ad-cmt-row[data-resolved-note] td {
+.__ad-cmt-row[data-resolved-message] td {
   padding-top: 0;
   padding-bottom: 2px;
   color: color-mix(in oklab, var(--color-base-content) 60%, transparent);

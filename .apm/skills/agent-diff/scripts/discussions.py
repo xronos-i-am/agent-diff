@@ -1,4 +1,4 @@
-"""Треды: комментарии агента из аннотации и фрагменты человека в одной структуре.
+"""Треды: комментарии агента из аннотации и сообщения человека в одной структуре.
 У треда стабильный id, автор, якорь, текст, ответы и статус; разговор ведут страница и Переписка."""
 
 import hashlib
@@ -7,7 +7,7 @@ import json
 # 12 знаков hex — 48 бит: совпадение ключей двух комментариев одного разбора невероятно, а ключ короток
 _HASH_LEN = 12
 
-# Виды фрагментов, которые не замечание к диффу: просьба разобрать заново и обращение владельцу скилла
+# Виды сообщений, которые не замечание к диффу: просьба разобрать заново и обращение владельцу скилла
 REANALYZE = "reanalyze"
 FEEDBACK = "feedback"
 
@@ -22,9 +22,9 @@ def comment_id(c):
     return "~" + hashlib.sha1(key.encode()).hexdigest()[:_HASH_LEN]
 
 
-def human_id(note_id):
-    """id треда человека — номер его корневого фрагмента."""
-    return f"h:{note_id}"
+def human_id(message_id):
+    """id треда человека — номер его корневого сообщения."""
+    return f"h:{message_id}"
 
 
 def question_id(number):
@@ -53,20 +53,20 @@ def is_group(thread):
 
 
 def thread_id(thread):
-    """id треда, которому принадлежит фрагмент с thread: id треда агента или номер корневого
-    фрагмента человека."""
+    """id треда, которому принадлежит сообщение с thread: id треда агента или номер корневого
+    сообщения человека."""
     return thread if isinstance(thread, str) else human_id(thread)
 
 
-def of_note(note):
-    """id треда, в который входит фрагмент note."""
-    return human_id(note["id"]) if note.get("thread") is None else thread_id(note["thread"])
+def of_message(message):
+    """id треда, в который входит сообщение message."""
+    return human_id(message["id"]) if message.get("thread") is None else thread_id(message["thread"])
 
 
-def feedback_root(note, records):
-    """Корневая заметка треда фидбека или None: такой может быть и сама note, и её корень по thread."""
+def feedback_root(message, records):
+    """Корневое сообщение треда фидбека или None: такой может быть и сама message, и её корень по thread."""
     by_id = {n["id"]: n for n in records}
-    cur = note
+    cur = message
     while cur is not None:
         if cur.get("kind") == FEEDBACK:
             return cur
@@ -84,28 +84,28 @@ def _anchor(path, side, start, end, lost):
 
 
 def _extra(n, *names):
-    """Поля фрагмента, которые страница сверяет со своей отправкой, — только заданные."""
+    """Поля сообщения, которые страница сверяет со своей отправкой, — только заданные."""
     return {k: n[k] for k in names if n.get(k) is not None}
 
 
-def collect(ann, files, notes, replies, resolved=None, questions=()):
-    """Треды страницы: ann — аннотация на показанных файлах files, notes — фрагменты на тех же
+def collect(ann, files, messages, replies, resolved=None, questions=()):
+    """Треды страницы: ann — аннотация на показанных файлах files, messages — сообщения на тех же
     файлах, replies — ответы агента из Переписки, resolved — статусы по id треда (catalog.read_resolved),
     questions — вопросы агента человеку (catalog.read_questions) с якорем на показанном снимке."""
     resolved = resolved or {}
     answers = {}
     for r in replies:
         answers.setdefault(r["id"], []).append({"author": "agent", "text": r["text"]})
-    # Фрагмент с thread — ответ человека в треде: номер корневого фрагмента или id треда агента
+    # Сообщение с thread — ответ человека в треде: номер корневого сообщения или id треда агента
     threads = {}
-    for n in notes:
+    for n in messages:
         if n.get("thread") and not n.get("kind"):
             threads.setdefault(n["thread"], []).append(n)
 
     def thread(key, first=()):
         out = list(first)
         for n in threads.get(key, []):
-            out.append({"author": "human", "text": n.get("text", ""), "note": n["id"], **_extra(n, "client_id")})
+            out.append({"author": "human", "text": n.get("text", ""), "message": n["id"], **_extra(n, "client_id")})
             out += answers.get(n["id"], [])
         return out
 
@@ -122,7 +122,7 @@ def collect(ann, files, notes, replies, resolved=None, questions=()):
                 "status": resolved.get("a:summary", "open"),
             }
         )
-    # Описание группы — первая реплика треда под заголовком группы; группа без описания треда не имеет,
+    # Описание группы — первое сообщение треда под заголовком группы; группа без описания треда не имеет,
     # а синтетическая группа страницы («Без группы») — не группа агента
     for gi, g in enumerate(ann.get("groups", [])):
         if not g.get("description") or g.get("placeholder"):
@@ -168,8 +168,8 @@ def collect(ann, files, notes, replies, resolved=None, questions=()):
                 "status": resolved.get(key, "open"),
             }
         )
-    for n in notes:
-        # Просьба о повторном анализе — не тред, а фрагмент с thread — ответ в чужом треде
+    for n in messages:
+        # Просьба о повторном анализе — не тред, а сообщение с thread — ответ в чужом треде
         if n.get("kind") == REANALYZE or n.get("thread"):
             continue
         entry = {
@@ -182,7 +182,7 @@ def collect(ann, files, notes, replies, resolved=None, questions=()):
             "replies": thread(n["id"], answers.get(n["id"], [])),
             "status": resolved.get(human_id(n["id"]), "open"),
         }
-        # Страница отличает тред фидбека от вопроса по диффу: у заметки без якоря своего признака нет
+        # Страница отличает тред фидбека от вопроса по диффу: у сообщения без якоря своего признака нет
         if n.get("kind"):
             entry["kind"] = n["kind"]
         found.append(entry)

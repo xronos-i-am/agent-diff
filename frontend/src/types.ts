@@ -76,7 +76,7 @@ export interface Anchor {
 export interface DiscussionReply {
   author: 'human' | 'agent';
   text: string;
-  note?: number;
+  message?: number;
   client_id?: string;
   state?: ReplyState;
 }

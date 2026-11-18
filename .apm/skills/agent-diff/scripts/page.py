@@ -242,7 +242,7 @@ def limit_generated(data):
 
 
 def page_data(path):
-    """Данные страницы: карта, аннотация и переписка — фрагменты человека и ответы агента на них.
+    """Данные страницы: карта, аннотация и переписка — сообщения человека и ответы агента на них.
 
     Рабочее дерево правили после разбора — карта и строки нового снимка."""
     version = catalog.data_version(path)
@@ -253,7 +253,7 @@ def page_data(path):
     cur = live.load(path, m.get("head"))
     data = cur or m
     # Переписка живёт в файлах каталога, а не на странице: после перезагрузки она снова на своих строках
-    data["ann"], data["notes"] = live.carry(ann, catalog.read_notes(path), m, cur)
+    data["ann"], data["messages"] = live.carry(ann, catalog.read_messages(path), m, cur)
     data["analyzed"] = m.get("head")
     # Правила, по которым агент писал аннотацию, — разобранного снимка, а не живого; человеку — путь с `~`
     data["rules"] = (m.get("rules") or {}).get("display")
@@ -262,9 +262,9 @@ def page_data(path):
     data["feedback"] = feedback.template_url()
     data["version"] = version
     data["replies"] = catalog.read_replies(path)
-    questions = live.carry_notes(catalog.read_questions(path), m, cur)
+    questions = live.carry_messages(catalog.read_questions(path), m, cur)
     data["discussions"] = discussions.collect(
-        data["ann"], data["files"], data["notes"], data["replies"], catalog.read_resolved(path), questions
+        data["ann"], data["files"], data["messages"], data["replies"], catalog.read_resolved(path), questions
     )
     data["delivered"] = catalog.read_delivered(path)
     limit_generated(data)

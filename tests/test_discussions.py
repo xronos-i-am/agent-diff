@@ -1,4 +1,4 @@
-"""Треды: комментарии агента и фрагменты человека в одной структуре данных страницы."""
+"""Треды: комментарии агента и сообщения человека в одной структуре данных страницы."""
 
 import json
 import os
@@ -99,7 +99,7 @@ class Discussions(unittest.TestCase):
                     "code": "B\nC",
                     "replies": [
                         {"author": "agent", "text": "по задаче"},
-                        {"author": "human", "text": "а тесты?", "note": 2},
+                        {"author": "human", "text": "а тесты?", "message": 2},
                         {"author": "agent", "text": "есть"},
                     ],
                     "status": "open",
@@ -196,7 +196,7 @@ class Discussions(unittest.TestCase):
                 "кнопка не работает",
             ),
         )
-        self.assertEqual(d["replies"], [{"author": "human", "text": "вот подробности", "note": 2}])
+        self.assertEqual(d["replies"], [{"author": "human", "text": "вот подробности", "message": 2}])
 
     def test_human_reply_to_agent_comment_joins_its_discussion(self):
         self.annotate([{"id": "x", "path": "a.py", "side": "new", "line": 2, "text": "о B"}])
@@ -204,7 +204,8 @@ class Discussions(unittest.TestCase):
         self.write_jsonl("replies.jsonl", [{"id": 1, "text": "по задаче"}])
         (d,), _ = self.discussions()
         self.assertEqual(
-            d["replies"], [{"author": "human", "text": "почему?", "note": 1}, {"author": "agent", "text": "по задаче"}]
+            d["replies"],
+            [{"author": "human", "text": "почему?", "message": 1}, {"author": "agent", "text": "по задаче"}],
         )
 
     def test_identical_old_comments_get_distinct_ids_without_warnings(self):
@@ -298,7 +299,7 @@ class Discussions(unittest.TestCase):
         self.assertEqual(d["status"], "resolved")
         self.assertEqual(
             d["replies"],
-            [{"author": "human", "text": "почему?", "note": 1}, {"author": "agent", "text": "так надо"}],
+            [{"author": "human", "text": "почему?", "message": 1}, {"author": "agent", "text": "так надо"}],
         )
 
     def test_synthetic_group_is_not_a_discussion(self):
@@ -319,7 +320,7 @@ class Discussions(unittest.TestCase):
         self.assertEqual(d["status"], "resolved")
         self.assertEqual(
             d["replies"],
-            [{"author": "human", "text": "поясни", "note": 1}, {"author": "agent", "text": "вот так"}],
+            [{"author": "human", "text": "поясни", "message": 1}, {"author": "agent", "text": "вот так"}],
         )
 
 

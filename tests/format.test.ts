@@ -40,13 +40,13 @@ test('stat: собирает счётчики, переносы, статус н
   assert.equal(stat({old: null, new: 'a', status: 'A', add: 5}), '+5 −0 · новый');
 });
 
-test('plural: склоняет слово «ответ»', () => {
-  assert.equal(plural(1), 'ответ');
-  assert.equal(plural(2), 'ответа');
-  assert.equal(plural(5), 'ответов');
-  assert.equal(plural(11), 'ответов');
-  assert.equal(plural(21), 'ответ');
-  assert.equal(plural(24), 'ответа');
+test('plural: склоняет слово «сообщение»', () => {
+  assert.equal(plural(1), 'сообщение');
+  assert.equal(plural(2), 'сообщения');
+  assert.equal(plural(5), 'сообщений');
+  assert.equal(plural(11), 'сообщений');
+  assert.equal(plural(21), 'сообщение');
+  assert.equal(plural(24), 'сообщения');
 });
 
 test('lineLabel и where: форматируют адресацию комментария', () => {
@@ -60,7 +60,7 @@ test('lineLabel и where: форматируют адресацию коммен
   assert.equal(where({path: 'a.py', side: 'new', start: 4, end: 7}), 'a.py new:4–7');
 });
 
-test('threadRef: у треда человека — номер корневого фрагмента, у треда агента — его id', () => {
+test('threadRef: у треда человека — номер корневого сообщения, у треда агента — его id', () => {
   assert.equal(threadRef({id: 7, author: 'human'}), '#7');
   assert.equal(threadRef({id: 'a:summary', author: 'agent'}), 'a:summary');
   assert.equal(threadRef({id: 'q:1', author: 'agent'}), 'q:1');

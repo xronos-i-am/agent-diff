@@ -79,7 +79,7 @@ function PanelThreadItem({
 }) {
   const meta = [
     thread.replies
-      ? `↳ ${thread.replies} ${plural(thread.replies)} · последний ${thread.last === 'agent' ? '🤖' : '👤'}`
+      ? `↳ ${thread.replies} ${plural(thread.replies)} · последнее ${thread.last === 'agent' ? '🤖' : '👤'}`
       : '',
     thread.lost ? '⚠ строка изменилась' : '',
   ]

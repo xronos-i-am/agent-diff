@@ -237,9 +237,9 @@ class PageUiTest(unittest.TestCase):
             page.fill("#ask [data-ask-input]", "Уточнение")
             page.click('#ask [data-a="send"]')
             page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-a="resolve"]').first.click()
-            page.wait_for_selector(f"{app_sel} [data-cmt-row]:not([data-ghost])[data-resolved-note]")
-            page.locator(f"{app_sel} [data-cmt-row]:not([data-ghost])[data-resolved-note]").first.click()
-            page.wait_for_function("(sel) => !document.querySelector(sel + ' [data-resolved-note]')", arg=app_sel)
+            page.wait_for_selector(f"{app_sel} [data-cmt-row]:not([data-ghost])[data-resolved-message]")
+            page.locator(f"{app_sel} [data-cmt-row]:not([data-ghost])[data-resolved-message]").first.click()
+            page.wait_for_function("(sel) => !document.querySelector(sel + ' [data-resolved-message]')", arg=app_sel)
 
             # Кнопка "Свернуть всё" и rebuild с сохранением data-drawn
             page.click('#barhost [data-a="close"]')
@@ -291,9 +291,9 @@ class PageUiTest(unittest.TestCase):
                     status=200, content_type="application/json", body='{"listening": true, "delivered": 0}'
                 ),
             )
-            # Агент не слушает: фрагмент всё равно записывается, а его номер возвращается странице
+            # Агент не слушает: сообщение всё равно записывается, а его номер возвращается странице
             page.route(
-                "**/note",
+                "**/message",
                 lambda route: route.fulfill(
                     status=200, content_type="application/json", body='{"id": 1, "delivered": true}'
                 ),
@@ -323,7 +323,7 @@ class PageUiTest(unittest.TestCase):
             )
             current = page.locator("#panel [data-panel-item]", has_text="кнопка не работает")
             self.assertIn("bg-[var(--sent)]", current.get_attribute("class"))
-            # У треда человека номер — номер его корневого фрагмента, как в блоках ◆ agent-diff #N
+            # У треда человека номер — номер его корневого сообщения, как в блоках ◆ agent-diff #N
             self.assertEqual(current.locator("[data-thread-num]").text_content(), "#1")
             # «Создать issue» — только у ответа агента: до черновика публиковать нечего
             self.assertEqual(
@@ -360,7 +360,7 @@ class PageUiTest(unittest.TestCase):
                 ),
             )
             page.route(
-                "**/note",
+                "**/message",
                 lambda route: route.fulfill(
                     status=200, content_type="application/json", body='{"id": 1, "delivered": false}'
                 ),
@@ -384,12 +384,12 @@ class PageUiTest(unittest.TestCase):
             page.close()
 
     def test_edit_and_cancel_stuck_message(self):
-        # Две реплики одного треда, отправленные до появления агента: обе в очереди с ⏳, и человек может исправить
+        # Два сообщения одного треда, отправленные до появления агента: обе в очереди с ⏳, и человек может исправить
         # или отменить каждую, пока --next её не напечатал, а не только последнюю
         with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:
             f.writelines(
-                json.dumps(note, ensure_ascii=False) + "\n"
-                for note in (
+                json.dumps(message, ensure_ascii=False) + "\n"
+                for message in (
                     {"id": 1, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "первый вопрос"},
                     {
                         "id": 2,
@@ -418,11 +418,11 @@ class PageUiTest(unittest.TestCase):
             second = rows.filter(has_text="второй вопрос")
             first.wait_for()
             second.wait_for()
-            self.assertEqual(first.locator('[data-a="edit-note"]').count(), 1)
-            self.assertEqual(second.locator('[data-a="edit-note"]').count(), 1)
-            self.assertEqual(second.locator('[data-a="cancel-note"]').count(), 1)
+            self.assertEqual(first.locator('[data-a="edit-message"]').count(), 1)
+            self.assertEqual(second.locator('[data-a="edit-message"]').count(), 1)
+            self.assertEqual(second.locator('[data-a="cancel-message"]').count(), 1)
 
-            first.locator('[data-a="edit-note"]').click()
+            first.locator('[data-a="edit-message"]').click()
             self.assertEqual(page.input_value("#ask [data-ask-input]"), "первый вопрос")
             page.fill("#ask [data-ask-input]", "исправленный вопрос")
             page.click('#ask [data-a="send"]')
@@ -431,13 +431,13 @@ class PageUiTest(unittest.TestCase):
                 record = json.loads(f.readline())
             self.assertEqual([record["id"], record["text"]], [1, "исправленный вопрос"])
 
-            # Отмена второй реплики оставляет тред с первой: у него по-прежнему есть кнопки
-            second.locator('[data-a="cancel-note"]').click()
+            # Отмена второго сообщения оставляет тред с первой: у него по-прежнему есть кнопки
+            second.locator('[data-a="cancel-message"]').click()
             page.wait_for_function(
                 "() => ![...document.querySelectorAll('[data-cmt-row]:not([data-ghost])')]"
                 ".some(el => el.textContent.includes('второй вопрос'))"
             )
-            rows.filter(has_text="исправленный вопрос").locator('[data-a="cancel-note"]').click()
+            rows.filter(has_text="исправленный вопрос").locator('[data-a="cancel-message"]').click()
             page.wait_for_function(
                 "() => ![...document.querySelectorAll('[data-cmt-row]:not([data-ghost])')]"
                 ".some(el => el.textContent.includes('исправленный вопрос'))"

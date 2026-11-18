@@ -134,7 +134,7 @@ export interface AskPopoverProps {
   code: string;
   reference: ReferenceElement | null;
   agentOff: string | null;
-  // Правка уже отправленного фрагмента: прежний текст в поле, кнопка «Сохранить» и подпись правки
+  // Правка уже отправленного сообщения: прежний текст в поле, кнопка «Сохранить» и подпись правки
   edit?: {text: string} | null;
   // Режим фидбека: поле стоит у кнопки тулбара, а не у выделенных строк
   feedback?: boolean;
@@ -192,7 +192,7 @@ export function AskPopover({
       <div
         id="ask"
         role="dialog"
-        aria-label={feedback ? 'Фидбек о скилле' : edit ? 'Правка сообщения' : 'Комментарий к фрагменту'}
+        aria-label={feedback ? 'Фидбек о скилле' : edit ? 'Правка сообщения' : 'Новое сообщение'}
         class="card bg-base-100 border border-base-content/20 rounded-lg p-2.5 shadow-xl absolute z-[31] w-[min(560px,calc(100vw-32px))]"
         ref={askRef}
         style={{display: askOpen ? 'block' : 'none'}}
@@ -220,15 +220,7 @@ export function AskPopover({
           ref={taRef}
           data-ask-input="1"
           class="textarea w-full min-h-[70px] text-sm"
-          placeholder={
-            feedback
-              ? 'Опишите, что случилось'
-              : edit
-                ? 'Текст сообщения'
-                : title || code
-                  ? 'Комментарий к фрагменту'
-                  : 'Ответ'
-          }
+          placeholder={feedback ? 'Опишите, что случилось' : 'Текст сообщения'}
         />
         <div class="flex gap-2 items-center mt-1.5">
           <button

@@ -1,6 +1,6 @@
 """Правки рабочего дерева после разбора: сервер страницы снимает рабочее дерево заново и показывает
 новый дифф без нового анализа. Строки, изменённые с разобранного снимка, страница помечает серыми
-номерами, а комментарии агента и фрагменты человека переезжают на свои строки нового снимка."""
+номерами, а комментарии агента и сообщения человека переезжают на свои строки нового снимка."""
 
 import catalog
 import onto
@@ -40,21 +40,22 @@ def refresh(path):
     return True
 
 
-def carry_notes(notes, m, cur):
-    """Записи с местом на снимке (фрагменты человека, вопросы агента) на показанном снимке: у каждой
+def carry_messages(messages, m, cur):
+    """Записи с местом на снимке (сообщения человека, вопросы агента) на показанном снимке: у каждой
     снимок свой, и дельта у него своя. Снимка уже нет в репозитории — пути и строки остаются как есть."""
     cfg = m.get("live")
     if not cfg:
-        return notes
+        return messages
     head = (cur or m)["head"]
     return [
-        onto.note(n, delta(cfg["root"], n["snapshot"], head, cfg["renames"])) if n.get("snapshot") else n for n in notes
+        onto.message(n, delta(cfg["root"], n["snapshot"], head, cfg["renames"])) if n.get("snapshot") else n
+        for n in messages
     ]
 
 
-def carry(ann, notes, m, cur):
-    """Аннотация и фрагменты разбора m на показанном снимке: cur — живые данные из load или None."""
+def carry(ann, messages, m, cur):
+    """Аннотация и сообщения разбора m на показанном снимке: cur — живые данные из load или None."""
     cfg = m.get("live")
     if cfg and cur:
         ann = onto.annotation(ann, m["files"], cur["files"], delta(cfg["root"], m["head"], cur["head"], cfg["renames"]))
-    return ann, carry_notes(notes, m, cur)
+    return ann, carry_messages(messages, m, cur)

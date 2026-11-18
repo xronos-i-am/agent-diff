@@ -39,19 +39,19 @@ git remote set-head origin <ветка>.
                                 данные страницы и дифф с номерами строк для агента; без DIR —
                                 в каталоге, который скрипт выбирает по цели
   agent-diff --render DIR       проверка аннотации DIR/annotations.json: нарушения — строками в stderr, код 1; файлов не пишет
-  agent-diff --serve DIR        та же страница с сервера: выделенный фрагмент уходит агенту;
+  agent-diff --serve DIR        та же страница с сервера: выделенное сообщение уходит агенту;
                                 сервер уходит в фон, когда слушает порт, и гаснет сам, когда
                                 страница закрыта; --foreground — без фона
   agent-diff --stop DIR         остановить сервер страницы из DIR
   agent-diff --open DIR         снова открыть окно страницы --serve, а погасший сервер запустить заново
-  agent-diff --next DIR         ждать фрагменты со страницы, которые агент ещё не получил, и вывести
+  agent-diff --next DIR         ждать сообщения со страницы, которые агент ещё не получил, и вывести
                                 их одной пачкой; без них выходит по своему таймауту или вслед за сервером
   agent-diff --next DIR --wait S
-                                то же, но без фрагментов выходит через S секунд; --reply с --wait
+                                то же, но без сообщений выходит через S секунд; --reply с --wait
                                 ждёт следующих столько же
-  agent-diff --reply DIR N      ответ агента из stdin на фрагмент #N: страница показывает его сама;
+  agent-diff --reply DIR N      ответ агента из stdin на сообщение #N: страница показывает его сама;
                                 ответ, после которого полученных без ответа нет, дальше ждёт, как --next.
-                                Ответ и ожидание — один JSON: replied, display, state, fragments, next_cmd
+                                Ответ и ожидание — один JSON: replied, display, state, messages, next_cmd
   agent-diff --ask DIR [ТЕКСТ] [--path ФАЙЛ [--side old|new] [--line N]]
                                 вопрос агента человеку на странице; текст — из аргумента или stdin;
                                 без --path вопрос общий, с --path — к файлу, с --line — к строке диффа;
@@ -94,7 +94,7 @@ from output import emit
 from page import violations
 from prepare import prepare
 from resolve import at_head, doc_specs, resolve, resolve_doc, short_target
-from server import NEXT_WAIT, next_notes, open_page, send_reply, serve, start, stop
+from server import NEXT_WAIT, next_messages, open_page, send_reply, serve, start, stop
 
 
 def die(msg, code):
@@ -148,7 +148,7 @@ def main():
         metavar="DIR",
         help="проверить аннотацию из DIR: страница собирается в памяти, нарушения — в stderr, код 1",
     )
-    p.add_argument("--serve", metavar="DIR", help="отдавать страницу из DIR и принимать фрагменты для агента")
+    p.add_argument("--serve", metavar="DIR", help="отдавать страницу из DIR и принимать сообщения для агента")
     p.add_argument("--foreground", action="store_true", help="--serve без фона: отдавать страницу из этого процесса")
     # Канал готовности от фонового --serve к запустившему его: человеку не нужен
     p.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
@@ -162,13 +162,13 @@ def main():
     )
     p.add_argument("--open", metavar="DIR", help="снова открыть окно страницы, которую отдаёт --serve из DIR")
     p.add_argument(
-        "--next", metavar="DIR", help="ждать фрагменты из DIR, которые агент ещё не получил, и напечатать их"
+        "--next", metavar="DIR", help="ждать сообщения из DIR, которые агент ещё не получил, и напечатать их"
     )
     p.add_argument(
         "--reply",
         nargs=2,
         metavar=("DIR", "N"),
-        help="показать на странице ответ из stdin на фрагмент #N; последний ответ дальше ждёт, как --next",
+        help="показать на странице ответ из stdin на сообщение #N; последний ответ дальше ждёт, как --next",
     )
     p.add_argument(
         "--ask",
@@ -184,7 +184,7 @@ def main():
         "--wait",
         type=int,
         metavar="S",
-        help=f"сколько секунд --next и --reply ждут фрагментов, прежде чем выйти пустыми (по умолчанию {NEXT_WAIT})",
+        help=f"сколько секунд --next и --reply ждут сообщений, прежде чем выйти пустыми (по умолчанию {NEXT_WAIT})",
     )
     p.add_argument("--no-open", action="store_true", help="не открывать страницу в браузере")
     args = p.parse_args()
@@ -256,13 +256,13 @@ def main():
                 emit(payload)
             sys.exit(code)
         if args.next:
-            emit(next_notes(os.path.abspath(args.next), args.wait))
+            emit(next_messages(os.path.abspath(args.next), args.wait))
             return
         if args.reply:
             text = sys.stdin.read().strip()
             if not args.reply[1].isdigit() or not text:
                 die(
-                    "нужны номер фрагмента и текст ответа в stdin; передайте положительное число и текст в stdin", USAGE
+                    "нужны номер сообщения и текст ответа в stdin; передайте положительное число и текст в stdin", USAGE
                 )
             emit(send_reply(os.path.abspath(args.reply[0]), int(args.reply[1]), text, args.wait))
             return

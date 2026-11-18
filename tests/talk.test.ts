@@ -1,4 +1,4 @@
-// Логика Переписки страницы: состояния фрагментов, треды, ответы раньше номера,
+// Логика Переписки страницы: состояния сообщений, треды, ответы раньше номера,
 // выход из диффа, переименование и гонка отправки со свежим снимком.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
@@ -53,12 +53,12 @@ test('переходы состояний: sending → late → ok и sending �
   ]);
 });
 
-test('правка и отмена фрагмента, которого агент ещё не получил', () => {
+test('правка и отмена сообщения, которое агент ещё не получил', () => {
   const talk = createTalk({files: FILES});
   const asked = talk.send({path: 'a.py', side: 'new', start: 1, end: 1, code: 'x', text: 'вопос'});
   talk.sent(asked.key, {id: 1, delivered: false});
 
-  // Ещё не полученный фрагмент человек правит и отменяет сам
+  // Ещё не полученное сообщение человек правит и отменяет сам
   assert.equal(talk.pendingText(1), 'вопос');
   assert.equal(talk.edit(1, 'вопрос'), asked.rootKey);
   assert.equal(talk.pendingText(1), 'вопрос');
@@ -67,7 +67,7 @@ test('правка и отмена фрагмента, которого аген
   ]);
   assert.equal(talk.thread(asked.rootKey)?.text, 'вопрос');
 
-  // Полученный фрагмент меняет уже агент: правка и отмена не проходят
+  // Полученное сообщение меняет уже агент: правка и отмена не проходят
   talk.deliver(1);
   assert.equal(talk.pendingText(1), null);
   assert.equal(talk.edit(1, 'поздно'), null);
@@ -75,7 +75,7 @@ test('правка и отмена фрагмента, которого аген
   const kept = talk.thread(asked.rootKey)?.items[0];
   assert.equal(kept?.type === 'sent' ? kept.text : null, 'вопрос');
 
-  // Тред человека без реплик после отмены исчезает целиком
+  // Тред человека без сообщений после отмены исчезает целиком
   const second = talk.send({path: 'a.py', side: 'new', start: 2, end: 2, code: 'y', text: 'вторая'});
   talk.sent(second.key, {id: 2, delivered: false});
   assert.equal(talk.cancel(2), second.rootKey);
@@ -83,7 +83,7 @@ test('правка и отмена фрагмента, которого аген
   assert.equal(talk.counts().total, 1);
 });
 
-test('правка и отмена реплики в треде агента оставляют его слово', () => {
+test('правка и отмена сообщения в треде агента оставляют его слово', () => {
   const talk = createTalk({
     files: FILES,
     delivered: 0,
@@ -108,11 +108,11 @@ test('правка и отмена реплики в треде агента о�
   assert.deepEqual(talk.snapshot()[0].replies, []);
 });
 
-test('тред и ответ агента раньше номера фрагмента', () => {
+test('тред и ответ агента раньше номера сообщения', () => {
   const talk = createTalk({files: FILES});
   const root = talk.send({path: 'a.py', side: 'new', start: 3, end: 3, code: 'x', text: 'первый'});
 
-  // Long-poll events принёс ответ агента раньше, чем вернулся POST note с номером фрагмента
+  // Long-poll events принёс ответ агента раньше, чем вернулся POST message с номером сообщения
   assert.equal(talk.reply({id: 1, text: 'ответ 1'}, 1), null);
   assert.equal(talk.cursor(), 1);
 
@@ -177,7 +177,7 @@ const agent = (
   ...extra,
 });
 
-test('начальная загрузка, фрагменты вне диффа и смена пути при переносе на новый снимок', () => {
+test('начальная загрузка, сообщения вне диффа и смена пути при переносе на новый снимок', () => {
   const talk = createTalk({
     files: [{old: 'a.py', new: 'a.py'}],
     delivered: 1,
@@ -242,11 +242,11 @@ test('начальная загрузка, фрагменты вне диффа 
   assert.equal(moved?.line, 12);
 });
 
-test('гонка с новым снимком: фрагмент без id узнаётся по client_id и не дублируется', () => {
+test('гонка с новым снимком: сообщение без id узнаётся по client_id и не дублируется', () => {
   const talk = createTalk({files: [{old: 'a.py', new: 'a.py'}]});
   const sent1 = talk.send({path: 'a.py', side: 'new', start: 5, end: 5, code: 'x = 1', text: 'почему?'});
 
-  // Пока POST note ждёт доставки (до 10 с), сервер записал фрагмент в feedback.jsonl и прислал новый снимок
+  // Пока POST message ждёт доставки (до 10 с), сервер записал сообщение в feedback.jsonl и прислал новый снимок
   talk.place({
     files: [{old: 'a.py', new: 'a.py'}],
     delivered: 0,
@@ -262,7 +262,7 @@ test('гонка с новым снимком: фрагмент без id узн
   assert.equal(mine?.line, 8);
   assert.equal(mine?.start, 8);
 
-  // Когда POST note возвращается, тот же фрагмент переходит в ok без дубля
+  // Когда POST message возвращается, то же сообщение переходит в ok без дубля
   assert.equal(talk.sent(sent1.key, {id: 2, delivered: true}), sent1.rootKey);
   assert.equal(talk.fileThreads(0).length, 2);
   assert.equal(talk.thread(sent1.rootKey)?.id, 2);
@@ -277,7 +277,7 @@ test('комментарий агента и ответ человека в од
     discussions: [
       agent('x', 'a.py', 3, 'сменилось значение', {
         replies: [
-          {author: 'human', text: 'почему?', note: 1},
+          {author: 'human', text: 'почему?', message: 1},
           {author: 'agent', text: 'по задаче'},
         ],
       }),
@@ -328,7 +328,7 @@ test('панель: порядок групп и тредов, ⏳ и ✗, сч�
       human(3, 'a.py', 7, 8, 'вопрос', {
         replies: [
           {author: 'agent', text: 'ответ'},
-          {author: 'human', text: 'ещё', note: 4},
+          {author: 'human', text: 'ещё', message: 4},
         ],
       }),
     ],
@@ -414,7 +414,7 @@ test('setStatus меняет статус по id; треду без id стат
   assert.equal(talk.setStatus(999, 'resolved'), null);
 });
 
-test('новая реплика человека и ответ агента снова открывают решённый тред', () => {
+test('новое сообщение человека и ответ агента снова открывают решённый тред', () => {
   const talk = createTalk({
     files: FILES,
     discussions: [
@@ -500,7 +500,7 @@ test('тред, отправленный со страницы, до ответ�
   assert.equal(threadRef(talk.thread(rootKey) ?? t), '#5');
 });
 
-test('ответ на комментарий агента без реплик встаёт тредом под него', () => {
+test('ответ на комментарий агента без сообщений встаёт тредом под него', () => {
   const talk = createTalk({
     files: FILES,
     discussions: [agent('x', 'a.py', 3, 'сменилось'), agent('g', null, null, 'общее')],
@@ -542,7 +542,7 @@ test('вопрос агента: общий, ждёт ответа челове�
     ['agent', 'agent_question', 'q:1', 'q:1', true, true],
   );
   assert.deepEqual(talk.counts(), {total: 1, waiting: 1});
-  // Ответ человека уходит фрагментом с thread «q:1» и без корневого номера
+  // Ответ человека уходит сообщением с thread «q:1» и без корневого номера
   const {payload} = talk.send({path: null, text: 'да', thread: q.id});
   assert.equal(payload.thread, 'q:1');
   assert.equal(talk.general().length, 1);
@@ -554,7 +554,7 @@ test('вопрос агента: после ответа человека ждё
     delivered: 1,
     discussions: [
       question(1, 'раз?', {
-        replies: [{author: 'human', text: 'да', note: 1}],
+        replies: [{author: 'human', text: 'да', message: 1}],
       }),
     ],
   });
@@ -565,7 +565,7 @@ test('вопрос агента: после ответа человека ждё
     discussions: [
       question(1, 'раз?', {
         replies: [
-          {author: 'human', text: 'да', note: 1},
+          {author: 'human', text: 'да', message: 1},
           {author: 'agent', text: 'понял, а ещё?'},
         ],
       }),
@@ -603,7 +603,7 @@ test('snapshot отдаёт треды, из которых createTalk восс�
     discussions: [
       agent('main-port', 'a.py', 5, 'порт сменился', {
         replies: [
-          {author: 'human', text: 'почему?', note: 1},
+          {author: 'human', text: 'почему?', message: 1},
           {author: 'agent', text: 'так надо'},
         ],
       }),
@@ -786,7 +786,7 @@ test('фидбек без выделения встаёт в «Общие» и �
 });
 
 test('kind фидбека переживает place и snapshot, а ответ агента открывает тред', () => {
-  const note: ServerDiscussion = {
+  const message: ServerDiscussion = {
     id: 'h:1',
     author: 'human',
     origin: 'human_question',
@@ -796,7 +796,7 @@ test('kind фидбека переживает place и snapshot, а ответ 
     status: 'resolved',
     replies: [{author: 'agent', text: '### Что делали\nнажал кнопку'}],
   };
-  const talk = createTalk({files: FILES, discussions: [note]});
+  const talk = createTalk({files: FILES, discussions: [message]});
   const [t] = talk.general();
   assert.equal(t.kind, 'feedback');
   assert.deepEqual(talk.snapshot()[0].kind, 'feedback');

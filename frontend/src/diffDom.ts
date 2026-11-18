@@ -43,7 +43,7 @@ function below(tr: Element): Element {
 interface RowOptions {
   kind: ThreadSliceKind | 'mv-link';
   resolved?: boolean;
-  resolvedNote?: boolean;
+  resolvedMessage?: boolean;
 }
 
 // Строка под строкой диффа; невидимая копия на другой стороне держит строки обеих таблиц на одной высоте
@@ -60,7 +60,7 @@ function addRow(
     r.dataset.cmtRow = '1';
     r.dataset.cmtKind = opts.kind;
     if (opts.resolved) r.dataset.resolved = '1';
-    if (opts.resolvedNote) r.dataset.resolvedNote = '1';
+    if (opts.resolvedMessage) r.dataset.resolvedMessage = '1';
     if (isMvLink) r.dataset.mvLink = '1';
     if (ghost) r.dataset.ghost = '1';
     const td = document.createElement('td');
@@ -95,7 +95,7 @@ function drawThreadRows(t: Thread, tr: Element, other: Element, view: boolean, a
     const [realRow, ghostRow] = addRow(tr, other, {
       kind: slice.kind,
       resolved: slice.resolved,
-      resolvedNote: slice.resolvedNote !== undefined,
+      resolvedMessage: slice.resolvedMessage !== undefined,
     });
     realRow.dataset.sent = String(t.key);
     ghostRow.dataset.sent = String(t.key);

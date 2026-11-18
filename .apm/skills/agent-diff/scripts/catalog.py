@@ -17,7 +17,7 @@ _LIVE = "live.json"
 _ANNOTATIONS = "annotations.json"
 _READ_DIFF = "read.diff"
 _OTHER_DIFF = "other.diff"
-_NOTES = "feedback.jsonl"
+_MESSAGES = "feedback.jsonl"
 _REPLIES = "replies.jsonl"
 # Вопросы агента человеку: их пишет --ask, а страница и --next читают через catalog
 _QUESTIONS = "questions.jsonl"
@@ -34,10 +34,10 @@ _LOG = "server.log"
 _SERVER_LOCK = "server.lock"
 _SERVER_STOP = "server.stop"
 
-_NOTE_FIELDS = ("kind", "path", "side", "start", "end", "code", "text", "thread", "snapshot", "client_id")
+_MESSAGE_FIELDS = ("kind", "path", "side", "start", "end", "code", "text", "thread", "snapshot", "client_id")
 
-# Номер фрагмента — следующая строка файла: потоки сервера берут его по одному
-_notes_lock = threading.Lock()
+# Номер сообщения — следующая строка файла: потоки сервера берут его по одному
+_messages_lock = threading.Lock()
 # Статус меняют потоки сервера и --reply агента: поток — этим замком, процесс — flock на resolved.lock
 _resolved_lock = threading.Lock()
 
@@ -67,8 +67,8 @@ def other_diff_file(path):
     return _file(path, _OTHER_DIFF)
 
 
-def notes_file(path):
-    return _file(path, _NOTES)
+def messages_file(path):
+    return _file(path, _MESSAGES)
 
 
 def replies_file(path):
@@ -247,76 +247,76 @@ def _append_jsonl(path, name, record):
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-def read_notes(path):
-    """Фрагменты по порядку, кроме отменённых человеком до получения агентом: их не видит никто."""
-    return [n for n in _read_jsonl(path, _NOTES) if not n.get("canceled")]
+def read_messages(path):
+    """Сообщения по порядку, кроме отменённых человеком до получения агентом: их не видит никто."""
+    return [n for n in _read_jsonl(path, _MESSAGES) if not n.get("canceled")]
 
 
-def find_note(path, note_id, notes=None):
-    """Фрагмент с номером note_id; notes — уже прочитанные фрагменты. Нет такого — ValueError с подсказкой."""
-    note = next((n for n in (read_notes(path) if notes is None else notes) if n["id"] == note_id), None)
-    if note is None:
-        raise ValueError(f"нет фрагмента #{note_id}; проверьте номер в выводе --next")
-    return note
+def find_message(path, message_id, messages=None):
+    """Сообщение с номером message_id; messages — уже прочитанные сообщения. Нет такого — ValueError с подсказкой."""
+    message = next((n for n in (read_messages(path) if messages is None else messages) if n["id"] == message_id), None)
+    if message is None:
+        raise ValueError(f"нет сообщения #{message_id}; проверьте номер в выводе --next")
+    return message
 
 
 def read_replies(path):
     return _read_jsonl(path, _REPLIES)
 
 
-def add_note(path, note):
-    """Дописывает фрагмент со следующим номером и возвращает его запись; поля вне записи фрагмента отбрасывает."""
-    # Статус — до записи фрагмента: упавшая запись статуса не оставит фрагмента, который клиент отправил бы заново.
-    # Новая реплика человека в треде снова открывает решённый тред
-    if note.get("thread") is not None and not note.get("kind"):
-        set_status(path, discussions.thread_id(note["thread"]), "open")
-    with _notes_lock:
+def add_message(path, message):
+    """Дописывает сообщение со следующим номером и возвращает его запись; поля вне записи сообщения отбрасывает."""
+    # Статус — до записи сообщения: упавшая запись статуса не оставит сообщения, которое клиент отправил бы заново.
+    # Новое сообщение человека в треде снова открывает решённый тред
+    if message.get("thread") is not None and not message.get("kind"):
+        set_status(path, discussions.thread_id(message["thread"]), "open")
+    with _messages_lock:
         count = 0
-        if os.path.exists(_file(path, _NOTES)):
-            with open(_file(path, _NOTES)) as f:
+        if os.path.exists(_file(path, _MESSAGES)):
+            with open(_file(path, _MESSAGES)) as f:
                 count = sum(1 for _ in f)
-        record = {"id": count + 1, **{k: note.get(k) for k in _NOTE_FIELDS if note.get(k) is not None}}
-        _append_jsonl(path, _NOTES, record)
+        record = {"id": count + 1, **{k: message.get(k) for k in _MESSAGE_FIELDS if message.get(k) is not None}}
+        _append_jsonl(path, _MESSAGES, record)
     return record
 
 
-def _change_note(path, note_id, change, repeat=False):
-    """Переписывает запись ещё не полученного агентом фрагмента note_id вызовом change.
+def _change_message(path, message_id, change, repeat=False):
+    """Переписывает запись ещё не полученного агентом сообщения message_id вызовом change.
 
-    Под next_lock: --next читает фрагменты и двигает delivered под тем же замком, так что полученный
-    фрагмент не перепишется. Строка остаётся на месте — номера следующих фрагментов не сдвигаются.
-    repeat — уже достигнутое состояние не ошибка: отменённый фрагмент не отменяют второй раз."""
-    with _notes_lock, next_lock(path):
-        records = _read_jsonl(path, _NOTES)
-        record = next((r for r in records if r.get("id") == note_id), None)
+    Под next_lock: --next читает сообщения и двигает delivered под тем же замком, так что полученное
+    сообщение не перепишется. Строка остаётся на месте — номера следующих сообщений не сдвигаются.
+    repeat — уже достигнутое состояние не ошибка: отменённое сообщение не отменяют второй раз."""
+    with _messages_lock, next_lock(path):
+        records = _read_jsonl(path, _MESSAGES)
+        record = next((r for r in records if r.get("id") == message_id), None)
         if record is None:
-            raise ValueError(f"нет фрагмента #{note_id}")
+            raise ValueError(f"нет сообщения #{message_id}")
         if record.get("canceled"):
             if repeat:
                 return
-            raise ValueError(f"фрагмент #{note_id} уже отменён")
-        if read_delivered(path) >= note_id:
-            raise ValueError(f"фрагмент #{note_id} агент уже получил — менять поздно")
+            raise ValueError(f"сообщение #{message_id} уже отменён")
+        if read_delivered(path) >= message_id:
+            raise ValueError(f"сообщение #{message_id} агент уже получил — менять поздно")
         change(record)
         # Файл переписан целиком: --next и страница видят или прежние записи, или новые
-        name = _file(path, _NOTES)
+        name = _file(path, _MESSAGES)
         with open(name + ".tmp", "w") as f:
             f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
         os.replace(name + ".tmp", name)
 
 
-def cancel_note(path, note_id):
-    """Отменяет фрагмент, которого агент ещё не получил: --next его не напечатает, а номер остаётся занятым.
+def cancel_message(path, message_id):
+    """Отменяет сообщение, которое агент ещё не получил: --next его не напечатает, а номер остаётся занятым.
 
-    Повторная отмена — не ошибка: фрагмент уже не дойдёт до агента."""
-    _change_note(path, note_id, lambda record: record.update(canceled=True), repeat=True)
+    Повторная отмена — не ошибка: сообщение уже не дойдёт до агента."""
+    _change_message(path, message_id, lambda record: record.update(canceled=True), repeat=True)
 
 
-def edit_note(path, note_id, text):
-    """Заменяет текст фрагмента, которого агент ещё не получил: до агента дойдёт правка."""
+def edit_message(path, message_id, text):
+    """Заменяет текст сообщения, которое агент ещё не получил: до агента дойдёт правка."""
     if not isinstance(text, str) or not text.strip():
-        raise ValueError("пустой текст фрагмента")
-    _change_note(path, note_id, lambda record: record.update(text=text))
+        raise ValueError("пустой текст сообщения")
+    _change_message(path, message_id, lambda record: record.update(text=text))
 
 
 def read_questions(path):
@@ -338,18 +338,18 @@ def add_question(path, text, anchor=None):
     return record
 
 
-def add_reply(path, note_id, text):
-    """Дописывает ответ агента на фрагмент #note_id; фрагмента нет — ValueError."""
-    note = find_note(path, note_id)
-    # Ответ агента, как и реплика человека, снова открывает решённый тред; статус — до записи ответа.
+def add_reply(path, message_id, text):
+    """Дописывает ответ агента на сообщение #message_id; сообщения нет — ValueError."""
+    message = find_message(path, message_id)
+    # Ответ агента, как и сообщение человека, снова открывает решённый тред; статус — до записи ответа.
     # Тред фидбека — такой же тред, а просьба о повторном анализе тредом не является
-    if note.get("kind") != discussions.REANALYZE:
-        set_status(path, discussions.of_note(note), "open")
-    _append_jsonl(path, _REPLIES, {"id": note_id, "text": text})
+    if message.get("kind") != discussions.REANALYZE:
+        set_status(path, discussions.of_message(message), "open")
+    _append_jsonl(path, _REPLIES, {"id": message_id, "text": text})
 
 
 def read_delivered(path):
-    """Номер последнего фрагмента, который получил агент; 0 — ещё ни одного."""
+    """Номер последнего сообщения, которое получил агент; 0 — ещё ни одного."""
     try:
         with open(_file(path, _DELIVERED)) as f:
             return int(f.read().strip() or 0)
@@ -357,8 +357,8 @@ def read_delivered(path):
         return 0
 
 
-def mark_delivered(path, note_id):
-    _write(path, _DELIVERED, str(note_id))
+def mark_delivered(path, message_id):
+    _write(path, _DELIVERED, str(message_id))
 
 
 @contextlib.contextmanager
@@ -370,7 +370,7 @@ def next_lock(path):
 
 
 def take_wait(path):
-    """Делает вызов владельцем ожидания фрагментов и возвращает его метку: ждёт только последний."""
+    """Делает вызов владельцем ожидания сообщений и возвращает его метку: ждёт только последний."""
     me = secrets.token_hex(8)
     _write(path, _OWNER, me)
     return me
@@ -382,7 +382,7 @@ def owns_wait(path, me):
 
 
 def touch_alive(path):
-    """Отмечает, что агент слушает фрагменты."""
+    """Отмечает, что агент слушает сообщения."""
     alive = _file(path, _ALIVE)
     with open(alive, "a"):
         os.utime(alive)

@@ -1,5 +1,5 @@
 """Сервер страницы и --next: когда агент слушает, когда сервер гаснет, что нового у страницы,
-и живой обмен фрагментом и ответом."""
+и живой обмен сообщением и ответом."""
 
 import contextlib
 import io
@@ -35,7 +35,7 @@ from server import (
     TAB_TTL,
     WINDOW_IDLE,
     listening,
-    next_notes,
+    next_messages,
     open_page,
     pending_events,
     send_reply,
@@ -57,7 +57,7 @@ class ListeningTest(unittest.TestCase):
         self.assertFalse(listening(NOW, None))
 
     def test_agent_answering_within_ttl_still_listens(self):
-        # Между вызовами --next агент отвечает на прошлую пачку: фрагменты ждут его в очереди
+        # Между вызовами --next агент отвечает на прошлую пачку: сообщения ждут его в очереди
         self.assertTrue(listening(NOW, NOW - LISTEN_TTL + 1))
 
     def test_stale_agent_alive(self):
@@ -156,7 +156,7 @@ class PendingEventsTest(unittest.TestCase):
             f.write('{"id": 1, "te')
         self.assertEqual(pending_events(self.dir, 0, catalog.data_version(self.dir)), {})
 
-    def test_reply_to_unknown_fragment(self):
+    def test_reply_to_unknown_message(self):
         with self.assertRaises(ValueError):
             catalog.add_reply(self.dir, 2, "ответ")
 
@@ -192,7 +192,7 @@ class PendingEventsTest(unittest.TestCase):
 
 
 class ExchangeTest(unittest.TestCase):
-    """Настоящие --serve, --next и --reply: фрагмент доходит, ответ ждёт следующих, --next выходит вслед за сервером."""
+    """Настоящие --serve, --next и --reply: сообщение доходит, ответ ждёт следующих, --next выходит вслед за сервером."""
 
     NOTE: ClassVar[dict] = {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x = 1", "text": "зачем?"}
 
@@ -243,7 +243,7 @@ class ExchangeTest(unittest.TestCase):
         return p
 
     def next_(self):
-        """Запускает --next и ждёт, пока он начнёт слушать: фрагмент, пришедший раньше, он получил бы и так."""
+        """Запускает --next и ждёт, пока он начнёт слушать: сообщение, пришедший раньше, он получил бы и так."""
         started = time.time()
         p = self.tool("--next", self.dir)
         self.assertTrue(wait_agent(self.dir, started, 10))
@@ -254,15 +254,15 @@ class ExchangeTest(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=max(DELIVER_WAIT, EVENTS_WAIT) + 5) as r:
             return json.load(r)
 
-    def queue(self, *notes):
-        """Фрагменты, пришедшие, пока агент не ждал: сервер дописал их в feedback.jsonl."""
+    def queue(self, *messages):
+        """Сообщения, пришедшие, пока агент не ждал: сервер дописал их в feedback.jsonl."""
         with open(os.path.join(self.dir, "feedback.jsonl"), "a") as f:
-            f.writelines(json.dumps(n, ensure_ascii=False) + "\n" for n in notes)
+            f.writelines(json.dumps(n, ensure_ascii=False) + "\n" for n in messages)
 
     def test_output_contract(self):
         # Вывод --next читает агент: смена формата блока ломает разбор молча
         nxt = self.next_()
-        self.assertEqual(self.post("note", self.NOTE), {"id": 1, "delivered": True})
+        self.assertEqual(self.post("message", self.NOTE), {"id": 1, "delivered": True})
         out, _ = nxt.communicate(timeout=5)
         self.assertEqual(nxt.returncode, 0)
         payload = json.loads(out)
@@ -275,14 +275,14 @@ class ExchangeTest(unittest.TestCase):
                     "  комментарий: зачем?",
                     f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1",
                     (
-                        f"ждать следующих: ответ на последний фрагмент ждёт сам, а без строки «ответ — текст в stdin» — "
+                        f"ждать следующих: ответ на последнее сообщение ждёт сам, а без строки «ответ — текст в stdin» — "
                         f"{TOOL} --next {self.dir}"
                     ),
                 ]
             ),
         )
         self.assertEqual(
-            payload["fragments"],
+            payload["messages"],
             [
                 {
                     "id": 1,
@@ -296,26 +296,26 @@ class ExchangeTest(unittest.TestCase):
                 }
             ],
         )
-        self.assertEqual(payload["state"], "fragments")
+        self.assertEqual(payload["state"], "messages")
         self.assertEqual(payload["next_cmd"], f"{TOOL} --next {self.dir}")
         self.assertEqual(self.post("alive", {"tab": "t1"}), {"listening": True, "delivered": 1})
 
-    def test_queued_fragments_come_in_one_batch(self):
+    def test_queued_messages_come_in_one_batch(self):
         self.queue({"id": 1, **self.NOTE}, {"id": 2, **self.NOTE, "start": 7, "end": 9, "text": "а тут?"})
         payload = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])
-        self.assertEqual([f["id"] for f in payload["fragments"]], [1, 2])
+        self.assertEqual([f["id"] for f in payload["messages"]], [1, 2])
         self.assertIn("◆ agent-diff #1 · a.py new:3\n", payload["display"])
         self.assertIn("◆ agent-diff #2 · a.py new:7–9\n", payload["display"])
         self.assertEqual(self.post("alive", {"tab": "t1"})["delivered"], 2)
 
-    def test_next_without_fragments_times_out(self):
-        payload = next_notes(self.dir, wait=0.05)
+    def test_next_without_messages_times_out(self):
+        payload = next_messages(self.dir, wait=0.05)
         self.assertEqual(
             payload,
             {
                 "state": "empty",
-                "fragments": [],
-                "display": f"фрагментов нет — ждать дальше: {TOOL} --next {self.dir} --wait 0.05",
+                "messages": [],
+                "display": f"сообщений нет — ждать дальше: {TOOL} --next {self.dir} --wait 0.05",
                 "next_cmd": f"{TOOL} --next {self.dir} --wait 0.05",
             },
         )
@@ -325,11 +325,11 @@ class ExchangeTest(unittest.TestCase):
         started = time.time()
         nxt = self.tool("--next", self.dir, "--wait", "540")
         self.assertTrue(wait_agent(self.dir, started, 10))
-        self.assertEqual(self.post("note", self.NOTE)["id"], 1)
+        self.assertEqual(self.post("message", self.NOTE)["id"], 1)
         payload = json.loads(nxt.communicate(timeout=5)[0])
         self.assertIn(f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1 --wait 540\n", payload["display"])
         self.assertEqual(payload["next_cmd"], f"{TOOL} --next {self.dir} --wait 540")
-        self.assertEqual(payload["fragments"][0]["reply_cmd"], f"{TOOL} --reply {self.dir} 1 --wait 540")
+        self.assertEqual(payload["messages"][0]["reply_cmd"], f"{TOOL} --reply {self.dir} 1 --wait 540")
 
     def test_wait_needs_next_or_reply_and_positive_seconds(self):
         for args in (("--wait", "60"), ("--next", self.dir, "--wait", "0")):
@@ -346,7 +346,7 @@ class ExchangeTest(unittest.TestCase):
             payload["display"], "ожидание перешло к новому вызову --next или --reply: этот вышел, звать заново не нужно"
         )
         self.assertIsNone(payload["next_cmd"])
-        self.assertEqual(self.post("note", self.NOTE), {"id": 1, "delivered": True})
+        self.assertEqual(self.post("message", self.NOTE), {"id": 1, "delivered": True})
         payload = json.loads(second.communicate(timeout=5)[0])
         self.assertTrue(payload["display"].startswith("◆ agent-diff #1 · a.py new:3\n"), payload["display"])
 
@@ -355,7 +355,7 @@ class ExchangeTest(unittest.TestCase):
         self.server.wait(timeout=5)
         url_file = os.path.join(self.dir, "server.url")
         self.assertTrue(os.path.exists(url_file))
-        payload = next_notes(self.dir, wait=0.05)
+        payload = next_messages(self.dir, wait=0.05)
         self.assertEqual(payload["state"], "done")
         self.assertEqual(payload["display"], "разбор окончен: сервер страницы погас")
         self.assertFalse(os.path.exists(url_file))
@@ -365,9 +365,9 @@ class ExchangeTest(unittest.TestCase):
         url_file = os.path.join(self.dir, "server.url")
         self.assertTrue(os.path.exists(url_file))
         with mock.patch.object(urllib.request, "urlopen", side_effect=ConnectionRefusedError):
-            payload = next_notes(self.dir, wait=0.05)
+            payload = next_messages(self.dir, wait=0.05)
         self.assertEqual(payload["state"], "empty")
-        self.assertEqual(payload["display"], f"фрагментов нет — ждать дальше: {TOOL} --next {self.dir} --wait 0.05")
+        self.assertEqual(payload["display"], f"сообщений нет — ждать дальше: {TOOL} --next {self.dir} --wait 0.05")
         self.assertTrue(os.path.exists(url_file))
 
     def test_stop_stops_server_via_catalog_when_loopback_fails(self):
@@ -383,7 +383,7 @@ class ExchangeTest(unittest.TestCase):
             os.utime(alive, (time.time() - 60, time.time() - 60))
         self.assertFalse(self.post("alive", {"tab": "t1"})["listening"])
 
-    def test_reply_to_last_fragment_waits_for_next(self):
+    def test_reply_to_last_message_waits_for_next(self):
         self.queue({"id": 1, **self.NOTE}, {"id": 2, **self.NOTE, "text": "а тут?"})
         self.tool("--next", self.dir).communicate(timeout=5)
 
@@ -393,7 +393,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(payload["state"], "waiting")
         self.assertEqual(
             payload["display"],
-            "ответ на #1 на странице\nждут ответа: #2 — ответ на последний ждёт следующих фрагментов",
+            "ответ на #1 на странице\nждут ответа: #2 — ответ на последнее ждёт следующих сообщений",
         )
 
         started = time.time()
@@ -401,18 +401,18 @@ class ExchangeTest(unittest.TestCase):
         last.stdin.write("и тут так же")
         last.stdin.close()
         self.assertTrue(wait_agent(self.dir, started, 10))
-        self.assertEqual(self.post("note", {**self.NOTE, "text": "а здесь?"}), {"id": 3, "delivered": True})
+        self.assertEqual(self.post("message", {**self.NOTE, "text": "а здесь?"}), {"id": 3, "delivered": True})
         payload = json.loads(last.stdout.read())
         self.assertEqual(last.wait(timeout=5), 0)
         self.assertEqual(payload["replied"], 2)
-        self.assertEqual(payload["state"], "fragments")
+        self.assertEqual(payload["state"], "messages")
         self.assertTrue(
             payload["display"].startswith("ответ на #2 на странице\n◆ agent-diff #3 · a.py new:3\n"), payload["display"]
         )
 
     def test_reply_reaches_waiting_page_and_survives_reload(self):
         nxt = self.next_()
-        self.assertEqual(self.post("note", self.NOTE)["id"], 1)
+        self.assertEqual(self.post("message", self.NOTE)["id"], 1)
         nxt.communicate(timeout=5)
         replier = self.tool("--reply", self.dir, "1")
         replier.stdin.write("чтобы `x` был задан")
@@ -460,21 +460,21 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(self.post("edit", {"id": 1, "text": "зачем так?"}), {})
         self.assertEqual(self.post("cancel", {"id": 2}), {})
         payload = json.loads(self.next_().communicate(timeout=5)[0])
-        self.assertEqual([f["id"] for f in payload["fragments"]], [1])
+        self.assertEqual([f["id"] for f in payload["messages"]], [1])
         self.assertIn("комментарий: зачем так?", payload["display"])
         self.assertEqual(unanswered(self.dir), [1])
 
-    def test_canceled_fragment_is_skipped_and_does_not_wait_for_answer(self):
+    def test_canceled_message_is_skipped_and_does_not_wait_for_answer(self):
         self.queue({"id": 1, **self.NOTE}, {"id": 2, **self.NOTE, "text": "а тут?"})
         self.assertEqual(self.post("cancel", {"id": 1}), {})
-        # Повторная отмена того же фрагмента — не ошибка: двойной клик не даёт красного тоста
+        # Повторная отмена того же сообщения — не ошибка: двойной клик не даёт красного тоста
         self.assertEqual(self.post("cancel", {"id": 1}), {})
         payload = json.loads(self.next_().communicate(timeout=5)[0])
-        self.assertEqual([f["id"] for f in payload["fragments"]], [2])
+        self.assertEqual([f["id"] for f in payload["messages"]], [2])
         self.assertEqual(self.post("alive", {"tab": "t1"})["delivered"], 2)
         self.assertEqual(unanswered(self.dir), [2])
 
-    def test_cancel_and_edit_need_positive_fragment_number(self):
+    def test_cancel_and_edit_need_positive_message_number(self):
         for body in ({"id": 0}, {"id": "1"}, {"id": True}, {}):
             req = urllib.request.Request(
                 self.url + "cancel", json.dumps(body).encode(), {"Content-Type": "application/json"}
@@ -483,7 +483,7 @@ class ExchangeTest(unittest.TestCase):
                 urllib.request.urlopen(req, timeout=5)
             with e.exception:
                 self.assertEqual(e.exception.code, 400)
-                self.assertEqual(json.loads(e.exception.read().decode())["error"], "нет номера фрагмента")
+                self.assertEqual(json.loads(e.exception.read().decode())["error"], "нет номера сообщения")
 
     def test_edit_and_cancel_are_refused_after_delivery(self):
         self.queue({"id": 1, **self.NOTE})
@@ -497,9 +497,9 @@ class ExchangeTest(unittest.TestCase):
             with e.exception:
                 self.assertEqual(e.exception.code, 400)
                 self.assertIn("агент уже получил", json.loads(e.exception.read().decode())["error"])
-        self.assertEqual(catalog.read_notes(self.dir)[0]["text"], "зачем?")
+        self.assertEqual(catalog.read_messages(self.dir)[0]["text"], "зачем?")
 
-    def test_cancel_of_unknown_fragment_is_refused(self):
+    def test_cancel_of_unknown_message_is_refused(self):
         req = urllib.request.Request(
             self.url + "cancel", json.dumps({"id": 7}).encode(), {"Content-Type": "application/json"}
         )
@@ -507,7 +507,7 @@ class ExchangeTest(unittest.TestCase):
             urllib.request.urlopen(req, timeout=5)
         with e.exception:
             self.assertEqual(e.exception.code, 400)
-            self.assertIn("нет фрагмента #7", json.loads(e.exception.read().decode())["error"])
+            self.assertIn("нет сообщения #7", json.loads(e.exception.read().decode())["error"])
 
     def annotate(self, *comments, summary="s"):
         with open(catalog.annotations_file(self.dir), "w") as f:
@@ -578,7 +578,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertIn("#1 · ответ на вопрос q:2\n  твой вопрос:\n  🤖 второй?", out)
         self.assertIn("#2 · ответ на вопрос q:1\n  твой вопрос:\n  🤖 первый?", out)
         self.assertEqual(catalog.read_delivered(self.dir), 2)
-        again = next_notes(self.dir, wait=0.05)
+        again = next_messages(self.dir, wait=0.05)
         self.assertEqual(again["state"], "empty")
         self.assertNotIn("◆ agent-diff", again["display"])
 
@@ -639,7 +639,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertIn("комментарий: а если нет?", thread_block)
 
     def test_thread_reply_without_lines_has_no_line_number(self):
-        # Файл фрагмента удалён между снимками: onto.note обнулил строки, а ответ в его треде пришёл с start: null
+        # Файл сообщения удалён между снимками: onto.message обнулил строки, а ответ в его треде пришёл с start: null
         self.queue({"id": 1, **self.NOTE})
         catalog.add_reply(self.dir, 1, "ответ")
         self.queue(
@@ -672,8 +672,8 @@ class ExchangeTest(unittest.TestCase):
                 ]
             ),
         )
-        self.assertEqual(payload["fragments"][0]["kind"], "feedback")
-        self.assertIsNone(payload["fragments"][0]["path"])
+        self.assertEqual(payload["messages"][0]["kind"], "feedback")
+        self.assertIsNone(payload["messages"][0]["path"])
 
     def test_feedback_thread_names_kind_without_path_or_none(self):
         self.queue({"id": 1, "kind": "feedback", "text": "не работает кнопка"})
@@ -685,7 +685,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertTrue(block.startswith(" · фидбек · ответ в треде #1\n"), block)
         self.assertIn("  твой последний ответ в треде:\n  🤖 ### Что делали", block)
         self.assertNotIn("None", out)
-        self.assertEqual([f.get("kind") for f in payload["fragments"]], ["feedback", "feedback"])
+        self.assertEqual([f.get("kind") for f in payload["messages"]], ["feedback", "feedback"])
 
     def test_feedback_draft_too_long_for_issue_url_is_refused_before_writing(self):
         self.queue({"id": 1, "kind": "feedback", "text": "не работает кнопка"})
@@ -784,7 +784,7 @@ class ExchangeTest(unittest.TestCase):
             f"  разобрать заново: cd /r && {TOOL} -M 30 --min-lines 3 --prepare {self.dir} 'HEAD~3..HEAD'\n", out
         )
 
-    def test_reply_to_unknown_fragment_fails(self):
+    def test_reply_to_unknown_message_fails(self):
         r = subprocess.run(
             [sys.executable, "-B", TOOL, "--reply", self.dir, "7"],
             input="ответ",
@@ -793,7 +793,7 @@ class ExchangeTest(unittest.TestCase):
             check=False,
         )
         self.assertEqual(r.returncode, 4)
-        self.assertEqual(r.stderr.strip(), "agent-diff: нет фрагмента #7; проверьте номер в выводе --next")
+        self.assertEqual(r.stderr.strip(), "agent-diff: нет сообщения #7; проверьте номер в выводе --next")
 
     def test_reply_without_number_or_text_fails_with_usage_code(self):
         for num, body in (("abc", "ответ"), ("1", "   ")):
@@ -805,7 +805,7 @@ class ExchangeTest(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(r.returncode, 2)
-            self.assertTrue(r.stderr.startswith("agent-diff: нужны номер фрагмента и текст ответа в stdin"), r.stderr)
+            self.assertTrue(r.stderr.startswith("agent-diff: нужны номер сообщения и текст ответа в stdin"), r.stderr)
 
     def test_next_exits_after_server(self):
         nxt = self.next_()
@@ -858,7 +858,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertTrue(payload["restarted"])
         self.assertIn("страница: http://127.0.0.1:", payload["display"])
         self.assertIn(
-            f"сервер страницы погас и запущен заново: --next вышел вместе с ним — ждать фрагментов: "
+            f"сервер страницы погас и запущен заново: --next вышел вместе с ним — ждать сообщений: "
             f"{TOOL} --next {self.dir}",
             payload["display"],
         )

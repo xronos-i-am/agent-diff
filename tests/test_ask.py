@@ -101,18 +101,18 @@ class Ask(AskCase):
     def test_numbers_are_not_reused_and_answer_stays_in_thread(self):
         ask(self.dir, "раз?")
         ask(self.dir, "два?")
-        catalog.add_note(self.dir, {"text": "ответ на второй", "thread": "q:2"})
+        catalog.add_message(self.dir, {"text": "ответ на второй", "thread": "q:2"})
         catalog.add_reply(self.dir, 1, "понял")
         first, second = self.discussions()
         self.assertEqual(first["replies"], [])
         self.assertEqual(
             second["replies"],
-            [{"author": "human", "text": "ответ на второй", "note": 1}, {"author": "agent", "text": "понял"}],
+            [{"author": "human", "text": "ответ на второй", "message": 1}, {"author": "agent", "text": "понял"}],
         )
 
     def test_human_reply_is_not_a_discussion_of_its_own(self):
         ask(self.dir, "раз?")
-        catalog.add_note(self.dir, {"text": "да", "thread": "q:1"})
+        catalog.add_message(self.dir, {"text": "да", "thread": "q:1"})
         self.assertEqual([d["id"] for d in self.discussions()], ["q:1"])
 
     def test_question_without_analysis_is_refused(self):
@@ -134,7 +134,7 @@ class Withdraw(AskCase):
         withdraw(self.dir, "q:1")
         self.assertEqual(catalog.read_resolved(self.dir), {"q:1": "resolved"})
         self.assertEqual(self.discussions()[0]["status"], "resolved")
-        catalog.add_note(self.dir, {"text": "всё-таки отвечу", "thread": "q:1"})
+        catalog.add_message(self.dir, {"text": "всё-таки отвечу", "thread": "q:1"})
         self.assertEqual(self.discussions()[0]["status"], "open")
 
     def test_unknown_question_is_refused(self):
@@ -207,5 +207,5 @@ class Lost(AskCase):
         gone = mock.Mock(path=lambda p: p, line=lambda p, n: None)
         questions = [{**q, "snapshot": "s"} for q in catalog.read_questions(self.dir)]
         with mock.patch.object(live, "delta", return_value=gone):
-            (q,) = live.carry_notes(questions, catalog.read_analysis(self.dir), None)
+            (q,) = live.carry_messages(questions, catalog.read_analysis(self.dir), None)
         self.assertEqual((q["start"], q["lost"]), (None, True))

@@ -1,6 +1,6 @@
 // Логика Переписки страницы без DOM: бандлится в page.js, а тесты node импортируют этот модуль напрямую.
 // Источник — список тредов страницы (D.discussions): модуль сам добавляет в него
-// свежие фрагменты и ответы агента, и из его списка рисуются и панель, и треды под строками.
+// свежие сообщения и ответы агента, и из его списка рисуются и панель, и треды под строками.
 import type {
   AnalysisFile,
   DiscussionKind,
@@ -45,7 +45,7 @@ export interface SendInput {
   [extra: string]: unknown;
 }
 
-export interface NotePayload extends Selection {
+export interface MessagePayload extends Selection {
   text: string;
   thread: string | number | null;
   client_id: string;
@@ -56,7 +56,7 @@ export interface SendResult {
   key: number;
   rootKey: number;
   client_id: string;
-  payload: NotePayload;
+  payload: MessagePayload;
 }
 
 export type ThreadItem =
@@ -106,14 +106,14 @@ export interface TalkInitial {
 
 export interface TalkApi {
   select(src: SelectInput): SelectedSpan;
-  send(note: SendInput): SendResult;
+  send(message: SendInput): SendResult;
   sent(key: number, res: {id: number; delivered: boolean}): number | null;
   fail(key: number, err: string): number | null;
-  // Отмена и правка фрагмента, которого агент ещё не получил: полученный меняет уже агент в чате
-  cancel(note: number): number | null;
-  edit(note: number, text: string): number | null;
-  // Текст фрагмента в очереди — его страница показывает в поповере правки
-  pendingText(note: number): string | null;
+  // Отмена и правка сообщения, которое агент ещё не получил: полученное меняет уже агент в чате
+  cancel(message: number): number | null;
+  edit(message: number, text: string): number | null;
+  // Текст сообщения в очереди — его страница показывает в поповере правки
+  pendingText(message: number): string | null;
   deliver(delivered: number): number[];
   reply(answer: {id: number; text: string}, nextCursor?: number): number | null;
   setStatus(
@@ -137,7 +137,7 @@ export interface TalkApi {
 
 interface SentReply {
   key: number;
-  note: number | undefined;
+  message: number | undefined;
   client_id: string | undefined;
   text: string;
   state: ReplyState;
@@ -165,7 +165,7 @@ interface InternalDiscussion {
 export const pathOf = (f: Pick<AnalysisFile, 'old' | 'new'>, side: Side | null | undefined): string =>
   (side === 'old' ? f.old || f.new : f.new || f.old) || '';
 
-// Выделение Фрагмента: где он стоит и какой код захвачен; остальное (текст, тред, состояние) к выделению не относится
+// Выделение Сообщения: где он стоит и какой код захвачен; остальное (текст, тред, состояние) к выделению не относится
 export const selectionOf = (src: Partial<Selection>): Selection => ({
   path: src.path ?? null,
   side: src.side,
@@ -174,7 +174,7 @@ export const selectionOf = (src: Partial<Selection>): Selection => ({
   code: src.code,
 });
 
-// Состояния фрагмента, при которых человек ждёт ответа: fail ответа не ждёт
+// Состояния сообщения, при которых человек ждёт ответа: fail ответа не ждёт
 const WAITING: ReplyState[] = ['sending', 'late', 'ok'];
 const orNull = <T>(value: T | null | undefined): T | null => (value === undefined ? null : value);
 
@@ -182,11 +182,11 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   let files: AnalysisFile[] = [];
   // Тред: {key, id, author, origin, path, side, start, end, lost, code, text, status, entries}.
   // status — open или resolved, на стороне сервера он хранится по id треда.
-  // text — слово агента, с которого начат комментарий аннотации; entries — реплики человека по порядку
-  // ({key, note, client_id, text, state, err}), у вопроса человека первая из них — сам вопрос.
+  // text — слово агента, с которого начат комментарий аннотации; entries — сообщения человека по порядку
+  // ({key, message, client_id, text, state, err}), у вопроса человека первая из них — сам вопрос.
   // Сначала идут треды с сервера, за ними — отправленные здесь и ещё не вернувшиеся с него
   let discs: InternalDiscussion[] = [];
-  // Ответы агента по номеру фрагмента, на который он ответил: ответ приходит раньше номера и раньше новых данных
+  // Ответы агента по номеру сообщения, на которое он ответил: ответ приходит раньше номера и раньше новых данных
   const answers: Record<number, string[]> = {};
   let cur = 0;
   let nextKey = 1;
@@ -196,12 +196,12 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   const fileFor = (disc: InternalDiscussion) => (disc.path === null ? -1 : fileOfSelection(disc));
   const byKey = (key: number) => discs.find(disc => disc.key === key);
   const byId = (id: string) => discs.find(disc => disc.id === id);
-  const rootNote = (disc: InternalDiscussion) =>
-    disc.author === 'agent' || !disc.entries.length ? undefined : disc.entries[0].note;
-  // Ссылка на тред в запросе сервера: id треда агента (комментарий `a:…` или вопрос `q:…`) или номер корневого фрагмента человека
-  const refOf = (disc: InternalDiscussion) => (disc.author === 'agent' ? disc.id : rootNote(disc));
+  const rootMessage = (disc: InternalDiscussion) =>
+    disc.author === 'agent' || !disc.entries.length ? undefined : disc.entries[0].message;
+  // Ссылка на тред в запросе сервера: id треда агента (комментарий `a:…` или вопрос `q:…`) или номер корневого сообщения человека
+  const refOf = (disc: InternalDiscussion) => (disc.author === 'agent' ? disc.id : rootMessage(disc));
   const byRef = (ref: string | number) =>
-    typeof ref === 'string' ? byId(ref) : discs.find(disc => rootNote(disc) === ref);
+    typeof ref === 'string' ? byId(ref) : discs.find(disc => rootMessage(disc) === ref);
   const entryBy = (match: (entry: SentReply) => boolean): {disc: InternalDiscussion; entry: SentReply} | null => {
     for (const disc of discs) {
       const entry = disc.entries.find(match);
@@ -210,13 +210,14 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     return null;
   };
   const entryByKey = (key: number) => entryBy(entry => entry.key === key);
-  const entryByNote = (note: number) => entryBy(entry => entry.note === note);
-  // Фрагмент, которого агент ещё не получил: только его человек правит и отменяет
-  const pendingOf = (note: number) => {
-    const found = entryByNote(note);
+  const entryByMessage = (message: number) => entryBy(entry => entry.message === message);
+  // Сообщение, которого агент ещё не получил: только его человек правит и отменяет
+  const pendingOf = (message: number) => {
+    const found = entryByMessage(message);
     return found?.entry.state === 'late' ? found : null;
   };
-  const discOfNote = (note: number | undefined) => (note === undefined ? undefined : entryByNote(note)?.disc);
+  const discOfMessage = (message: number | undefined) =>
+    message === undefined ? undefined : entryByMessage(message)?.disc;
 
   function thread(key: number): Thread | null {
     const disc = byKey(key);
@@ -224,10 +225,10 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     const items: ThreadItem[] = [];
     if (disc.author === 'agent') items.push({type: 'agent', text: disc.text});
     for (const entry of disc.entries) {
-      items.push({type: 'sent', state: entry.state, id: entry.note, text: entry.text, err: entry.err});
-      const said = entry.note === undefined ? undefined : answers[entry.note];
+      items.push({type: 'sent', state: entry.state, id: entry.message, text: entry.text, err: entry.err});
+      const said = entry.message === undefined ? undefined : answers[entry.message];
       for (const text of said || []) items.push({type: 'agent', text});
-      if (entry.note !== undefined && entry.state === 'ok' && !said) items.push({type: 'wait'});
+      if (entry.message !== undefined && entry.state === 'ok' && !said) items.push({type: 'wait'});
     }
     const last = items[items.length - 1];
     const spoken = items.filter((item): item is Exclude<ThreadItem, {type: 'wait'}> => item.type !== 'wait');
@@ -244,7 +245,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       ...selectionOf(disc),
       lost: disc.lost,
       line: disc.end,
-      // Продолжать разговор не на что, пока агент не ответил; на слово агента без реплик человека ответить можно сразу
+      // Продолжать разговор не на что, пока агент не ответил; на слово агента без сообщений человека ответить можно сразу
       canReply: items.length > 0 && last.type === 'agent' && disc.status !== 'resolved',
       resolved: disc.status === 'resolved',
       text: spoken.length ? spoken[0].text : '',
@@ -269,31 +270,31 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     return {file, ...selectionOf({...src, path})};
   }
 
-  function send(note: SendInput): SendResult {
+  function send(message: SendInput): SendResult {
     const key = nextKey++;
     const client_id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${key}`;
     const entry: SentReply = {
       key,
-      note: undefined,
+      message: undefined,
       client_id,
-      text: note.text,
+      text: message.text,
       state: 'sending',
       err: undefined,
     };
-    let disc = note.thread ? byRef(note.thread) : undefined;
+    let disc = message.thread ? byRef(message.thread) : undefined;
     if (!disc) {
       disc = {
         key: nextKey++,
         id: undefined,
         author: 'human',
         origin: 'human_question',
-        kind: note.kind,
+        kind: message.kind,
         group: null,
-        path: note.path,
-        side: orNull(note.side),
-        start: orNull(note.start),
-        end: orNull(note.end),
-        code: note.code,
+        path: message.path,
+        side: orNull(message.side),
+        start: orNull(message.start),
+        end: orNull(message.end),
+        code: message.code,
         text: '',
         status: 'open',
         lost: false,
@@ -302,23 +303,23 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       discs.push(disc);
     }
     disc.entries.push(entry);
-    // Новая реплика человека снова открывает решённый тред: сервер делает то же при записи фрагмента
+    // Новое сообщение человека снова открывает решённый тред: сервер делает то же при записи сообщения
     disc.status = 'open';
-    // payload — то, что страница отправляет серверу: форму записи фрагмента знает только модуль
-    const payload: NotePayload = {
-      ...selectionOf(note),
-      text: note.text,
-      thread: note.thread || null,
+    // payload — то, что страница отправляет серверу: форму записи сообщения знает только модуль
+    const payload: MessagePayload = {
+      ...selectionOf(message),
+      text: message.text,
+      thread: message.thread || null,
       client_id,
     };
-    if (note.kind) payload.kind = note.kind;
+    if (message.kind) payload.kind = message.kind;
     return {key, rootKey: disc.key, client_id, payload};
   }
 
   function sent(key: number, res: {id: number; delivered: boolean}): number | null {
     const found = entryByKey(key);
     if (!found) return null;
-    found.entry.note = res.id;
+    found.entry.message = res.id;
     found.entry.state = res.delivered ? 'ok' : 'late';
     if (found.disc.id === undefined && found.disc.entries[0] === found.entry) found.disc.id = `h:${res.id}`;
     return found.disc.key;
@@ -332,31 +333,31 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     return found.disc.key;
   }
 
-  // Менять можно только фрагмент, которого агент ещё не получил: «late» и есть ожидание в очереди
-  function cancel(note: number): number | null {
-    const found = pendingOf(note);
+  // Менять можно только сообщение, которое агент ещё не получил: «late» и есть ожидание в очереди
+  function cancel(message: number): number | null {
+    const found = pendingOf(message);
     if (!found) return null;
     const {disc, entry} = found;
     disc.entries = disc.entries.filter(item => item !== entry);
-    // Тред человека без реплик исчезает целиком; у треда агента остаётся его слово
+    // Тред человека без сообщений исчезает целиком; у треда агента остаётся его слово
     if (!disc.entries.length && disc.author === 'human') discs = discs.filter(item => item !== disc);
     return disc.key;
   }
 
-  function edit(note: number, text: string): number | null {
-    const found = pendingOf(note);
+  function edit(message: number, text: string): number | null {
+    const found = pendingOf(message);
     if (!found) return null;
     found.entry.text = text;
     return found.disc.key;
   }
 
-  const pendingText = (note: number) => pendingOf(note)?.entry.text ?? null;
+  const pendingText = (message: number) => pendingOf(message)?.entry.text ?? null;
 
   function deliver(delivered: number): number[] {
     const changed: number[] = [];
     for (const disc of discs) {
       for (const entry of disc.entries) {
-        if (entry.state === 'late' && entry.note !== undefined && entry.note <= delivered) {
+        if (entry.state === 'late' && entry.message !== undefined && entry.message <= delivered) {
           entry.state = 'ok';
           if (!changed.includes(disc.key)) changed.push(disc.key);
         }
@@ -370,8 +371,8 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     answers[answer.id].push(answer.text);
     if (nextCursor !== undefined) cur = nextCursor;
     else cur++;
-    const disc = discOfNote(answer.id);
-    // Ответ агента, как и реплика человека, снова открывает решённый тред
+    const disc = discOfMessage(answer.id);
+    // Ответ агента, как и сообщение человека, снова открывает решённый тред
     if (disc) disc.status = 'open';
     return disc ? disc.key : null;
   }
@@ -387,13 +388,13 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   }
 
   interface IncomingEntry {
-    note: number | undefined;
+    message: number | undefined;
     client_id: string | undefined;
     text: string;
     state: ReplyState | undefined;
   }
 
-  // Реплики человека в треде с сервера и ответы агента на них: ответ стоит после реплики, на которую он дан
+  // Реплики человека в треде с сервера и ответы агента на них: ответ стоит после сообщения, на которую он дан
   function incomingEntries(inc: ServerDiscussion): {entries: IncomingEntry[]; said: Record<number, string[]>} {
     const entries: IncomingEntry[] = [];
     const said: Record<number, string[]> = {};
@@ -401,12 +402,12 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     if (inc.author !== 'agent') {
       const raw = inc.id ? +String(inc.id).slice(2) : Number.NaN;
       last = Number.isNaN(raw) ? undefined : raw;
-      entries.push({note: last, client_id: inc.client_id, text: inc.text || '', state: inc.state});
+      entries.push({message: last, client_id: inc.client_id, text: inc.text || '', state: inc.state});
     }
     for (const item of inc.replies || []) {
       if (item.author === 'human') {
-        last = item.note;
-        entries.push({note: item.note, client_id: item.client_id, text: item.text, state: item.state});
+        last = item.message;
+        entries.push({message: item.message, client_id: item.client_id, text: item.text, state: item.state});
       } else if (last !== null && last !== undefined) {
         said[last] = said[last] || [];
         said[last].push(item.text);
@@ -459,30 +460,30 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       disc.status = inc.status || 'open';
       const {entries, said} = incomingEntries(inc);
       const merged: SentReply[] = entries.map(item => {
-        // Номер или client_id: фрагмент, отправленный отсюда, узнаётся и до того, как POST note вернул номер
+        // Номер или client_id: сообщение, отправленный отсюда, узнаётся и до того, как POST message вернул номер
         const known = disc.entries.find(
           old =>
-            (old.note !== undefined && old.note === item.note) ||
+            (old.message !== undefined && old.message === item.message) ||
             (Boolean(item.client_id) && old.client_id === item.client_id),
         );
         if (known) {
-          known.note = item.note;
+          known.message = item.message;
           return known;
         }
         return {
           key: nextKey++,
-          note: item.note,
+          message: item.message,
           client_id: item.client_id,
           text: item.text,
-          state: item.state || (item.note !== undefined ? 'late' : 'sending'),
+          state: item.state || (item.message !== undefined ? 'late' : 'sending'),
           err: undefined,
         };
       });
       disc.entries = [...merged, ...disc.entries.filter(old => !merged.includes(old))];
       // Ответы только дописываются: событие могло принести ответ позже, чем собраны эти данные
-      for (const [note, texts] of Object.entries(said)) {
-        const noteId = Number(note);
-        if (!answers[noteId] || answers[noteId].length < texts.length) answers[noteId] = texts;
+      for (const [message, texts] of Object.entries(said)) {
+        const messageId = Number(message);
+        if (!answers[messageId] || answers[messageId].length < texts.length) answers[messageId] = texts;
       }
       fromServer.push(disc);
     }
@@ -507,10 +508,10 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     discs
       .flatMap(disc => disc.entries)
       .filter(
-        (entry): entry is SentReply & {note: number} =>
-          entry.note !== undefined && entry.state === 'ok' && !answers[entry.note],
+        (entry): entry is SentReply & {message: number} =>
+          entry.message !== undefined && entry.state === 'ok' && !answers[entry.message],
       )
-      .map(entry => entry.note);
+      .map(entry => entry.message);
   const hasLate = () => discs.some(disc => disc.entries.some(entry => entry.state === 'late'));
   const cursor = () => cur;
 
@@ -552,10 +553,16 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   // Снимок тредов в формате D.discussions: place читает его обратно
   function snapshot(): ServerDiscussion[] {
     const said = (entry: SentReply): DiscussionReply[] =>
-      (entry.note !== undefined ? answers[entry.note] || [] : []).map(text => ({author: 'agent' as const, text}));
+      (entry.message !== undefined ? answers[entry.message] || [] : []).map(text => ({author: 'agent' as const, text}));
     return discs.map(disc => {
       const replies: DiscussionReply[] = disc.entries.flatMap(entry => [
-        {author: 'human' as const, text: entry.text, note: entry.note, client_id: entry.client_id, state: entry.state},
+        {
+          author: 'human' as const,
+          text: entry.text,
+          message: entry.message,
+          client_id: entry.client_id,
+          state: entry.state,
+        },
         ...said(entry),
       ]);
       const item: ServerDiscussion = {
@@ -569,7 +576,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       };
       if (disc.kind) item.kind = disc.kind;
       if (disc.author === 'agent') return {...item, text: disc.text, replies};
-      // У вопроса человека первая реплика — сам вопрос: она идёт в text, а не в replies
+      // У вопроса человека первое сообщение — сам вопрос: она идёт в text, а не в replies
       const [first, ...rest] = replies;
       return {...item, text: first?.text || '', client_id: first?.client_id, replies: rest};
     });

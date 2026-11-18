@@ -34,82 +34,82 @@ class CatalogCase(unittest.TestCase):
 
 class Notes(CatalogCase):
     def test_note_gets_next_id_and_only_known_fields(self):
-        first = catalog.add_note(
+        first = catalog.add_message(
             self.dir, {"path": "a.py", "text": "почему?", "client_id": "c1", "start": None, "tab": "t1"}
         )
-        second = catalog.add_note(self.dir, {"text": "и тут"})
+        second = catalog.add_message(self.dir, {"text": "и тут"})
         self.assertEqual(first, {"id": 1, "path": "a.py", "text": "почему?", "client_id": "c1"})
         self.assertEqual(second["id"], 2)
-        self.assertEqual(catalog.read_notes(self.dir), [first, second])
+        self.assertEqual(catalog.read_messages(self.dir), [first, second])
         self.assertEqual(json.loads(self.read("feedback.jsonl").splitlines()[0])["text"], "почему?")
 
     def test_concurrent_notes_get_distinct_ids(self):
-        threads = [threading.Thread(target=catalog.add_note, args=(self.dir, {"text": "x"})) for _ in range(20)]
+        threads = [threading.Thread(target=catalog.add_message, args=(self.dir, {"text": "x"})) for _ in range(20)]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
-        self.assertEqual([n["id"] for n in catalog.read_notes(self.dir)], list(range(1, 21)))
+        self.assertEqual([n["id"] for n in catalog.read_messages(self.dir)], list(range(1, 21)))
 
     def test_unfinished_last_line_is_not_a_record(self):
         self.write("feedback.jsonl", '{"id": 1}\n{"id": 2')
-        self.assertEqual(catalog.read_notes(self.dir), [{"id": 1}])
+        self.assertEqual(catalog.read_messages(self.dir), [{"id": 1}])
 
     def test_no_files_no_records(self):
-        self.assertEqual(catalog.read_notes(self.dir), [])
+        self.assertEqual(catalog.read_messages(self.dir), [])
         self.assertEqual(catalog.read_replies(self.dir), [])
 
 
 class PendingNotes(CatalogCase):
-    """Фрагмент, которого агент ещё не получил: человек может исправить его или отменить."""
+    """Сообщение, которого агент ещё не получил: человек может исправить его или отменить."""
 
     def test_edit_keeps_id_and_number_of_next(self):
-        first = catalog.add_note(self.dir, {"text": "вопос", "path": "a.py"})
-        catalog.edit_note(self.dir, first["id"], "вопрос")
-        second = catalog.add_note(self.dir, {"text": "и тут"})
-        self.assertEqual(catalog.read_notes(self.dir), [{"id": 1, "text": "вопрос", "path": "a.py"}, second])
+        first = catalog.add_message(self.dir, {"text": "вопос", "path": "a.py"})
+        catalog.edit_message(self.dir, first["id"], "вопрос")
+        second = catalog.add_message(self.dir, {"text": "и тут"})
+        self.assertEqual(catalog.read_messages(self.dir), [{"id": 1, "text": "вопрос", "path": "a.py"}, second])
         self.assertEqual(second["id"], 2)
 
     def test_canceled_note_is_not_read_but_keeps_its_number(self):
-        catalog.add_note(self.dir, {"text": "первый"})
-        catalog.cancel_note(self.dir, 1)
-        second = catalog.add_note(self.dir, {"text": "второй"})
-        self.assertEqual(catalog.read_notes(self.dir), [second])
+        catalog.add_message(self.dir, {"text": "первый"})
+        catalog.cancel_message(self.dir, 1)
+        second = catalog.add_message(self.dir, {"text": "второй"})
+        self.assertEqual(catalog.read_messages(self.dir), [second])
         self.assertEqual(second["id"], 2)
         self.assertEqual(
             json.loads(self.read("feedback.jsonl").splitlines()[0]), {"id": 1, "text": "первый", "canceled": True}
         )
 
     def test_delivered_note_cannot_be_changed(self):
-        catalog.add_note(self.dir, {"text": "вопрос"})
+        catalog.add_message(self.dir, {"text": "вопрос"})
         catalog.mark_delivered(self.dir, 1)
         with self.assertRaisesRegex(ValueError, "агент уже получил"):
-            catalog.edit_note(self.dir, 1, "другой")
+            catalog.edit_message(self.dir, 1, "другой")
         with self.assertRaisesRegex(ValueError, "агент уже получил"):
-            catalog.cancel_note(self.dir, 1)
-        self.assertEqual(catalog.read_notes(self.dir)[0]["text"], "вопрос")
+            catalog.cancel_message(self.dir, 1)
+        self.assertEqual(catalog.read_messages(self.dir)[0]["text"], "вопрос")
 
     def test_missing_note_and_empty_text_are_refused(self):
-        with self.assertRaisesRegex(ValueError, "нет фрагмента #7"):
-            catalog.cancel_note(self.dir, 7)
-        catalog.add_note(self.dir, {"text": "вопрос"})
+        with self.assertRaisesRegex(ValueError, "нет сообщения #7"):
+            catalog.cancel_message(self.dir, 7)
+        catalog.add_message(self.dir, {"text": "вопрос"})
         with self.assertRaisesRegex(ValueError, "пустой текст"):
-            catalog.edit_note(self.dir, 1, "  ")
-        self.assertEqual(catalog.read_notes(self.dir)[0]["text"], "вопрос")
+            catalog.edit_message(self.dir, 1, "  ")
+        self.assertEqual(catalog.read_messages(self.dir)[0]["text"], "вопрос")
 
     def test_canceled_note_cannot_be_changed_but_canceling_again_is_fine(self):
-        catalog.add_note(self.dir, {"text": "вопрос"})
-        catalog.cancel_note(self.dir, 1)
+        catalog.add_message(self.dir, {"text": "вопрос"})
+        catalog.cancel_message(self.dir, 1)
         # Повторная отмена цели уже достигла: она не ошибка, а правка отменённого — ошибка
-        catalog.cancel_note(self.dir, 1)
+        catalog.cancel_message(self.dir, 1)
         with self.assertRaisesRegex(ValueError, "уже отменён"):
-            catalog.edit_note(self.dir, 1, "ещё")
-        self.assertEqual(catalog.read_notes(self.dir), [])
+            catalog.edit_message(self.dir, 1, "ещё")
+        self.assertEqual(catalog.read_messages(self.dir), [])
 
 
 class Replies(CatalogCase):
     def test_reply_goes_after_its_note(self):
-        catalog.add_note(self.dir, {"text": "вопрос"})
+        catalog.add_message(self.dir, {"text": "вопрос"})
         catalog.add_reply(self.dir, 1, "ответ")
         self.assertEqual(catalog.read_replies(self.dir), [{"id": 1, "text": "ответ"}])
 
@@ -237,32 +237,32 @@ class Statuses(CatalogCase):
     def test_human_reply_reopens_thread_of_human_and_comment_of_agent(self):
         catalog.set_status(self.dir, "a:x", "resolved")
         catalog.set_status(self.dir, "h:1", "resolved")
-        catalog.add_note(self.dir, {"text": "вопрос"})
-        catalog.add_note(self.dir, {"text": "ответ в треде", "thread": 1})
+        catalog.add_message(self.dir, {"text": "вопрос"})
+        catalog.add_message(self.dir, {"text": "ответ в треде", "thread": 1})
         self.assertEqual(catalog.read_resolved(self.dir), {"a:x": "resolved", "h:1": "open"})
-        catalog.add_note(self.dir, {"text": "ответ агенту", "thread": "a:x"})
+        catalog.add_message(self.dir, {"text": "ответ агенту", "thread": "a:x"})
         self.assertEqual(catalog.read_resolved(self.dir), {"a:x": "open", "h:1": "open"})
 
     def test_new_root_question_and_reanalysis_request_touch_no_status(self):
         catalog.set_status(self.dir, "h:1", "resolved")
-        catalog.add_note(self.dir, {"text": "ещё вопрос"})
-        catalog.add_note(self.dir, {"kind": "reanalyze"})
+        catalog.add_message(self.dir, {"text": "ещё вопрос"})
+        catalog.add_message(self.dir, {"kind": "reanalyze"})
         self.assertEqual(catalog.read_resolved(self.dir), {"h:1": "resolved"})
 
-    def test_agent_reply_reopens_discussion_of_the_fragment(self):
-        catalog.add_note(self.dir, {"text": "вопрос"})
-        catalog.add_note(self.dir, {"text": "ещё", "thread": 1})
+    def test_agent_reply_reopens_discussion_of_the_message(self):
+        catalog.add_message(self.dir, {"text": "вопрос"})
+        catalog.add_message(self.dir, {"text": "ещё", "thread": 1})
         catalog.set_status(self.dir, "h:1", "resolved")
         catalog.add_reply(self.dir, 2, "вот")
         self.assertEqual(catalog.read_resolved(self.dir), {"h:1": "open"})
 
     def test_agent_reply_to_reanalysis_request_touches_no_status(self):
-        catalog.add_note(self.dir, {"kind": "reanalyze"})
+        catalog.add_message(self.dir, {"kind": "reanalyze"})
         catalog.add_reply(self.dir, 1, "готово")
         self.assertEqual(catalog.read_resolved(self.dir), {})
 
     def test_agent_reply_to_feedback_reopens_its_branch(self):
-        catalog.add_note(self.dir, {"kind": "feedback", "text": "не работает кнопка"})
+        catalog.add_message(self.dir, {"kind": "feedback", "text": "не работает кнопка"})
         catalog.set_status(self.dir, "h:1", "resolved")
         catalog.add_reply(self.dir, 1, "черновик")
         self.assertEqual(catalog.read_resolved(self.dir), {"h:1": "open"})
@@ -296,7 +296,7 @@ class DataVersion(CatalogCase):
 
     def test_ignores_correspondence(self):
         before = catalog.data_version(self.dir)
-        catalog.add_note(self.dir, {"text": "вопрос"})
+        catalog.add_message(self.dir, {"text": "вопрос"})
         self.assertEqual(catalog.data_version(self.dir), before)
 
 

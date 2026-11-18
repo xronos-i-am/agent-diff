@@ -14,7 +14,7 @@
 
 ## Вывод для issue #9
 
-Главное: на всех основных харнессах, кроме Codex, есть фоновая шелл-команда, о **выходе** которой харнесс сам сообщает агенту и будит его, даже если ход уже кончился. Построчных событий, как у `Monitor`, нет нигде, кроме Claude Code. Поэтому вариант `--next` из issue — «дождаться одного фрагмента, напечатать, выйти» — ложится на эти харнессы лучше, чем `--watch`: каждый фрагмент — это выход процесса, а значит, уведомление.
+Главное: на всех основных харнессах, кроме Codex, есть фоновая шелл-команда, о **выходе** которой харнесс сам сообщает агенту и будит его, даже если ход уже кончился. Построчных событий, как у `Monitor`, нет нигде, кроме Claude Code. Поэтому вариант `--next` из issue — «дождаться одного сообщения, напечатать, выйти» — ложится на эти харнессы лучше, чем `--watch`: каждое сообщение — это выход процесса, а значит, уведомление.
 
 | Вариант из issue | Где работает | Где не работает или работает с оговорками |
 |---|---|---|
@@ -24,7 +24,7 @@
 | Слой в `SKILL.md` (механизм описан словами, `Monitor` — пример) | Нужен везде: имена инструментов и параметров разные (`run_in_background` / `background` / `is_background`), подстановки каталога скилла тоже (`${CLAUDE_SKILL_DIR}` у Claude Code, `${KIMI_SKILL_DIR}` у Kimi Code, относительные пути у OpenCode) | — |
 | Внешний канал (agent-chat, #8) | OpenCode V2: `POST /api/session/:id/synthetic` или `/prompt` будит сессию, а `OPENCODE_SESSION_ID` уже есть в окружении шелла. Kimi Code: `POST /api/v1/sessions/{id}/prompts`, но только для сессий под `kimi web`. Claude Code: channels (`notifications/claude/channel`) — research preview и только с авторизацией Anthropic, то есть не с GLM Coding Plan. Codex: app-server `turn/start` / `turn/steer` — подключиться к уже открытой TUI-сессии **(не подтверждено)**. Последняя миля для любого TUI — tmux: так работает Claude Squad | Обычный MCP: по спецификации 2026-07-28 сервер не может начать новый ход модели, а Cline уведомления в ход модели не превращает |
 
-Рекомендация из issue подтверждается: `--next` плюс слой в `SKILL.md` покрывают Claude Code, OpenCode, Kimi Code и Gemini CLI без внешнего канала. Codex остаётся с блокирующим опросом. Отметка «агент слушает» на странице особенно нужна для Kimi Code и Gemini: там уведомление тихо выключается таймаутом или настройкой. Отдельно стоит иметь в виду: у OpenCode V2 есть дешёвый третий путь — сам `agent-diff` шлёт фрагмент через HTTP API в сессию `$OPENCODE_SESSION_ID`, и слушатель не нужен. Как `agent-diff` найдёт адрес и пароль сервера, не выяснено.
+Рекомендация из issue подтверждается: `--next` плюс слой в `SKILL.md` покрывают Claude Code, OpenCode, Kimi Code и Gemini CLI без внешнего канала. Codex остаётся с блокирующим опросом. Отметка «агент слушает» на странице особенно нужна для Kimi Code и Gemini: там уведомление тихо выключается таймаутом или настройкой. Отдельно стоит иметь в виду: у OpenCode V2 есть дешёвый третий путь — сам `agent-diff` шлёт сообщение через HTTP API в сессию `$OPENCODE_SESSION_ID`, и слушатель не нужен. Как `agent-diff` найдёт адрес и пароль сервера, не выяснено.
 
 ## Сводная таблица
 
@@ -69,7 +69,7 @@
 - HTTP API: `POST /api/session/:sessionID/synthetic` — «Durably admit synthetic session input and schedule execution unless resume is false», доставка `steer` или `queue` (`packages/protocol/src/groups/session.ts:398-416`). `POST /api/session/:sessionID/prompt` делает то же для пользовательского сообщения (`session.ts:337-355`). Варианты `Delivery`: `"steer" | "queue"` (`packages/schema/src/session-inbox.ts:11`).
 - Шелл-команды агента получают `OPENCODE_SESSION_ID`, `OPENCODE=1`, `AGENT=1` (`packages/core/src/tool/plugin/shell.ts:207-210`). Значит, `agent-diff`, запущенный из сессии, знает её id.
 - Как найти адрес сервера и пароль (Basic, пользователь `opencode`, `packages/server/src/auth.ts:18-35`) из шелла — не выяснено **(не подтверждено)**.
-- Плагины (новый API V2): `ctx.session.synthetic({ sessionID, text })` и хук `experimental.idle`, который срабатывает перед уходом сессии в простой (`packages/plugin/src/README.md:126-147`, `packages/plugin/src/promise/session.ts:201-220`). Плагин мог бы сам следить за каталогом `agent-diff` и вписывать фрагменты. Хук помечен experimental.
+- Плагины (новый API V2): `ctx.session.synthetic({ sessionID, text })` и хук `experimental.idle`, который срабатывает перед уходом сессии в простой (`packages/plugin/src/README.md:126-147`, `packages/plugin/src/promise/session.ts:201-220`). Плагин мог бы сам следить за каталогом `agent-diff` и вписывать сообщения. Хук помечен experimental.
 
 ### V1
 

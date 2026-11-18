@@ -1,4 +1,4 @@
-"""Правки рабочего дерева после разбора: серые строки, перенос аннотации и фрагментов
+"""Правки рабочего дерева после разбора: серые строки, перенос аннотации и сообщений
 и пересборка данных страницы на настоящем git."""
 
 import json
@@ -171,16 +171,16 @@ class LiveTest(unittest.TestCase):
 
     def test_note_lines_follow_to_current_snapshot(self):
         self.write("a.py", self.lines("line1 FIX line3"))
-        self.note(self.prepare()["head"], "a.py", 3, 3)
+        self.message(self.prepare()["head"], "a.py", 3, 3)
         self.write("a.py", self.lines("NEW line1 FIX line3"))
         live.refresh(self.dir)
         data, _ = page_data(self.dir)
-        self.assertEqual([(n["start"], n["end"]) for n in data["notes"]], [(4, 4)])
-        # В feedback.jsonl фрагмент остаётся на своём снимке: агент читает код этого снимка
+        self.assertEqual([(n["start"], n["end"]) for n in data["messages"]], [(4, 4)])
+        # В feedback.jsonl сообщение остаётся на своём снимке: агент читает код этого снимка
         with open(os.path.join(self.dir, "feedback.jsonl")) as f:
             self.assertEqual(json.loads(f.readline())["start"], 3)
 
-    def note(self, snapshot, path, start, end):
+    def message(self, snapshot, path, start, end):
         with open(os.path.join(self.dir, "feedback.jsonl"), "w") as f:
             f.write(
                 json.dumps(
@@ -200,30 +200,30 @@ class LiveTest(unittest.TestCase):
     def test_note_follows_renamed_file(self):
         body = "".join(f"line{n}\n" for n in range(1, 11))
         self.write("a.py", body + "FIX\n")
-        self.note(self.prepare()["head"], "a.py", 10, 10)
+        self.message(self.prepare()["head"], "a.py", 10, 10)
         os.remove(os.path.join(self.repo, "a.py"))
         self.write("b.py", "NEW1\nNEW2\n" + body + "FIX\n")
         live.refresh(self.dir)
         data, _ = page_data(self.dir)
-        self.assertEqual([(n["path"], n["start"], n["end"]) for n in data["notes"]], [("b.py", 12, 12)])
+        self.assertEqual([(n["path"], n["start"], n["end"]) for n in data["messages"]], [("b.py", 12, 12)])
 
     def test_note_of_deleted_file_keeps_path_and_loses_lines(self):
         self.write("a.py", self.lines("line1 FIX"))
-        self.note(self.prepare()["head"], "a.py", 2, 2)
+        self.message(self.prepare()["head"], "a.py", 2, 2)
         os.remove(os.path.join(self.repo, "a.py"))
         live.refresh(self.dir)
         data, _ = page_data(self.dir)
-        self.assertEqual([(n["path"], n["start"], n["end"]) for n in data["notes"]], [("a.py", None, None)])
+        self.assertEqual([(n["path"], n["start"], n["end"]) for n in data["messages"]], [("a.py", None, None)])
         self.assertTrue(data["discussions"][0]["anchor"]["lost"])
 
     def test_note_of_missing_snapshot_stays_in_place(self):
         self.write("a.py", self.lines("line1 FIX line3"))
         self.prepare()
-        self.note("0" * 40, "a.py", 3, 3)
+        self.message("0" * 40, "a.py", 3, 3)
         self.write("a.py", self.lines("NEW line1 FIX line3"))
         live.refresh(self.dir)
         data, _ = page_data(self.dir)
-        self.assertEqual([(n["path"], n["start"], n["end"]) for n in data["notes"]], [("a.py", 3, 3)])
+        self.assertEqual([(n["path"], n["start"], n["end"]) for n in data["messages"]], [("a.py", 3, 3)])
 
     def test_comment_and_group_follow_renamed_new_file(self):
         body = "".join(f"new{n}\n" for n in range(1, 11))
@@ -253,7 +253,7 @@ class LiveTest(unittest.TestCase):
 
     def test_discussion_anchors_follow_edit_and_keep_ids(self):
         self.write("a.py", self.lines("line1 FIX line3 FIX2"))
-        self.note(self.prepare()["head"], "a.py", 3, 3)
+        self.message(self.prepare()["head"], "a.py", 3, 3)
         self.annotate(
             [
                 {"path": "a.py", "side": "new", "line": 2, "text": "о FIX"},
@@ -261,7 +261,7 @@ class LiveTest(unittest.TestCase):
             ]
         )
         before = [d["id"] for d in page_data(self.dir)[0]["discussions"]]
-        # Строку FIX2 удалили, а выше вставили строку: FIX и фрагмент едут вниз, у FIX2 строки больше нет
+        # Строку FIX2 удалили, а выше вставили строку: FIX и сообщение едут вниз, у FIX2 строки больше нет
         self.write("a.py", self.lines("NEW line1 FIX line3"))
         self.assertTrue(live.refresh(self.dir))
         found = page_data(self.dir)[0]["discussions"]

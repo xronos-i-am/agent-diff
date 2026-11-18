@@ -1,4 +1,4 @@
-"""Обмен со страницей: сервер принимает выделенные фрагменты, next доставляет их агенту,
+"""Обмен со страницей: сервер принимает выделенные сообщения, next доставляет их агенту,
 а ответы агента и правки аннотации сервер отдаёт странице."""
 
 import contextlib
@@ -29,7 +29,7 @@ from page import LAUNCHERS, build_page, open_window, page_data, violations, wind
 SERVER_GONE = "сервер страницы погас"
 
 # Состояния ответов --next и --reply: по ним агент решает, что делать дальше
-STATE_FRAGMENTS = "fragments"
+STATE_MESSAGES = "messages"
 STATE_EMPTY = "empty"
 STATE_DONE = "done"
 STATE_SUPERSEDED = "superseded"
@@ -41,11 +41,11 @@ POLL_SCALE = float(os.environ.get("AGENT_DIFF_POLL_SCALE", "1"))
 
 # Вкладка шлёт alive раз в минуту: молчит три — закрыта, даже если bye не дошёл
 TAB_TTL = 180
-# next трогает agent.alive всё время, пока ждёт фрагментов, сколько бы ни шёл его --wait, а между вызовами
+# next трогает agent.alive всё время, пока ждёт сообщений, сколько бы ни шёл его --wait, а между вызовами
 # агент отвечает на прошлую пачку: файл старше пяти минут — агент не слушает, а не занят ответом
 LISTEN_TTL = 5 * 60
-# Сколько POST note ждёт, пока next напечатает фрагмент агенту: агент, который ждёт, получает его сразу,
-# а занятый ответом — следующим вызовом, и страница ставит фрагмент в очередь
+# Сколько POST message ждёт, пока next напечатает сообщение агенту: агент, который ждёт, получает его сразу,
+# а занятый ответом — следующим вызовом, и страница ставит сообщение в очередь
 DELIVER_WAIT = 10
 # Без вкладок и без агента сервер ждёт меньше: комментарии со страницы всё равно некому получить
 NO_AGENT_IDLE = 5 * 60
@@ -72,7 +72,7 @@ REFRESH_EVERY = 1.5
 REFRESH_DUTY = 20
 # Потолок паузы: один долгий снимок на холодном кэше не прячет правки рабочего дерева на минуты
 REFRESH_MAX = 15
-# Как часто POST note смотрит, напечатал ли next фрагмент
+# Как часто POST message смотрит, напечатал ли next сообщение
 DELIVER_POLL = 0.2 * POLL_SCALE
 # Как часто stop смотрит, убрал ли сервер server.url
 STOP_POLL = 0.1 * POLL_SCALE
@@ -123,8 +123,8 @@ def wait_agent(path, since, timeout):
 def listening(now, alive_mtime):
     """Агент слушает, пока next трогал agent.alive не раньше LISTEN_TTL назад.
 
-    Фрагмент, который ждёт доставки, ещё не значит, что агент не слушает: он отвечает на прошлую пачку,
-    а фрагмент уйдёт со следующим вызовом."""
+    Сообщение, который ждёт доставки, ещё не значит, что агент не слушает: он отвечает на прошлую пачку,
+    а сообщение уйдёт со следующим вызовом."""
     return alive_mtime is not None and now - alive_mtime <= LISTEN_TTL
 
 
@@ -140,7 +140,7 @@ def should_stop(now, started, tabs, bye_at, agent, idle_limit, window_closed=Fal
 
 
 def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
-    """Отдаёт страницу и принимает фрагменты с комментарием в feedback.jsonl; гаснет, когда вкладок нет.
+    """Отдаёт страницу и принимает сообщения с комментарием в feedback.jsonl; гаснет, когда вкладок нет.
 
     ready_fd — канал готовности от start: в него идёт вывод старта, а когда порт слушается — READY и закрытие."""
     # Любой сайт в браузере может слать запросы на 127.0.0.1: без токена в адресе сервер не отвечает
@@ -234,7 +234,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
             # application/json с чужого сайта браузер шлёт только после preflight, а на него сервер не отвечает
             action = self.path.removeprefix(f"/{token}/")
             if (
-                action not in ("note", "cancel", "edit", "alive", "bye", "events", "open", "stop", "resolve")
+                action not in ("message", "cancel", "edit", "alive", "bye", "events", "open", "stop", "resolve")
                 or self.headers.get("Content-Type", "").split(";")[0] != "application/json"
             ):
                 return self.reply_error(
@@ -298,9 +298,9 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 return self.reply_error(400, str(e), "обновите страницу")
             self.reply(200, "{}", "application/json")
 
-        def post_note(self, note):
-            record = catalog.add_note(path, note)
-            # Ответ ждёт next: страница сразу видит, получил ли агент фрагмент
+        def post_message(self, message):
+            record = catalog.add_message(path, message)
+            # Ответ ждёт next: страница сразу видит, получил ли агент сообщение
             deadline = time.time() + DELIVER_WAIT
             while catalog.read_delivered(path) < record["id"] and time.time() < deadline:
                 time.sleep(DELIVER_POLL)
@@ -310,24 +310,24 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 "application/json",
             )
 
-        def note_number(self, body):
-            """Номер фрагмента из запроса страницы: положительное целое; иначе ValueError с ответом 400."""
-            note_id = body.get("id")
-            if not isinstance(note_id, int) or isinstance(note_id, bool) or note_id < 1:
-                raise ValueError("нет номера фрагмента")
-            return note_id
+        def message_number(self, body):
+            """Номер сообщения из запроса страницы: положительное целое; иначе ValueError с ответом 400."""
+            message_id = body.get("id")
+            if not isinstance(message_id, int) or isinstance(message_id, bool) or message_id < 1:
+                raise ValueError("нет номера сообщения")
+            return message_id
 
         def post_cancel(self, body):
-            # Отмена и правка доходят только до фрагмента, которого --next ещё не напечатал
+            # Отмена и правка доходят только до сообщения, которое --next ещё не напечатал
             try:
-                catalog.cancel_note(path, self.note_number(body))
+                catalog.cancel_message(path, self.message_number(body))
             except ValueError as e:
                 return self.reply_error(400, str(e), "обновите страницу")
             self.reply(200, "{}", "application/json")
 
         def post_edit(self, body):
             try:
-                catalog.edit_note(path, self.note_number(body), body.get("text"))
+                catalog.edit_message(path, self.message_number(body), body.get("text"))
             except ValueError as e:
                 return self.reply_error(400, str(e), "обновите страницу")
             self.reply(200, "{}", "application/json")
@@ -520,11 +520,11 @@ def stop(path):
     return {"display": "сервер остановлен"}
 
 
-# Длинный фрагмент целиком лежит в feedback.jsonl: в выводе агенту хватает начала
-NOTE_CODE_LINES = 40
+# Длинное сообщение целиком лежит в feedback.jsonl: в выводе агенту хватает начала
+MESSAGE_CODE_LINES = 40
 # Ответ в треде напоминает агенту его последний ответ в нём: начала хватает, чтобы узнать разговор
 NOTE_REPLY_LINES = 5
-# Сколько next ждёт фрагментов без --wait, прежде чем выйти пустым: обычный вызов шелла у Codex ограничен
+# Сколько next ждёт сообщений без --wait, прежде чем выйти пустым: обычный вызов шелла у Codex ограничен
 # 5 минутами, а висящую дольше команду харнесс убил бы, не дав ей сказать, что делать дальше.
 # Фоновой команде SKILL.md велит --wait 540: каждый её выход будит агента, а фон у Kimi Code по умолчанию
 # живёт 10 минут, у Claude Code — 30
@@ -537,13 +537,13 @@ def wait_arg(wait):
 
 
 def last_reply(replies, ids):
-    """Последний ответ агента на фрагменты ids или None."""
+    """Последний ответ агента на сообщения ids или None."""
     texts = [r["text"] for r in replies if r["id"] in ids]
     return texts[-1] if texts else None
 
 
 def wants_reply(r):
-    """Фрагмент с комментарием ждёт ответа агента, а просьба о повторном анализе — нет."""
+    """Сообщение с комментарием ждёт ответа агента, а просьба о повторном анализе — нет."""
     return r.get("kind") != discussions.REANALYZE and r.get("text") is not None
 
 
@@ -601,21 +601,21 @@ def quoted(text, source):
     return out
 
 
-def note_block(path, r, records, wait=None):
-    """Блок `◆ agent-diff #N` фрагмента r для агента; records — все фрагменты каталога, для тредов;
+def message_block(path, r, records, wait=None):
+    """Блок `◆ agent-diff #N` сообщения r для агента; records — все сообщения каталога, для тредов;
     wait — --wait, с которым ждёт команда ответа."""
     lines = (r.get("code") or "").split("\n")
     # Тред без якоря — без стороны и строк: слова None в заголовке нет
     where = "" if r.get("side") is None else str(r["side"])
-    # У фрагмента без строк — файл удалён между снимками — только сторона, как where на странице
+    # У сообщения без строк — файл удалён между снимками — только сторона, как where на странице
     if r.get("start") is not None and where:
         where += f":{r['start']}" + (f"–{r.get('end')}" if r.get("end") != r["start"] else "")
-    # Правые строки фрагмента — на снимке, который показывала страница: после правок он новее
+    # Правые строки сообщения — на снимке, который показывала страница: после правок он новее
     # разобранного, а левые всегда на базе разбора
     where += f" · снимок {r['snapshot'][:10]}" if r.get("snapshot") and r.get("side") == "new" else ""
     thread = r.get("thread")
     if r.get("kind") == discussions.FEEDBACK:
-        # Обращение к владельцу скилла: у заметки нет ни файла, ни строк — заголовок называет её вид
+        # Обращение к владельцу скилла: у сообщения нет ни файла, ни строк — заголовок называет её вид
         out_ = [f"◆ agent-diff #{r['id']} · фидбек"]
     elif r.get("kind") == discussions.REANALYZE:
         # Просьба без строк и комментария: агенту хватает её названия и команды разбора
@@ -625,7 +625,7 @@ def note_block(path, r, records, wait=None):
             out_.append(f"  разобрать заново: {cmd}")
     elif isinstance(thread, str):
         # Ответ на комментарий или вопрос агента: сам текст — в annotations.json или questions.jsonl по id,
-        # а не копией в записи фрагмента
+        # а не копией в записи сообщения
         # Вид треда задаёт и метку блока, и поиск текста, и файл источника: остальное ниже общее
         if discussions.is_question(thread):
             kind, owner, finder, missing = "вопрос", "твой", find_question, "записи о вопросе нет"
@@ -657,7 +657,7 @@ def note_block(path, r, records, wait=None):
             out_.append("  твой последний ответ в треде:")
             out_ += quoted(answer, f"в {catalog.replies_file(path)}")
     elif thread:
-        # Код треда агент уже видел в его первом фрагменте: вместо кода — его последний ответ в треде
+        # Код треда агент уже видел в его первом сообщении: вместо кода — его последний ответ в треде
         ids = {x["id"] for x in records if x["id"] == thread or x.get("thread") == thread}
         if discussions.feedback_root(r, records):
             # Тред фидбека без файла и строк: заголовок называет вид, а не место
@@ -673,12 +673,14 @@ def note_block(path, r, records, wait=None):
                 out_.append(f"  🤖 … ещё {len(answer_lines) - NOTE_REPLY_LINES} строк — в {catalog.replies_file(path)}")
     else:
         out_ = [f"◆ agent-diff #{r['id']} · {r.get('path')} {where}"]
-        out_ += [f"  │ {line}" for line in lines[:NOTE_CODE_LINES]]
-        if len(lines) > NOTE_CODE_LINES:
-            out_.append(f"  │ … ещё {len(lines) - NOTE_CODE_LINES} строк — #{r['id']} в {catalog.notes_file(path)}")
+        out_ += [f"  │ {line}" for line in lines[:MESSAGE_CODE_LINES]]
+        if len(lines) > MESSAGE_CODE_LINES:
+            out_.append(
+                f"  │ … ещё {len(lines) - MESSAGE_CODE_LINES} строк — #{r['id']} в {catalog.messages_file(path)}"
+            )
     if wants_reply(r):
         out_.append(f"  комментарий: {r.get('text')}")
-        # Номер ответа — этого блока, а не треда: ответ встаёт под тем фрагментом, на который отвечает
+        # Номер ответа — этого блока, а не треда: ответ встаёт под тем сообщением, на которое отвечает
         out_.append(f"  ответ — текст в stdin: {reply_cmd(path, r['id'], wait)}")
     return "\n".join(out_)
 
@@ -688,13 +690,13 @@ def next_cmd(path, wait=None):
     return f"{TOOL} --next {path}{wait_arg(wait)}"
 
 
-def reply_cmd(path, note_id, wait=None):
-    """Команда ответа на фрагмент: та же, что стоит строкой «ответ — текст в stdin» блока."""
-    return f"{TOOL} --reply {path} {note_id}{wait_arg(wait)}"
+def reply_cmd(path, message_id, wait=None):
+    """Команда ответа на сообщение: та же, что стоит строкой «ответ — текст в stdin» блока."""
+    return f"{TOOL} --reply {path} {message_id}{wait_arg(wait)}"
 
 
-def fragment(path, r, records, wait=None):
-    """Фрагмент ответа --next: данные строки и команда, которой на неё отвечают."""
+def message(path, r, records, wait=None):
+    """Сообщение ответа --next: данные строки и команда, которой на него отвечают."""
     item = {
         "id": r["id"],
         "path": r.get("path"),
@@ -716,47 +718,47 @@ def fragment(path, r, records, wait=None):
     return item
 
 
-def next_notes(path, wait=None):
-    """Ждёт фрагменты, которые агент ещё не получил, и возвращает ответ команды --next: состояние, фрагменты,
+def next_messages(path, wait=None):
+    """Ждёт сообщения, которые агент ещё не получил, и возвращает ответ команды --next: состояние, сообщения,
     display и команду ожидания. Печатает его вызывающий.
 
-    Пока ждёт, трогает agent.alive: по нему сервер решает, слушает ли агент. Без фрагментов выходит через wait
+    Пока ждёт, трогает agent.alive: по нему сервер решает, слушает ли агент. Без сообщений выходит через wait
     секунд, без wait — через NEXT_WAIT, а когда сервер погас и удалил server.url, — сразу. Ждёт только последний вызов: прежний выходит,
-    и ждущих процессов не становится больше от ответа на старый фрагмент или лишнего --next."""
+    и ждущих процессов не становится больше от ответа на старое сообщение или лишнего --next."""
     me = catalog.take_wait(path)
     deadline = time.time() + (NEXT_WAIT if wait is None else wait)
     while True:
         catalog.touch_alive(path)
-        # Под замком: прежний вызов, ещё не заметивший нового, не напечатает тот же фрагмент второй раз
+        # Под замком: прежний вызов, ещё не заметивший нового, не напечатает то же сообщение второй раз
         with catalog.next_lock(path):
             if not catalog.owns_wait(path, me):
                 return {
                     "state": STATE_SUPERSEDED,
-                    "fragments": [],
+                    "messages": [],
                     "display": "ожидание перешло к новому вызову --next или --reply: этот вышел, звать заново не нужно",
                     "next_cmd": None,
                 }
             seen = catalog.read_delivered(path)
-            records = catalog.read_notes(path)
+            records = catalog.read_messages(path)
             fresh = [r for r in records if r["id"] > seen]
             if fresh:
-                blocks = [note_block(path, r, records, wait) for r in fresh]
+                blocks = [message_block(path, r, records, wait) for r in fresh]
                 blocks.append(
-                    "ждать следующих: ответ на последний фрагмент ждёт сам, а без строки «ответ — текст в stdin» — "
+                    "ждать следующих: ответ на последнее сообщение ждёт сам, а без строки «ответ — текст в stdin» — "
                     f"{next_cmd(path, wait)}"
                 )
                 catalog.mark_delivered(path, fresh[-1]["id"])
                 return {
-                    "state": STATE_FRAGMENTS,
-                    "fragments": [fragment(path, r, records, wait) for r in fresh],
+                    "state": STATE_MESSAGES,
+                    "messages": [message(path, r, records, wait) for r in fresh],
                     "display": "\n".join(blocks),
                     "next_cmd": next_cmd(path, wait),
                 }
-        # Фрагменты уже напечатаны: последний комментарий перед закрытием страницы не теряется
+        # Сообщения уже напечатаны: последний комментарий перед закрытием страницы не теряется
         if not catalog.has_url(path):
             return {
                 "state": STATE_DONE,
-                "fragments": [],
+                "messages": [],
                 "display": "разбор окончен: страница закрыта",
                 "next_cmd": None,
             }
@@ -764,14 +766,14 @@ def next_notes(path, wait=None):
             if server_gone(path):
                 return {
                     "state": STATE_DONE,
-                    "fragments": [],
+                    "messages": [],
                     "display": f"разбор окончен: {SERVER_GONE}",
                     "next_cmd": None,
                 }
             return {
                 "state": STATE_EMPTY,
-                "fragments": [],
-                "display": f"фрагментов нет — ждать дальше: {next_cmd(path, wait)}",
+                "messages": [],
+                "display": f"сообщений нет — ждать дальше: {next_cmd(path, wait)}",
                 "next_cmd": next_cmd(path, wait),
             }
         time.sleep(LISTEN_POLL)
@@ -800,52 +802,54 @@ def server_gone(path):
     return False
 
 
-def send_reply(path, note_id, text, wait=None):
-    """Ответ агента на фрагмент #note_id: страница показывает его под фрагментом; возвращает ответ команды --reply.
+def send_reply(path, message_id, text, wait=None):
+    """Ответ агента на сообщение #message_id: страница показывает его под сообщением; возвращает ответ команды --reply.
 
-    Ответ на последний полученный фрагмент без ответа ждёт следующих, как next: ответ и ожидание — одна
+    Ответ на последнее полученное сообщение без ответа ждёт следующих, как next: ответ и ожидание — одна
     команда, и цикл не рвётся оттого, что агент забыл позвать --next."""
-    notes = catalog.read_notes(path)
-    record = catalog.find_note(path, note_id, notes)
+    messages = catalog.read_messages(path)
+    record = catalog.find_message(path, message_id, messages)
     # Черновик фидбека едет в адрес New issue: слишком длинный не откроется формой, и агент узнаёт об этом
     # до записи ответа — сокращает и присылает заново
-    if discussions.feedback_root(record, notes):
+    if discussions.feedback_root(record, messages):
         problem = feedback.check(text)
         if problem:
             raise ValueError(problem)
-    catalog.add_reply(path, note_id, text)
+    catalog.add_reply(path, message_id, text)
     if not catalog.has_url(path):
         # Тем же началом, что у next: агент узнаёт конец разбора по одной строке
         return {
-            "replied": note_id,
+            "replied": message_id,
             "state": STATE_DONE,
-            "fragments": [],
-            "display": f"разбор окончен: {SERVER_GONE}, ответ на #{note_id} записан — "
+            "messages": [],
+            "display": f"разбор окончен: {SERVER_GONE}, ответ на #{message_id} записан — "
             "его покажет страница от нового --serve",
             "next_cmd": None,
         }
     waiting = unanswered(path)
     if waiting:
         return {
-            "replied": note_id,
+            "replied": message_id,
             "state": STATE_WAITING,
-            "fragments": [],
-            "display": f"ответ на #{note_id} на странице\n"
-            f"ждут ответа: {', '.join(f'#{i}' for i in waiting)} — ответ на последний ждёт следующих фрагментов",
+            "messages": [],
+            "display": f"ответ на #{message_id} на странице\n"
+            f"ждут ответа: {', '.join(f'#{i}' for i in waiting)} — ответ на последнее ждёт следующих сообщений",
             "next_cmd": None,
         }
-    payload = next_notes(path, wait)
-    payload["replied"] = note_id
-    payload["display"] = f"ответ на #{note_id} на странице\n" + payload["display"]
+    payload = next_messages(path, wait)
+    payload["replied"] = message_id
+    payload["display"] = f"ответ на #{message_id} на странице\n" + payload["display"]
     return payload
 
 
 def unanswered(path):
-    """Номера фрагментов, которые агент получил и которые ждут его ответа, а он ещё не ответил."""
+    """Номера сообщений, которые агент получил и которые ждут его ответа, а он ещё не ответил."""
     delivered = catalog.read_delivered(path)
     answered = {r["id"] for r in catalog.read_replies(path)}
     return [
-        r["id"] for r in catalog.read_notes(path) if r["id"] <= delivered and wants_reply(r) and r["id"] not in answered
+        r["id"]
+        for r in catalog.read_messages(path)
+        if r["id"] <= delivered and wants_reply(r) and r["id"] not in answered
     ]
 
 
@@ -888,7 +892,7 @@ def open_page(path):
         payload["restarted"] = True
         payload["display"] = (
             payload["display"]
-            + f"\n{SERVER_GONE} и запущен заново: --next вышел вместе с ним — ждать фрагментов: {wait_cmd}"
+            + f"\n{SERVER_GONE} и запущен заново: --next вышел вместе с ним — ждать сообщений: {wait_cmd}"
         )
         payload["next_cmd"] = wait_cmd
     return code, payload

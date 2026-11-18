@@ -1,4 +1,4 @@
-// Компоненты рендеринга тредов и статусов реплик.
+// Компоненты рендеринга тредов и статусов сообщений.
 import {plural} from '../format.ts';
 import type {Thread, ThreadItem} from '../talk.ts';
 import type {ReplyState} from '../types.ts';
@@ -29,7 +29,7 @@ function StatusIcon({state, err, view}: {state: ReplyState; err?: string; view: 
         : state === 'late'
           ? [
               'text-base-content/60 cursor-help',
-              'агент пока не получил — дойдёт, когда он снова начнёт ждать фрагментов',
+              'агент пока не получил — дойдёт, когда он снова начнёт ждать сообщений',
               '⏳',
             ]
           : ['text-error cursor-help', `сервер не принял комментарий (${err ?? ''})`, '✗'];
@@ -73,16 +73,16 @@ export interface ThreadActions {
   onReply: (threadKey: number, anchorEl: HTMLElement) => void;
   onResolve: (threadKey: number) => void;
   onReopen: (threadKey: number) => void;
-  // Правка и отмена отправленного, но не полученного агентом фрагмента
-  onEditNote: (threadKey: number, note: number, anchorEl: HTMLElement) => void;
-  onCancelNote: (note: number) => void;
+  // Правка и отмена отправленного, но не полученного агентом сообщения
+  onEditMessage: (threadKey: number, message: number, anchorEl: HTMLElement) => void;
+  onCancelMessage: (message: number) => void;
   // Публикация треда комментарием в PR/MR; undefined у разборов не по PR/MR — кнопки нет
   onToReview?: (threadKey: number) => void;
   // Создание issue из черновика фидбека; undefined — кнопки нет
   onToIssue?: (threadKey: number) => void;
 }
 
-export type ThreadSliceKind = 'sent' | 'agent' | 'wait' | 'resolved-note';
+export type ThreadSliceKind = 'sent' | 'agent' | 'wait' | 'resolved-message';
 
 export interface ThreadSlice {
   kind: ThreadSliceKind;
@@ -90,7 +90,7 @@ export interface ThreadSlice {
   item?: ThreadItem;
   isFirst: boolean;
   isLast: boolean;
-  resolvedNote?: number;
+  resolvedMessage?: number;
 }
 
 export function buildThreadSlices(t: Thread): ThreadSlice[] {
@@ -99,7 +99,7 @@ export function buildThreadSlices(t: Thread): ThreadSlice[] {
     const kind: ThreadSliceKind = first?.type === 'sent' ? 'sent' : first?.type === 'agent' ? 'agent' : 'wait';
     return [
       {kind, resolved: true, item: first, isFirst: true, isLast: false},
-      {kind: 'resolved-note', resolved: true, isFirst: false, isLast: true, resolvedNote: t.replies},
+      {kind: 'resolved-message', resolved: true, isFirst: false, isLast: true, resolvedMessage: t.replies},
     ];
   }
   return t.items.map((item, i) => ({
@@ -122,8 +122,8 @@ export function ThreadItemContent({
   view: boolean;
   actions: ThreadActions;
 }) {
-  if (slice.resolvedNote !== undefined) {
-    return <>{`✓ решено · ${slice.resolvedNote} ${plural(slice.resolvedNote)} ▸`}</>;
+  if (slice.resolvedMessage !== undefined) {
+    return <>{`✓ решено · ${slice.resolvedMessage} ${plural(slice.resolvedMessage)} ▸`}</>;
   }
   const item = slice.item;
   if (!item) return null;
@@ -132,9 +132,10 @@ export function ThreadItemContent({
   const actionable = !view && slice.isLast && !thread.resolved;
   const showReply = actionable && thread.canReply;
   const showResolve = actionable && thread.discussion !== undefined;
-  // Фрагмент в очереди: номер уже есть, а агент его ещё не напечатал — текст и судьба ещё за человеком.
-  // В очереди может стоять не только последняя реплика треда, поэтому кнопки не зависят от slice.isLast
-  const pendingNote = !view && !thread.resolved && item.type === 'sent' && item.state === 'late' ? item.id : undefined;
+  // Сообщение в очереди: номер уже есть, а агент его ещё не напечатал — текст и судьба ещё за человеком.
+  // В очереди может стоять не только последнее сообщение треда, поэтому кнопки не зависят от slice.isLast
+  const pendingMessage =
+    !view && !thread.resolved && item.type === 'sent' && item.state === 'late' ? item.id : undefined;
   // Публикация итога в PR/MR: у треда должна быть строка в диффе, и разбор — по PR/MR
   const onToReview = actions.onToReview;
   const showToReview =
@@ -175,7 +176,7 @@ export function ThreadItemContent({
           <span class="text-base-content/60">думает…</span>
         </>
       )}
-      {(showReply || showResolve || showToReview || showToIssue || pendingNote !== undefined) && (
+      {(showReply || showResolve || showToReview || showToIssue || pendingMessage !== undefined) && (
         <div class="mt-1.5 flex gap-1.5">
           {showReply && (
             <button
@@ -211,24 +212,24 @@ export function ThreadItemContent({
               Создать issue
             </button>
           )}
-          {pendingNote !== undefined && (
+          {pendingMessage !== undefined && (
             <button
               type="button"
               class={THREAD_BTN_CLS}
-              data-a="edit-note"
-              data-note={pendingNote}
-              onClick={e => actions.onEditNote(thread.key, pendingNote, e.currentTarget)}
+              data-a="edit-message"
+              data-message={pendingMessage}
+              onClick={e => actions.onEditMessage(thread.key, pendingMessage, e.currentTarget)}
             >
               ✎ изменить
             </button>
           )}
-          {pendingNote !== undefined && (
+          {pendingMessage !== undefined && (
             <button
               type="button"
               class={THREAD_BTN_CLS}
-              data-a="cancel-note"
-              data-note={pendingNote}
-              onClick={() => actions.onCancelNote(pendingNote)}
+              data-a="cancel-message"
+              data-message={pendingMessage}
+              onClick={() => actions.onCancelMessage(pendingMessage)}
             >
               ✕ отменить
             </button>
@@ -255,7 +256,7 @@ function boxSliceClass(slice: ThreadSlice, isResolved: boolean, isSummary: boole
   const tone = isSent ? 'bg-[var(--mine)] border-l-[var(--mine-edge)]' : 'bg-[var(--cmt)] border-l-[var(--cmt-edge)]';
   const spacing = isSummary ? 'px-2.5 my-0' : 'px-2.5 my-1';
   const padAndText =
-    slice.resolvedNote !== undefined
+    slice.resolvedMessage !== undefined
       ? 'pt-0 pb-0.5 text-sm text-base-content/60'
       : isResolved
         ? 'py-1.5 opacity-60'

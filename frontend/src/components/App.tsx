@@ -28,12 +28,12 @@ import {Toast} from './Toast.tsx';
 import {type ReaskState, setBarHeight, Toolbar} from './Toolbar.tsx';
 
 const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
-// Текст реплики, которую кнопка «В PR/MR» постит в тред; тот же текст агент опознаёт по SKILL.md
+// Текст сообщения, которую кнопка «В PR/MR» постит в тред; тот же текст агент опознаёт по SKILL.md
 const TO_REVIEW_TEXT = 'Отправь итог этого треда комментарием в PR/MR.';
-// Текст реплики, которой кнопка «Создать issue» просит агента выпустить черновик фидбека; тот же текст в SKILL.md
+// Текст сообщения, которой кнопка «Создать issue» просит агента выпустить черновик фидбека; тот же текст в SKILL.md
 const TO_ISSUE_TEXT = 'Создай issue из этого черновика фидбека.';
 
-// Выделение для реплики в существующем треде: код автора треда не шлётся — его контекст и так в треде
+// Выделение для сообщения в существующем треде: код автора треда не шлётся — его контекст и так в треде
 function threadPicked(talk: TalkApi, t: Thread): PickedSelection {
   const picked: PickedSelection = {...talk.select(t), thread: t.id, rows: []};
   if (t.author === 'agent') {
@@ -107,8 +107,8 @@ interface AskState {
   code: string;
   picked: PickedSelection | null;
   reference: ReferenceElement | null;
-  // Правка отправленного, но не полученного агентом фрагмента: его номер и прежний текст
-  edit: {note: number; text: string} | null;
+  // Правка отправленного, но не полученного агентом сообщения: его номер и прежний текст
+  edit: {message: number; text: string} | null;
   // Фидбек: якорь — кнопка тулбара, а не выделение строк, и ждать слушающего агента не нужно
   feedback?: boolean;
 }
@@ -517,14 +517,14 @@ export function App({initialData, categories}: AppProps) {
     [talk, showToast],
   );
 
-  // Отправка заметки: локальная запись, POST серверу и отметка доставки — общая у вопроса и фидбека
-  const postNote = useCallback(
+  // Отправка сообщения: локальная запись, POST серверу и отметка доставки — общая у вопроса и фидбека
+  const postMessage = useCallback(
     async (picked: PickedSelection, text: string, kind?: DiscussionKind) => {
       const {key, rootKey, payload} = talk.send({...picked, text, ...(kind ? {kind} : {})});
       bumpTalk();
       window.getSelection()?.removeAllRanges();
       try {
-        const res = await postJson('note', {...payload, snapshot: dataRef.current.head});
+        const res = await postJson('message', {...payload, snapshot: dataRef.current.head});
         talk.sent(key, res);
         bumpTalk();
         if (!res.delivered) scheduleHeartbeat(5000);
@@ -538,24 +538,24 @@ export function App({initialData, categories}: AppProps) {
     [talk, bumpTalk, scheduleHeartbeat],
   );
 
-  const sendNote = useCallback(
+  const sendMessage = useCallback(
     async (picked: PickedSelection, text: string) => {
       if (!text || agentOffRef.current) return;
       try {
-        await postNote(picked, text);
+        await postMessage(picked, text);
       } catch (err) {
         showToast(`Комментарий не отправлен: ${(err as Error).message}`);
       }
     },
-    [postNote, showToast],
+    [postMessage, showToast],
   );
 
-  // Правка и отмена — только у фрагмента, которого агент ещё не получил: сервер откажет, если уже получил
+  // Правка и отмена — только у сообщения, которое агент ещё не получил: сервер откажет, если уже получил
   const editSent = useCallback(
-    async (note: number, text: string) => {
+    async (message: number, text: string) => {
       try {
-        await postJson('edit', {id: note, text});
-        if (talk.edit(note, text) !== null) bumpTalk();
+        await postJson('edit', {id: message, text});
+        if (talk.edit(message, text) !== null) bumpTalk();
       } catch (err) {
         showToast(`Сообщение не изменено: ${(err as Error).message}`);
       }
@@ -564,10 +564,10 @@ export function App({initialData, categories}: AppProps) {
   );
 
   const cancelSent = useCallback(
-    async (note: number) => {
+    async (message: number) => {
       try {
-        await postJson('cancel', {id: note});
-        if (talk.cancel(note) !== null) bumpTalk();
+        await postJson('cancel', {id: message});
+        if (talk.cancel(message) !== null) bumpTalk();
       } catch (err) {
         showToast(`Сообщение не отменено: ${(err as Error).message}`);
       }
@@ -575,12 +575,12 @@ export function App({initialData, categories}: AppProps) {
     [talk, bumpTalk, showToast],
   );
 
-  // «✎ изменить» у фрагмента в очереди: тот же поповер, но текст сохраняется правкой, а не новой репликой
-  const handleEditNote = useCallback(
-    (threadKey: number, note: number, anchorEl: HTMLElement) => {
+  // «✎ изменить» у сообщения в очереди: тот же поповер, но текст сохраняется правкой, а не новым сообщением
+  const handleEditMessage = useCallback(
+    (threadKey: number, message: number, anchorEl: HTMLElement) => {
       if (askRef.current.open) return;
       const t = talk.thread(threadKey);
-      const text = talk.pendingText(note);
+      const text = talk.pendingText(message);
       if (!t || text === null) return;
       setAsk({
         buttonVisible: false,
@@ -589,7 +589,7 @@ export function App({initialData, categories}: AppProps) {
         code: '',
         picked: null,
         reference: anchorEl,
-        edit: {note, text},
+        edit: {message, text},
       });
     },
     [talk],
@@ -625,31 +625,31 @@ export function App({initialData, categories}: AppProps) {
     );
   }, []);
 
-  // Черновик фидбека уходит и без слушающего агента: фрагмент ждёт в очереди, а человек получает ссылку
+  // Черновик фидбека уходит и без слушающего агента: сообщение ждёт в очереди, а человек получает ссылку
   // на форму — претензию можно оставить, даже когда агент уже не слушает
   const sendFeedback = useCallback(
     async (text: string) => {
       const picked: PickedSelection = {...talk.select({path: null}), rows: []};
       try {
-        const {rootKey, res} = await postNote(picked, text, 'feedback');
+        const {rootKey, res} = await postMessage(picked, text, 'feedback');
         openGeneralThread(rootKey);
         if (!res.delivered) showToast(`Агент не слушает — ${dataRef.current.feedback ?? AGENT_OFF}`);
       } catch (err) {
         showToast(`Черновик не отправлен: ${(err as Error).message}`);
       }
     },
-    [talk, postNote, openGeneralThread, showToast],
+    [talk, postMessage, openGeneralThread, showToast],
   );
 
   const handleSend = useCallback(
     async (text: string) => {
       const cur = askRef.current;
       if (!text) return;
-      // Правку сохраняем и без слушающего агента: фрагмент всё равно ждёт в очереди
+      // Правку сохраняем и без слушающего агента: сообщение всё равно ждёт в очереди
       if (cur.edit) {
-        const note = cur.edit.note;
+        const message = cur.edit.message;
         closeAsk();
-        await editSent(note, text);
+        await editSent(message, text);
         return;
       }
       // Фидбек не ждёт слушающего агента: его тред и ссылка на форму нужны человеку и без агента
@@ -661,9 +661,9 @@ export function App({initialData, categories}: AppProps) {
       const p = cur.picked;
       if (!p || agentOffRef.current) return;
       closeAsk();
-      await sendNote(p, text);
+      await sendMessage(p, text);
     },
-    [sendNote, closeAsk, editSent, sendFeedback],
+    [sendMessage, closeAsk, editSent, sendFeedback],
   );
 
   // Фиксированная просьба в тред: текст распознаёт агент, а подходит ли тред — его проверка
@@ -675,19 +675,19 @@ export function App({initialData, categories}: AppProps) {
       }
       const t = talk.thread(threadKey);
       if (!t || !fits(t)) return;
-      void sendNote(threadPicked(talk, t), text);
+      void sendMessage(threadPicked(talk, t), text);
     },
-    [talk, sendNote, showToast],
+    [talk, sendMessage, showToast],
   );
 
-  // Кнопка «В PR/MR»: в тред уходит обычная реплика-просьба с фиксированным текстом, по нему агент
+  // Кнопка «В PR/MR»: в тред уходит обычное сообщение-просьба с фиксированным текстом, по нему агент
   // опознаёт публикацию итога треда; без предпросмотра — ответ агента придёт в тот же тред
   const handleToReview = useCallback(
     (threadKey: number) => handleFixed(threadKey, TO_REVIEW_TEXT, t => t.start !== null && t.file >= 0),
     [handleFixed],
   );
 
-  // Кнопка «Создать issue»: черновик — последняя реплика агента, а выпускает его агент по фиксированному тексту
+  // Кнопка «Создать issue»: черновик — последнее сообщение агента, а выпускает его агент по фиксированному тексту
   const handleToIssue = useCallback(
     (threadKey: number) => handleFixed(threadKey, TO_ISSUE_TEXT, t => t.kind === 'feedback'),
     [handleFixed],
@@ -700,10 +700,19 @@ export function App({initialData, categories}: AppProps) {
       onReopen: key => void changeStatus(key, 'open'),
       onToReview: data.review ? handleToReview : undefined,
       onToIssue: data.feedback ? handleToIssue : undefined,
-      onEditNote: handleEditNote,
-      onCancelNote: note => void cancelSent(note),
+      onEditMessage: handleEditMessage,
+      onCancelMessage: message => void cancelSent(message),
     }),
-    [handleReply, changeStatus, handleToReview, data.review, handleToIssue, data.feedback, handleEditNote, cancelSent],
+    [
+      handleReply,
+      changeStatus,
+      handleToReview,
+      data.review,
+      handleToIssue,
+      data.feedback,
+      handleEditMessage,
+      cancelSent,
+    ],
   );
 
   const handleReanalyze = useCallback(async () => {
@@ -712,7 +721,7 @@ export function App({initialData, categories}: AppProps) {
     const next: ReaskState = {state: 'sending', analyzed: dataRef.current.analyzed};
     setReask(next);
     try {
-      const res = await postJson('note', {kind: 'reanalyze', snapshot: dataRef.current.head});
+      const res = await postJson('message', {kind: 'reanalyze', snapshot: dataRef.current.head});
       setReask({...next, id: res.id, state: res.delivered ? 'ok' : 'late'});
       if (!res.delivered) scheduleHeartbeat(5000);
     } catch (err) {
@@ -998,7 +1007,7 @@ export function App({initialData, categories}: AppProps) {
             ))}
           </div>
           {data.ann.groups.map((g, k) => {
-            // Описание группы — первая реплика её треда: на неё отвечают и её решают как общий summary
+            // Описание группы — первое сообщение её треда: на него отвечают и его решают как общий summary
             const groupThread = talk.group(k);
             return (
               <Fragment key={`grp-${k}`}>

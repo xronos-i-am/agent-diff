@@ -105,6 +105,8 @@ interface AskState {
   code: string;
   picked: PickedSelection | null;
   reference: ReferenceElement | null;
+  // Правка отправленного, но не полученного агентом фрагмента: его номер и прежний текст
+  edit: {note: number; text: string} | null;
 }
 
 const EMPTY_ASK: AskState = {
@@ -114,6 +116,7 @@ const EMPTY_ASK: AskState = {
   code: '',
   picked: null,
   reference: null,
+  edit: null,
 };
 
 export function App({initialData, categories}: AppProps) {
@@ -315,6 +318,7 @@ export function App({initialData, categories}: AppProps) {
           code: p.context !== undefined ? p.context : p.code || '',
           picked: p,
           reference: selectionReference(p),
+          edit: null,
         });
       }, 0);
     };
@@ -503,6 +507,7 @@ export function App({initialData, categories}: AppProps) {
         code: '',
         picked,
         reference: anchorEl,
+        edit: null,
       });
     },
     [talk, showToast],
@@ -528,14 +533,68 @@ export function App({initialData, categories}: AppProps) {
     [talk, bumpTalk, scheduleHeartbeat, showToast],
   );
 
+  // Правка и отмена — только у фрагмента, которого агент ещё не получил: сервер откажет, если уже получил
+  const editSent = useCallback(
+    async (note: number, text: string) => {
+      try {
+        await postJson('edit', {id: note, text});
+        if (talk.edit(note, text) !== null) bumpTalk();
+      } catch (err) {
+        showToast(`Сообщение не изменено: ${(err as Error).message}`);
+      }
+    },
+    [talk, bumpTalk, showToast],
+  );
+
+  const cancelSent = useCallback(
+    async (note: number) => {
+      try {
+        await postJson('cancel', {id: note});
+        if (talk.cancel(note) !== null) bumpTalk();
+      } catch (err) {
+        showToast(`Сообщение не отменено: ${(err as Error).message}`);
+      }
+    },
+    [talk, bumpTalk, showToast],
+  );
+
+  // «✎ изменить» у фрагмента в очереди: тот же поповер, но текст сохраняется правкой, а не новой репликой
+  const handleEditNote = useCallback(
+    (threadKey: number, note: number, anchorEl: HTMLElement) => {
+      if (askRef.current.open) return;
+      const t = talk.thread(threadKey);
+      const text = talk.pendingText(note);
+      if (!t || text === null) return;
+      setAsk({
+        buttonVisible: false,
+        open: true,
+        title: where(t),
+        code: '',
+        picked: null,
+        reference: anchorEl,
+        edit: {note, text},
+      });
+    },
+    [talk],
+  );
+
   const handleSend = useCallback(
     async (text: string) => {
-      const p = askRef.current.picked;
-      if (!p || !text || agentOffRef.current) return;
+      const cur = askRef.current;
+      if (!text) return;
+      // Правку сохраняем и без слушающего агента: фрагмент всё равно ждёт в очереди
+      if (cur.edit) {
+        const note = cur.edit.note;
+        closeAsk();
+        await editSent(note, text);
+        return;
+      }
+      const p = cur.picked;
+      if (!p || agentOffRef.current) return;
       closeAsk();
       await sendNote(p, text);
     },
-    [sendNote, closeAsk],
+    [sendNote, closeAsk, editSent],
   );
 
   // Кнопка «В PR/MR»: в ветку уходит обычная реплика-просьба с фиксированным текстом, по нему агент
@@ -559,8 +618,10 @@ export function App({initialData, categories}: AppProps) {
       onResolve: key => void changeStatus(key, 'resolved'),
       onReopen: key => void changeStatus(key, 'open'),
       onToReview: data.review ? handleToReview : undefined,
+      onEditNote: handleEditNote,
+      onCancelNote: note => void cancelSent(note),
     }),
-    [handleReply, changeStatus, handleToReview, data.review],
+    [handleReply, changeStatus, handleToReview, data.review, handleEditNote, cancelSent],
   );
 
   const handleReanalyze = useCallback(async () => {
@@ -911,7 +972,8 @@ export function App({initialData, categories}: AppProps) {
         title={ask.title}
         code={ask.code}
         reference={ask.reference}
-        agentOff={agentOff}
+        agentOff={ask.edit ? null : agentOff}
+        edit={ask.edit}
         onOpenFromButton={() => setAsk(cur => (cur.picked ? {...cur, buttonVisible: false, open: true} : cur))}
         onSend={text => void handleSend(text)}
         onCancel={closeAsk}

@@ -233,7 +233,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
             # application/json с чужого сайта браузер шлёт только после preflight, а на него сервер не отвечает
             action = self.path.removeprefix(f"/{token}/")
             if (
-                action not in ("note", "alive", "bye", "events", "open", "stop", "resolve")
+                action not in ("note", "cancel", "edit", "alive", "bye", "events", "open", "stop", "resolve")
                 or self.headers.get("Content-Type", "").split(";")[0] != "application/json"
             ):
                 return self.reply_error(
@@ -308,6 +308,28 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 json.dumps({"id": record["id"], "delivered": catalog.read_delivered(path) >= record["id"]}),
                 "application/json",
             )
+
+        def note_number(self, body):
+            """Номер фрагмента из запроса страницы: положительное целое; иначе ValueError с ответом 400."""
+            note_id = body.get("id")
+            if not isinstance(note_id, int) or isinstance(note_id, bool) or note_id < 1:
+                raise ValueError("нет номера фрагмента")
+            return note_id
+
+        def post_cancel(self, body):
+            # Отмена и правка доходят только до фрагмента, которого --next ещё не напечатал
+            try:
+                catalog.cancel_note(path, self.note_number(body))
+            except ValueError as e:
+                return self.reply_error(400, str(e), "обновите страницу")
+            self.reply(200, "{}", "application/json")
+
+        def post_edit(self, body):
+            try:
+                catalog.edit_note(path, self.note_number(body), body.get("text"))
+            except ValueError as e:
+                return self.reply_error(400, str(e), "обновите страницу")
+            self.reply(200, "{}", "application/json")
 
     # Фоновый процесс пишет вывод в файл блоками: без построчного сброса агент не увидит строк, пока сервер жив
     sys.stdout.reconfigure(line_buffering=True)

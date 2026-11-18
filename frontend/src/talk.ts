@@ -96,6 +96,11 @@ export interface TalkApi {
   send(note: SendInput): SendResult;
   sent(key: number, res: {id: number; delivered: boolean}): number | null;
   fail(key: number, err: string): number | null;
+  // Отмена и правка фрагмента, которого агент ещё не получил: полученный меняет уже агент в чате
+  cancel(note: number): number | null;
+  edit(note: number, text: string): number | null;
+  // Текст фрагмента в очереди — его страница показывает в поповере правки
+  pendingText(note: number): string | null;
   deliver(delivered: number): number[];
   reply(answer: {id: number; text: string}, nextCursor?: number): number | null;
   setStatus(
@@ -183,15 +188,21 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   const refOf = (disc: InternalDiscussion) => (disc.author === 'agent' ? disc.id : rootNote(disc));
   const byRef = (ref: string | number) =>
     typeof ref === 'string' ? byId(ref) : discs.find(disc => rootNote(disc) === ref);
-  const entryByKey = (key: number): {disc: InternalDiscussion; entry: SentReply} | null => {
+  const entryBy = (match: (entry: SentReply) => boolean): {disc: InternalDiscussion; entry: SentReply} | null => {
     for (const disc of discs) {
-      const entry = disc.entries.find(item => item.key === key);
+      const entry = disc.entries.find(match);
       if (entry) return {disc, entry};
     }
     return null;
   };
-  const discOfNote = (note: number | undefined) =>
-    discs.find(disc => note !== undefined && disc.entries.some(item => item.note === note));
+  const entryByKey = (key: number) => entryBy(entry => entry.key === key);
+  const entryByNote = (note: number) => entryBy(entry => entry.note === note);
+  // Фрагмент, которого агент ещё не получил: только его человек правит и отменяет
+  const pendingOf = (note: number) => {
+    const found = entryByNote(note);
+    return found?.entry.state === 'late' ? found : null;
+  };
+  const discOfNote = (note: number | undefined) => (note === undefined ? undefined : entryByNote(note)?.disc);
 
   function thread(key: number): Thread | null {
     const disc = byKey(key);
@@ -303,6 +314,26 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     found.entry.err = err;
     return found.disc.key;
   }
+
+  // Менять можно только фрагмент, которого агент ещё не получил: «late» и есть ожидание в очереди
+  function cancel(note: number): number | null {
+    const found = pendingOf(note);
+    if (!found) return null;
+    const {disc, entry} = found;
+    disc.entries = disc.entries.filter(item => item !== entry);
+    // Обсуждение человека без реплик исчезает целиком; у обсуждения агента остаётся его слово
+    if (!disc.entries.length && disc.author === 'human') discs = discs.filter(item => item !== disc);
+    return disc.key;
+  }
+
+  function edit(note: number, text: string): number | null {
+    const found = pendingOf(note);
+    if (!found) return null;
+    found.entry.text = text;
+    return found.disc.key;
+  }
+
+  const pendingText = (note: number) => pendingOf(note)?.entry.text ?? null;
 
   function deliver(delivered: number): number[] {
     const changed: number[] = [];
@@ -534,6 +565,9 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     send,
     sent,
     fail,
+    cancel,
+    edit,
+    pendingText,
     deliver,
     reply,
     setStatus,

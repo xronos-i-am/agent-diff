@@ -276,6 +276,70 @@ class PageUiTest(unittest.TestCase):
             page.close()
             self.assertEqual(errors, [])
 
+    def test_edit_and_cancel_stuck_message(self):
+        # Две реплики одной ветки, отправленные до появления агента: обе в очереди с ⏳, и человек может исправить
+        # или отменить каждую, пока --next её не напечатал, а не только последнюю
+        with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:
+            f.writelines(
+                json.dumps(note, ensure_ascii=False) + "\n"
+                for note in (
+                    {"id": 1, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "первый вопрос"},
+                    {
+                        "id": 2,
+                        "path": "src/app.py",
+                        "side": "new",
+                        "start": 2,
+                        "end": 2,
+                        "text": "второй вопрос",
+                        "thread": 1,
+                    },
+                )
+            )
+        with self.serve() as url:
+            page = self._browser.new_page(viewport={"width": 1280, "height": 800})
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": false, "delivered": 0}'
+                ),
+            )
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+
+            rows = page.locator("[data-cmt-row]:not([data-ghost])")
+            first = rows.filter(has_text="первый вопрос")
+            second = rows.filter(has_text="второй вопрос")
+            first.wait_for()
+            second.wait_for()
+            self.assertEqual(first.locator('[data-a="edit-note"]').count(), 1)
+            self.assertEqual(second.locator('[data-a="edit-note"]').count(), 1)
+            self.assertEqual(second.locator('[data-a="cancel-note"]').count(), 1)
+
+            first.locator('[data-a="edit-note"]').click()
+            self.assertEqual(page.input_value("#ask [data-ask-input]"), "первый вопрос")
+            page.fill("#ask [data-ask-input]", "исправленный вопрос")
+            page.click('#ask [data-a="send"]')
+            rows.filter(has_text="исправленный вопрос").wait_for()
+            with open(os.path.join(self.review, "feedback.jsonl")) as f:
+                record = json.loads(f.readline())
+            self.assertEqual([record["id"], record["text"]], [1, "исправленный вопрос"])
+
+            # Отмена второй реплики оставляет ветку с первой: у неё по-прежнему есть кнопки
+            second.locator('[data-a="cancel-note"]').click()
+            page.wait_for_function(
+                "() => ![...document.querySelectorAll('[data-cmt-row]:not([data-ghost])')]"
+                ".some(el => el.textContent.includes('второй вопрос'))"
+            )
+            rows.filter(has_text="исправленный вопрос").locator('[data-a="cancel-note"]').click()
+            page.wait_for_function(
+                "() => ![...document.querySelectorAll('[data-cmt-row]:not([data-ghost])')]"
+                ".some(el => el.textContent.includes('исправленный вопрос'))"
+            )
+            with open(os.path.join(self.review, "feedback.jsonl")) as f:
+                records = [json.loads(line) for line in f]
+            self.assertEqual([r.get("canceled") for r in records], [True, True])
+            page.close()
+
     def test_find_copy_beforematch_and_doc_selection(self):
         # В этом тесте live.doc должен быть включён — проверим через build_page с готовым map.json
         data, _ = page_mod.page_data(self.review)

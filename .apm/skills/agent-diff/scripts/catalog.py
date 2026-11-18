@@ -248,7 +248,8 @@ def _append_jsonl(path, name, record):
 
 
 def read_notes(path):
-    return _read_jsonl(path, _NOTES)
+    """Фрагменты по порядку, кроме отменённых человеком до получения агентом: их не видит никто."""
+    return [n for n in _read_jsonl(path, _NOTES) if not n.get("canceled")]
 
 
 def read_replies(path):
@@ -269,6 +270,45 @@ def add_note(path, note):
         record = {"id": count + 1, **{k: note.get(k) for k in _NOTE_FIELDS if note.get(k) is not None}}
         _append_jsonl(path, _NOTES, record)
     return record
+
+
+def _change_note(path, note_id, change, repeat=False):
+    """Переписывает запись ещё не полученного агентом фрагмента note_id вызовом change.
+
+    Под next_lock: --next читает фрагменты и двигает delivered под тем же замком, так что полученный
+    фрагмент не перепишется. Строка остаётся на месте — номера следующих фрагментов не сдвигаются.
+    repeat — уже достигнутое состояние не ошибка: отменённый фрагмент не отменяют второй раз."""
+    with _notes_lock, next_lock(path):
+        records = _read_jsonl(path, _NOTES)
+        record = next((r for r in records if r.get("id") == note_id), None)
+        if record is None:
+            raise ValueError(f"нет фрагмента #{note_id}")
+        if record.get("canceled"):
+            if repeat:
+                return
+            raise ValueError(f"фрагмент #{note_id} уже отменён")
+        if read_delivered(path) >= note_id:
+            raise ValueError(f"фрагмент #{note_id} агент уже получил — менять поздно")
+        change(record)
+        # Файл переписан целиком: --next и страница видят или прежние записи, или новые
+        name = _file(path, _NOTES)
+        with open(name + ".tmp", "w") as f:
+            f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
+        os.replace(name + ".tmp", name)
+
+
+def cancel_note(path, note_id):
+    """Отменяет фрагмент, которого агент ещё не получил: --next его не напечатает, а номер остаётся занятым.
+
+    Повторная отмена — не ошибка: фрагмент уже не дойдёт до агента."""
+    _change_note(path, note_id, lambda record: record.update(canceled=True), repeat=True)
+
+
+def edit_note(path, note_id, text):
+    """Заменяет текст фрагмента, которого агент ещё не получил: до агента дойдёт правка."""
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("пустой текст фрагмента")
+    _change_note(path, note_id, lambda record: record.update(text=text))
 
 
 def read_questions(path):

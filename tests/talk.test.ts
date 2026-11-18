@@ -52,6 +52,61 @@ test('переходы состояний: sending → late → ok и sending �
   ]);
 });
 
+test('правка и отмена фрагмента, которого агент ещё не получил', () => {
+  const talk = createTalk({files: FILES});
+  const asked = talk.send({path: 'a.py', side: 'new', start: 1, end: 1, code: 'x', text: 'вопос'});
+  talk.sent(asked.key, {id: 1, delivered: false});
+
+  // Ещё не полученный фрагмент человек правит и отменяет сам
+  assert.equal(talk.pendingText(1), 'вопос');
+  assert.equal(talk.edit(1, 'вопрос'), asked.rootKey);
+  assert.equal(talk.pendingText(1), 'вопрос');
+  assert.deepEqual(talk.thread(asked.rootKey)?.items, [
+    {type: 'sent', state: 'late', id: 1, text: 'вопрос', err: undefined},
+  ]);
+  assert.equal(talk.thread(asked.rootKey)?.text, 'вопрос');
+
+  // Полученный фрагмент меняет уже агент: правка и отмена не проходят
+  talk.deliver(1);
+  assert.equal(talk.pendingText(1), null);
+  assert.equal(talk.edit(1, 'поздно'), null);
+  assert.equal(talk.cancel(1), null);
+  const kept = talk.thread(asked.rootKey)?.items[0];
+  assert.equal(kept?.type === 'sent' ? kept.text : null, 'вопрос');
+
+  // Ветка человека без реплик после отмены исчезает целиком
+  const second = talk.send({path: 'a.py', side: 'new', start: 2, end: 2, code: 'y', text: 'вторая'});
+  talk.sent(second.key, {id: 2, delivered: false});
+  assert.equal(talk.cancel(2), second.rootKey);
+  assert.equal(talk.thread(second.rootKey), null);
+  assert.equal(talk.counts().total, 1);
+});
+
+test('правка и отмена реплики в ветке агента оставляют его слово', () => {
+  const talk = createTalk({
+    files: FILES,
+    delivered: 0,
+    discussions: [agent('x', 'a.py', 3, 'сменилось')],
+  });
+  const [x] = talk.fileThreads(0);
+  const reply = talk.send({...talk.select(x), text: 'а почему?', thread: x.id});
+  talk.sent(reply.key, {id: 1, delivered: false});
+
+  assert.equal(talk.edit(1, 'а почему так?'), x.key);
+  assert.deepEqual(
+    talk.thread(x.key)?.items.map(item => (item.type === 'sent' ? ['sent', item.text] : [item.type])),
+    [['agent'], ['sent', 'а почему так?']],
+  );
+
+  assert.equal(talk.cancel(1), x.key);
+  assert.deepEqual(
+    talk.thread(x.key)?.items.map(item => item.type),
+    ['agent'],
+  );
+  assert.equal(talk.thread(x.key)?.canReply, true);
+  assert.deepEqual(talk.snapshot()[0].replies, []);
+});
+
 test('ветка и ответ агента раньше номера фрагмента', () => {
   const talk = createTalk({files: FILES});
   const root = talk.send({path: 'a.py', side: 'new', start: 3, end: 3, code: 'x', text: 'первый'});

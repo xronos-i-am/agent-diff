@@ -73,6 +73,9 @@ export interface ThreadActions {
   onReply: (threadKey: number, anchorEl: HTMLElement) => void;
   onResolve: (threadKey: number) => void;
   onReopen: (threadKey: number) => void;
+  // Правка и отмена отправленного, но не полученного агентом фрагмента
+  onEditNote: (threadKey: number, note: number, anchorEl: HTMLElement) => void;
+  onCancelNote: (note: number) => void;
   // Публикация ветки комментарием в PR/MR; undefined у разборов не по PR/MR — кнопки нет
   onToReview?: (threadKey: number) => void;
 }
@@ -127,6 +130,9 @@ export function ThreadItemContent({
   const actionable = !view && slice.isLast && !thread.resolved;
   const showReply = actionable && thread.canReply;
   const showResolve = actionable && thread.discussion !== undefined;
+  // Фрагмент в очереди: номер уже есть, а агент его ещё не напечатал — текст и судьба ещё за человеком.
+  // В очереди может стоять не только последняя реплика ветки, поэтому кнопки не зависят от slice.isLast
+  const pendingNote = !view && !thread.resolved && item.type === 'sent' && item.state === 'late' ? item.id : undefined;
   // Публикация итога в PR/MR: у ветки должна быть строка в диффе, и разбор — по PR/MR
   const onToReview = actions.onToReview;
   const showToReview =
@@ -164,7 +170,7 @@ export function ThreadItemContent({
           <span class="text-base-content/60">думает…</span>
         </>
       )}
-      {(showReply || showResolve || showToReview) && (
+      {(showReply || showResolve || showToReview || pendingNote !== undefined) && (
         <div class="mt-1.5 flex gap-1.5">
           {showReply && (
             <button
@@ -186,6 +192,28 @@ export function ThreadItemContent({
               onClick={() => onToReview(thread.key)}
             >
               В PR/MR
+            </button>
+          )}
+          {pendingNote !== undefined && (
+            <button
+              type="button"
+              class={THREAD_BTN_CLS}
+              data-a="edit-note"
+              data-note={pendingNote}
+              onClick={e => actions.onEditNote(thread.key, pendingNote, e.currentTarget)}
+            >
+              ✎ изменить
+            </button>
+          )}
+          {pendingNote !== undefined && (
+            <button
+              type="button"
+              class={THREAD_BTN_CLS}
+              data-a="cancel-note"
+              data-note={pendingNote}
+              onClick={() => actions.onCancelNote(pendingNote)}
+            >
+              ✕ отменить
             </button>
           )}
           {showResolve && (

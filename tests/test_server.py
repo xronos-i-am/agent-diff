@@ -453,6 +453,60 @@ class ExchangeTest(unittest.TestCase):
         self.assertNotIn("решено", out)
         self.assertEqual(unanswered(self.dir), [1])
 
+    def test_edit_and_cancel_reach_agent_only_before_delivery(self):
+        self.queue({"id": 1, **self.NOTE}, {"id": 2, **self.NOTE, "text": "а тут?"})
+        self.assertEqual(self.post("edit", {"id": 1, "text": "зачем так?"}), {})
+        self.assertEqual(self.post("cancel", {"id": 2}), {})
+        payload = json.loads(self.next_().communicate(timeout=5)[0])
+        self.assertEqual([f["id"] for f in payload["fragments"]], [1])
+        self.assertIn("комментарий: зачем так?", payload["display"])
+        self.assertEqual(unanswered(self.dir), [1])
+
+    def test_canceled_fragment_is_skipped_and_does_not_wait_for_answer(self):
+        self.queue({"id": 1, **self.NOTE}, {"id": 2, **self.NOTE, "text": "а тут?"})
+        self.assertEqual(self.post("cancel", {"id": 1}), {})
+        # Повторная отмена того же фрагмента — не ошибка: двойной клик не даёт красного тоста
+        self.assertEqual(self.post("cancel", {"id": 1}), {})
+        payload = json.loads(self.next_().communicate(timeout=5)[0])
+        self.assertEqual([f["id"] for f in payload["fragments"]], [2])
+        self.assertEqual(self.post("alive", {"tab": "t1"})["delivered"], 2)
+        self.assertEqual(unanswered(self.dir), [2])
+
+    def test_cancel_and_edit_need_positive_fragment_number(self):
+        for body in ({"id": 0}, {"id": "1"}, {"id": True}, {}):
+            req = urllib.request.Request(
+                self.url + "cancel", json.dumps(body).encode(), {"Content-Type": "application/json"}
+            )
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(req, timeout=5)
+            with e.exception:
+                self.assertEqual(e.exception.code, 400)
+                self.assertEqual(json.loads(e.exception.read().decode())["error"], "нет номера фрагмента")
+
+    def test_edit_and_cancel_are_refused_after_delivery(self):
+        self.queue({"id": 1, **self.NOTE})
+        self.next_().communicate(timeout=5)
+        for action, body in (("edit", {"id": 1, "text": "ещё"}), ("cancel", {"id": 1})):
+            req = urllib.request.Request(
+                self.url + action, json.dumps(body).encode(), {"Content-Type": "application/json"}
+            )
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(req, timeout=5)
+            with e.exception:
+                self.assertEqual(e.exception.code, 400)
+                self.assertIn("агент уже получил", json.loads(e.exception.read().decode())["error"])
+        self.assertEqual(catalog.read_notes(self.dir)[0]["text"], "зачем?")
+
+    def test_cancel_of_unknown_fragment_is_refused(self):
+        req = urllib.request.Request(
+            self.url + "cancel", json.dumps({"id": 7}).encode(), {"Content-Type": "application/json"}
+        )
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=5)
+        with e.exception:
+            self.assertEqual(e.exception.code, 400)
+            self.assertIn("нет фрагмента #7", json.loads(e.exception.read().decode())["error"])
+
     def annotate(self, *comments, summary="s"):
         with open(catalog.annotations_file(self.dir), "w") as f:
             json.dump({"summary": summary, "comments": list(comments)}, f)

@@ -60,6 +60,53 @@ class Notes(CatalogCase):
         self.assertEqual(catalog.read_replies(self.dir), [])
 
 
+class PendingNotes(CatalogCase):
+    """Фрагмент, которого агент ещё не получил: человек может исправить его или отменить."""
+
+    def test_edit_keeps_id_and_number_of_next(self):
+        first = catalog.add_note(self.dir, {"text": "вопос", "path": "a.py"})
+        catalog.edit_note(self.dir, first["id"], "вопрос")
+        second = catalog.add_note(self.dir, {"text": "и тут"})
+        self.assertEqual(catalog.read_notes(self.dir), [{"id": 1, "text": "вопрос", "path": "a.py"}, second])
+        self.assertEqual(second["id"], 2)
+
+    def test_canceled_note_is_not_read_but_keeps_its_number(self):
+        catalog.add_note(self.dir, {"text": "первый"})
+        catalog.cancel_note(self.dir, 1)
+        second = catalog.add_note(self.dir, {"text": "второй"})
+        self.assertEqual(catalog.read_notes(self.dir), [second])
+        self.assertEqual(second["id"], 2)
+        self.assertEqual(
+            json.loads(self.read("feedback.jsonl").splitlines()[0]), {"id": 1, "text": "первый", "canceled": True}
+        )
+
+    def test_delivered_note_cannot_be_changed(self):
+        catalog.add_note(self.dir, {"text": "вопрос"})
+        catalog.mark_delivered(self.dir, 1)
+        with self.assertRaisesRegex(ValueError, "агент уже получил"):
+            catalog.edit_note(self.dir, 1, "другой")
+        with self.assertRaisesRegex(ValueError, "агент уже получил"):
+            catalog.cancel_note(self.dir, 1)
+        self.assertEqual(catalog.read_notes(self.dir)[0]["text"], "вопрос")
+
+    def test_missing_note_and_empty_text_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "нет фрагмента #7"):
+            catalog.cancel_note(self.dir, 7)
+        catalog.add_note(self.dir, {"text": "вопрос"})
+        with self.assertRaisesRegex(ValueError, "пустой текст"):
+            catalog.edit_note(self.dir, 1, "  ")
+        self.assertEqual(catalog.read_notes(self.dir)[0]["text"], "вопрос")
+
+    def test_canceled_note_cannot_be_changed_but_canceling_again_is_fine(self):
+        catalog.add_note(self.dir, {"text": "вопрос"})
+        catalog.cancel_note(self.dir, 1)
+        # Повторная отмена цели уже достигла: она не ошибка, а правка отменённого — ошибка
+        catalog.cancel_note(self.dir, 1)
+        with self.assertRaisesRegex(ValueError, "уже отменён"):
+            catalog.edit_note(self.dir, 1, "ещё")
+        self.assertEqual(catalog.read_notes(self.dir), [])
+
+
 class Replies(CatalogCase):
     def test_reply_goes_after_its_note(self):
         catalog.add_note(self.dir, {"text": "вопрос"})

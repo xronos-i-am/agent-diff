@@ -134,6 +134,8 @@ export interface AskPopoverProps {
   code: string;
   reference: ReferenceElement | null;
   agentOff: string | null;
+  // Правка уже отправленного фрагмента: прежний текст в поле, кнопка «Сохранить» и подпись правки
+  edit?: {text: string} | null;
   onOpenFromButton: () => void;
   onSend: (text: string) => void;
   onCancel: () => void;
@@ -146,6 +148,7 @@ export function AskPopover({
   code,
   reference,
   agentOff,
+  edit = null,
   onOpenFromButton,
   onSend,
   onCancel,
@@ -153,15 +156,16 @@ export function AskPopover({
   const btnRef = useRef<HTMLButtonElement>(null);
   const askRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const initial = edit?.text ?? '';
 
   useFloatingPosition(buttonVisible && !askOpen, reference, btnRef, 'bottom-start');
   useFloatingPosition(askOpen, reference, askRef, 'bottom-start');
 
   useLayoutEffect(() => {
     if (!askOpen || !taRef.current) return;
-    taRef.current.value = '';
+    taRef.current.value = initial;
     taRef.current.focus({preventScroll: true});
-  }, [askOpen, title]);
+  }, [askOpen, title, initial]);
 
   const submit = () => {
     const trimmed = taRef.current?.value.trim() || '';
@@ -185,7 +189,7 @@ export function AskPopover({
       <div
         id="ask"
         role="dialog"
-        aria-label="Комментарий к фрагменту"
+        aria-label={edit ? 'Правка сообщения' : 'Комментарий к фрагменту'}
         class="card bg-base-100 border border-base-content/20 rounded-lg p-2.5 shadow-xl absolute z-[31] w-[min(560px,calc(100vw-32px))]"
         ref={askRef}
         style={{display: askOpen ? 'block' : 'none'}}
@@ -213,7 +217,7 @@ export function AskPopover({
           ref={taRef}
           data-ask-input="1"
           class="textarea w-full min-h-[70px] text-sm"
-          placeholder={title || code ? 'Комментарий к фрагменту' : 'Ответ'}
+          placeholder={edit ? 'Текст сообщения' : title || code ? 'Комментарий к фрагменту' : 'Ответ'}
         />
         <div class="flex gap-2 items-center mt-1.5">
           <button
@@ -223,7 +227,7 @@ export function AskPopover({
             disabled={Boolean(agentOff)}
             onClick={submit}
           >
-            Отправить агенту
+            {edit ? 'Сохранить' : 'Отправить агенту'}
           </button>
           <button type="button" class="btn btn-sm btn-ghost text-base" data-a="cancel" onClick={onCancel}>
             Отмена

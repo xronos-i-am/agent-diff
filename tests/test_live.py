@@ -169,7 +169,7 @@ class LiveTest(unittest.TestCase):
         unreviewed = [g for g in data["ann"]["groups"] if any(x["file"] == b for x in g["files"])]
         self.assertEqual([g["title"] for g in unreviewed], ["Без разбора"])
 
-    def test_note_lines_follow_to_current_snapshot(self):
+    def test_message_lines_follow_to_current_snapshot(self):
         self.write("a.py", self.lines("line1 FIX line3"))
         self.message(self.prepare()["head"], "a.py", 3, 3)
         self.write("a.py", self.lines("NEW line1 FIX line3"))
@@ -197,7 +197,7 @@ class LiveTest(unittest.TestCase):
                 + "\n"
             )
 
-    def test_note_follows_renamed_file(self):
+    def test_message_follows_renamed_file(self):
         body = "".join(f"line{n}\n" for n in range(1, 11))
         self.write("a.py", body + "FIX\n")
         self.message(self.prepare()["head"], "a.py", 10, 10)
@@ -207,7 +207,7 @@ class LiveTest(unittest.TestCase):
         data, _ = page_data(self.dir)
         self.assertEqual([(n["path"], n["start"], n["end"]) for n in data["messages"]], [("b.py", 12, 12)])
 
-    def test_note_of_deleted_file_keeps_path_and_loses_lines(self):
+    def test_message_of_deleted_file_keeps_path_and_loses_lines(self):
         self.write("a.py", self.lines("line1 FIX"))
         self.message(self.prepare()["head"], "a.py", 2, 2)
         os.remove(os.path.join(self.repo, "a.py"))
@@ -216,7 +216,7 @@ class LiveTest(unittest.TestCase):
         self.assertEqual([(n["path"], n["start"], n["end"]) for n in data["messages"]], [("a.py", None, None)])
         self.assertTrue(data["discussions"][0]["anchor"]["lost"])
 
-    def test_note_of_missing_snapshot_stays_in_place(self):
+    def test_message_of_missing_snapshot_stays_in_place(self):
         self.write("a.py", self.lines("line1 FIX line3"))
         self.prepare()
         self.message("0" * 40, "a.py", 3, 3)

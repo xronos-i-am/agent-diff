@@ -1,4 +1,4 @@
-"""Обмен со страницей: сервер принимает выделенные сообщения, next доставляет их агенту,
+"""Обмен со страницей: сервер принимает сообщения со страницы, next доставляет их агенту,
 а ответы агента и правки аннотации сервер отдаёт странице."""
 
 import contextlib
@@ -123,7 +123,7 @@ def wait_agent(path, since, timeout):
 def listening(now, alive_mtime):
     """Агент слушает, пока next трогал agent.alive не раньше LISTEN_TTL назад.
 
-    Сообщение, который ждёт доставки, ещё не значит, что агент не слушает: он отвечает на прошлую пачку,
+    Сообщение, которое ждёт доставки, ещё не значит, что агент не слушает: он отвечает на прошлую пачку,
     а сообщение уйдёт со следующим вызовом."""
     return alive_mtime is not None and now - alive_mtime <= LISTEN_TTL
 
@@ -523,7 +523,7 @@ def stop(path):
 # Длинное сообщение целиком лежит в feedback.jsonl: в выводе агенту хватает начала
 MESSAGE_CODE_LINES = 40
 # Ответ в треде напоминает агенту его последний ответ в нём: начала хватает, чтобы узнать разговор
-NOTE_REPLY_LINES = 5
+REPLY_LINES = 5
 # Сколько next ждёт сообщений без --wait, прежде чем выйти пустым: обычный вызов шелла у Codex ограничен
 # 5 минутами, а висящую дольше команду харнесс убил бы, не дав ей сказать, что делать дальше.
 # Фоновой команде SKILL.md велит --wait 540: каждый её выход будит агента, а фон у Kimi Code по умолчанию
@@ -593,11 +593,11 @@ def find_question(path, thread):
 
 
 def quoted(text, source):
-    """Строки текста агента для блока: первые NOTE_REPLY_LINES, а об остальном — где их прочесть."""
+    """Строки текста агента для блока: первые REPLY_LINES, а об остальном — где их прочесть."""
     lines = text.split("\n")
-    out = [f"  🤖 {line}" for line in lines[:NOTE_REPLY_LINES]]
-    if len(lines) > NOTE_REPLY_LINES:
-        out.append(f"  🤖 … ещё {len(lines) - NOTE_REPLY_LINES} строк — {source}")
+    out = [f"  🤖 {line}" for line in lines[:REPLY_LINES]]
+    if len(lines) > REPLY_LINES:
+        out.append(f"  🤖 … ещё {len(lines) - REPLY_LINES} строк — {source}")
     return out
 
 
@@ -668,9 +668,9 @@ def message_block(path, r, records, wait=None):
         if answer:
             answer_lines = answer.split("\n")
             out_.append("  твой последний ответ в треде:")
-            out_ += [f"  🤖 {line}" for line in answer_lines[:NOTE_REPLY_LINES]]
-            if len(answer_lines) > NOTE_REPLY_LINES:
-                out_.append(f"  🤖 … ещё {len(answer_lines) - NOTE_REPLY_LINES} строк — в {catalog.replies_file(path)}")
+            out_ += [f"  🤖 {line}" for line in answer_lines[:REPLY_LINES]]
+            if len(answer_lines) > REPLY_LINES:
+                out_.append(f"  🤖 … ещё {len(answer_lines) - REPLY_LINES} строк — в {catalog.replies_file(path)}")
     else:
         out_ = [f"◆ agent-diff #{r['id']} · {r.get('path')} {where}"]
         out_ += [f"  │ {line}" for line in lines[:MESSAGE_CODE_LINES]]

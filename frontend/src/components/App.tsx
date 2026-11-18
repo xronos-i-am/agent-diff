@@ -28,9 +28,9 @@ import {Toast} from './Toast.tsx';
 import {type ReaskState, setBarHeight, Toolbar} from './Toolbar.tsx';
 
 const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
-// Текст сообщения, которую кнопка «В PR/MR» постит в тред; тот же текст агент опознаёт по SKILL.md
+// Текст сообщения, которое кнопка «В PR/MR» постит в тред; тот же текст агент опознаёт по SKILL.md
 const TO_REVIEW_TEXT = 'Отправь итог этого треда комментарием в PR/MR.';
-// Текст сообщения, которой кнопка «Создать issue» просит агента выпустить черновик фидбека; тот же текст в SKILL.md
+// Текст сообщения, которое кнопка «Создать issue» просит агента выпустить черновик фидбека; тот же текст в SKILL.md
 const TO_ISSUE_TEXT = 'Создай issue из этого черновика фидбека.';
 
 // Выделение для сообщения в существующем треде: код автора треда не шлётся — его контекст и так в треде
@@ -800,27 +800,37 @@ export function App({initialData, categories}: AppProps) {
     if (!wide()) setPanelOpen(false);
   }, []);
 
+  // Где стоит тред: секция группы, нарисованный файл или «Общие» и «вне диффа». Файл по пути треда
+  // раскрывается и дорисовывается здесь же
+  const threadScope = useCallback(
+    (t: Thread): Element | null => {
+      if (t.group !== null) return document.getElementById(`g${t.group}`);
+      if (t.file >= 0) return ensureFileDrawn(t.file);
+      return document.getElementById(t.path === null ? 'general' : 'out');
+    },
+    [ensureFileDrawn],
+  );
+
   const handleOpenDiscussion = useCallback(
     (key: number) => {
       const t = talk.thread(key);
       if (!t) return;
       setLastOpened(key);
+      const scope = threadScope(t);
       const lit: Element[] = [];
       let target: Element | null = null;
       let at: ScrollLogicalPosition = 'center';
       if (t.group !== null) {
         // Тред группы стоит под заголовком своей группы, а не у строки диффа
-        const section = document.getElementById(`g${t.group}`);
-        const box = section?.querySelector(`[data-sent-file="${key}"]`);
+        const box = scope?.querySelector(`[data-sent-file="${key}"]`);
         if (box) lit.push(box);
-        target = section;
+        target = scope;
         at = 'start';
       } else if (t.file >= 0) {
-        const d = ensureFileDrawn(t.file);
-        if (d) {
-          const rows = [...d.querySelectorAll(`[data-sent="${key}"]`)];
+        if (scope) {
+          const rows = [...scope.querySelectorAll(`[data-sent="${key}"]`)];
           const first = rows.find(tr => !tr.hasAttribute('data-ghost'));
-          const box = d.querySelector(`[data-sent-file="${key}"]`);
+          const box = scope.querySelector(`[data-sent-file="${key}"]`);
           if (first) {
             let code = first.previousElementSibling;
             while (code?.hasAttribute('data-cmt-row')) code = code.previousElementSibling;
@@ -831,35 +841,25 @@ export function App({initialData, categories}: AppProps) {
             else {
               // Потерянные треды монтируются в <DiffIsland> в следующем коммите Preact
               requestAnimationFrame(() => {
-                const pendingBox = d.querySelector(`[data-sent-file="${key}"]`);
+                const pendingBox = scope.querySelector(`[data-sent-file="${key}"]`);
                 if (pendingBox) flash(pendingBox);
               });
             }
-            target = d;
+            target = scope;
             at = 'start';
           }
         }
       } else {
-        const box = document.querySelector(`#${t.path === null ? 'general' : 'out'} [data-sent-file="${key}"]`);
+        const box = scope?.querySelector(`[data-sent-file="${key}"]`);
         if (box) lit.push(box);
-        target = document.getElementById(t.path === null ? 'general' : 'out');
+        target = scope;
         at = 'start';
       }
       if (target) target.scrollIntoView({block: at});
       for (const el of lit) flash(el);
       if (!wide()) setPanelOpen(false);
     },
-    [talk, ensureFileDrawn],
-  );
-
-  // Где искать сообщения треда: секция группы, нарисованный файл или «Общие» и «вне диффа»
-  const threadScope = useCallback(
-    (t: Thread): Element | null => {
-      if (t.group !== null) return document.getElementById(`g${t.group}`);
-      if (t.file >= 0) return ensureFileDrawn(t.file);
-      return document.getElementById(t.path === null ? 'general' : 'out');
-    },
-    [ensureFileDrawn],
+    [talk, threadScope],
   );
 
   // Сообщение треда: строка диффа под якорем или блок сообщения в треде. Номер сообщения сквозной только внутри

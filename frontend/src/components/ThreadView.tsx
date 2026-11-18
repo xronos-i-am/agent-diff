@@ -91,6 +91,9 @@ export interface ThreadSlice {
   isFirst: boolean;
   isLast: boolean;
   resolvedMessage?: number;
+  // Место сообщения в Thread.items: по нему панель ведёт экран к сообщению. У свёрнутого треда
+  // сообщений в разметке нет, поэтому у пометки «✓ решено» его нет вовсе
+  index: number | null;
 }
 
 export function buildThreadSlices(t: Thread): ThreadSlice[] {
@@ -98,8 +101,15 @@ export function buildThreadSlices(t: Thread): ThreadSlice[] {
     const first = t.items[0];
     const kind: ThreadSliceKind = first?.type === 'sent' ? 'sent' : first?.type === 'agent' ? 'agent' : 'wait';
     return [
-      {kind, resolved: true, item: first, isFirst: true, isLast: false},
-      {kind: 'resolved-message', resolved: true, isFirst: false, isLast: true, resolvedMessage: t.replies},
+      {kind, resolved: true, item: first, isFirst: true, isLast: false, index: 0},
+      {
+        kind: 'resolved-message',
+        resolved: true,
+        isFirst: false,
+        isLast: true,
+        resolvedMessage: t.replies,
+        index: null,
+      },
     ];
   }
   return t.items.map((item, i) => ({
@@ -108,6 +118,7 @@ export function buildThreadSlices(t: Thread): ThreadSlice[] {
     item,
     isFirst: i === 0,
     isLast: i === t.items.length - 1,
+    index: i,
   }));
 }
 
@@ -293,7 +304,7 @@ export function ThreadBox({thread, view, actions}: {thread: Thread; view: boolea
           );
         }
         return (
-          <div key={idx} class={cls} data-message-index={idx}>
+          <div key={idx} class={cls} data-message-index={slice.index ?? undefined}>
             <ThreadItemContent thread={thread} slice={slice} view={view} actions={actions} />
           </div>
         );

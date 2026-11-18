@@ -85,13 +85,13 @@ test('messageLinks: под ссылкой на тред — последние �
   // Корневое сообщение уже показано в самой ссылке на тред: строка под ней — только про следующие
   assert.deepEqual(links([said(7, 'вопрос'), agent('ответ')]), {links: [], hidden: 0});
   assert.deepEqual(links([said(7, 'вопрос'), agent('ответ'), said(9, 'уточнение')]), {
-    links: [{index: 2, id: 9, text: 'уточнение'}],
+    links: [{index: 2, id: 9, failed: false, text: 'уточнение'}],
     hidden: 0,
   });
   // Ответ агента в конце не мешает: ссылки ведут к сообщениям человека, а не к последней строке треда
   assert.deepEqual(links([said(7, 'a'), said(9, 'b'), agent('ответ'), said(11, 'c')]).links, [
-    {index: 1, id: 9, text: 'b'},
-    {index: 3, id: 11, text: 'c'},
+    {index: 1, id: 9, failed: false, text: 'b'},
+    {index: 3, id: 11, failed: false, text: 'c'},
   ]);
   // Длинный тред панель не растягивает: видны два последних, ранние — за «…»
   const long = links([said(7, 'a'), said(9, 'b'), said(11, 'c'), said(13, 'd'), said(15, 'e')]);
@@ -102,8 +102,11 @@ test('messageLinks: под ссылкой на тред — последние �
   assert.equal(long.hidden, 2);
   // У треда агента своё слово стоит в ссылке на тред, поэтому ссылками становятся все сообщения человека
   assert.deepEqual(links([agent('вопрос агента'), said(8, 'ответ человека')]).links, [
-    {index: 1, id: 8, text: 'ответ человека'},
+    {index: 1, id: 8, failed: false, text: 'ответ человека'},
   ]);
+  // Провалившаяся отправка не выдаётся за ожидающую доставки: панель пометит её ✗, а не ⏳
+  const failed: Thread['items'][number] = {type: 'sent', state: 'fail', id: undefined, text: 'не ушло', err: 'сеть'};
+  assert.deepEqual(links([said(7, 'a'), failed]).links, [{index: 1, id: undefined, failed: true, text: 'не ушло'}]);
   // Решённый тред свёрнут: сообщений в разметке нет, вести к ним некуда
   assert.deepEqual(links([said(7, 'a'), said(9, 'b')], true), {links: [], hidden: 0});
 });

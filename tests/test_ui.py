@@ -384,8 +384,8 @@ class PageUiTest(unittest.TestCase):
             page.close()
 
     def test_edit_and_cancel_stuck_message(self):
-        # Два сообщения одного треда, отправленные до появления агента: обе в очереди с ⏳, и человек может исправить
-        # или отменить каждую, пока --next её не напечатал, а не только последнюю
+        # Два сообщения одного треда, отправленные до появления агента: оба в очереди с ⏳, и человек может исправить
+        # или отменить каждое, пока --next его не напечатал, а не только последнюю
         with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:
             f.writelines(
                 json.dumps(message, ensure_ascii=False) + "\n"

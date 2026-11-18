@@ -26,6 +26,8 @@ export interface PanelProps {
 const PITEM_BASE =
   'block w-full text-left border-0 border-l-[3px] py-1 pr-3 text-sm leading-snug cursor-pointer hover:bg-base-200';
 const EMPTY_CLS = 'p-3 text-sm text-base-content/60';
+// Отступ вложенных ссылок на сообщения: тот же шаг, что у вложенных файлов и групп в дереве
+const NESTED_PAD = `${12 + 2 * 14}px`;
 
 function pitemCls(active: boolean, extra = ''): string {
   return `${PITEM_BASE} ${extra}${active ? 'border-l-primary bg-[var(--sent)]' : 'border-l-transparent bg-transparent'}`;
@@ -121,7 +123,7 @@ function PanelThreadItem({
         {meta && <span class="block pl-[1.7em] text-[13px] text-base-content/60">{meta}</span>}
       </button>
       {hidden > 0 && (
-        <div class="py-0.5 text-sm leading-snug text-base-content/60" style={{paddingLeft: '40px'}}>
+        <div class="py-0.5 text-sm leading-snug text-base-content/60" style={{paddingLeft: NESTED_PAD}}>
           …
         </div>
       )}
@@ -131,12 +133,14 @@ function PanelThreadItem({
           type="button"
           class="block w-full text-left border-0 border-l-[3px] border-l-transparent py-0.5 pr-3 text-sm leading-snug cursor-pointer hover:bg-base-200"
           data-message-link={link.index}
-          style={{paddingLeft: '40px'}}
+          style={{paddingLeft: NESTED_PAD}}
           onClick={() => onOpenMessage(thread.key, link.index)}
         >
           <span class="flex gap-1.5 items-baseline">
-            <span class="flex-none font-mono text-[13px] text-base-content/60">
-              {link.id === undefined ? '⏳' : `#${link.id}`}
+            <span
+              class={`flex-none font-mono text-[13px] ${link.failed ? 'font-bold text-error' : 'text-base-content/60'}`}
+            >
+              {link.failed ? '✗' : link.id === undefined ? '⏳' : `#${link.id}`}
             </span>
             <span class="flex-1 min-w-0 truncate">{link.text}</span>
           </span>

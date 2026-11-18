@@ -194,7 +194,7 @@ class PendingEventsTest(unittest.TestCase):
 class ExchangeTest(unittest.TestCase):
     """Настоящие --serve, --next и --reply: сообщение доходит, ответ ждёт следующих, --next выходит вслед за сервером."""
 
-    NOTE: ClassVar[dict] = {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x = 1", "text": "зачем?"}
+    MESSAGE: ClassVar[dict] = {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x = 1", "text": "зачем?"}
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -262,7 +262,7 @@ class ExchangeTest(unittest.TestCase):
     def test_output_contract(self):
         # Вывод --next читает агент: смена формата блока ломает разбор молча
         nxt = self.next_()
-        self.assertEqual(self.post("message", self.NOTE), {"id": 1, "delivered": True})
+        self.assertEqual(self.post("message", self.MESSAGE), {"id": 1, "delivered": True})
         out, _ = nxt.communicate(timeout=5)
         self.assertEqual(nxt.returncode, 0)
         payload = json.loads(out)
@@ -301,7 +301,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(self.post("alive", {"tab": "t1"}), {"listening": True, "delivered": 1})
 
     def test_queued_messages_come_in_one_batch(self):
-        self.queue({"id": 1, **self.NOTE}, {"id": 2, **self.NOTE, "start": 7, "end": 9, "text": "а тут?"})
+        self.queue({"id": 1, **self.MESSAGE}, {"id": 2, **self.MESSAGE, "start": 7, "end": 9, "text": "а тут?"})
         payload = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])
         self.assertEqual([f["id"] for f in payload["messages"]], [1, 2])
         self.assertIn("◆ agent-diff #1 · a.py new:3\n", payload["display"])
@@ -325,7 +325,7 @@ class ExchangeTest(unittest.TestCase):
         started = time.time()
         nxt = self.tool("--next", self.dir, "--wait", "540")
         self.assertTrue(wait_agent(self.dir, started, 10))
-        self.assertEqual(self.post("message", self.NOTE)["id"], 1)
+        self.assertEqual(self.post("message", self.MESSAGE)["id"], 1)
         payload = json.loads(nxt.communicate(timeout=5)[0])
         self.assertIn(f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1 --wait 540\n", payload["display"])
         self.assertEqual(payload["next_cmd"], f"{TOOL} --next {self.dir} --wait 540")
@@ -346,7 +346,7 @@ class ExchangeTest(unittest.TestCase):
             payload["display"], "ожидание перешло к новому вызову --next или --reply: этот вышел, звать заново не нужно"
         )
         self.assertIsNone(payload["next_cmd"])
-        self.assertEqual(self.post("message", self.NOTE), {"id": 1, "delivered": True})
+        self.assertEqual(self.post("message", self.MESSAGE), {"id": 1, "delivered": True})
         payload = json.loads(second.communicate(timeout=5)[0])
         self.assertTrue(payload["display"].startswith("◆ agent-diff #1 · a.py new:3\n"), payload["display"])
 
@@ -384,7 +384,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertFalse(self.post("alive", {"tab": "t1"})["listening"])
 
     def test_reply_to_last_message_waits_for_next(self):
-        self.queue({"id": 1, **self.NOTE}, {"id": 2, **self.NOTE, "text": "а тут?"})
+        self.queue({"id": 1, **self.MESSAGE}, {"id": 2, **self.MESSAGE, "text": "а тут?"})
         self.tool("--next", self.dir).communicate(timeout=5)
 
         first = self.tool("--reply", self.dir, "1")
@@ -401,7 +401,7 @@ class ExchangeTest(unittest.TestCase):
         last.stdin.write("и тут так же")
         last.stdin.close()
         self.assertTrue(wait_agent(self.dir, started, 10))
-        self.assertEqual(self.post("message", {**self.NOTE, "text": "а здесь?"}), {"id": 3, "delivered": True})
+        self.assertEqual(self.post("message", {**self.MESSAGE, "text": "а здесь?"}), {"id": 3, "delivered": True})
         payload = json.loads(last.stdout.read())
         self.assertEqual(last.wait(timeout=5), 0)
         self.assertEqual(payload["replied"], 2)
@@ -412,7 +412,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_reply_reaches_waiting_page_and_survives_reload(self):
         nxt = self.next_()
-        self.assertEqual(self.post("message", self.NOTE)["id"], 1)
+        self.assertEqual(self.post("message", self.MESSAGE)["id"], 1)
         nxt.communicate(timeout=5)
         replier = self.tool("--reply", self.dir, "1")
         replier.stdin.write("чтобы `x` был задан")
@@ -447,7 +447,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(catalog.read_resolved(self.dir), {})
 
     def test_status_does_not_reach_agent(self):
-        self.queue({"id": 1, **self.NOTE})
+        self.queue({"id": 1, **self.MESSAGE})
         self.post("resolve", {"id": "h:1", "status": "resolved"})
         out = json.loads(self.next_().communicate(timeout=5)[0])["display"]
         self.assertIn("◆ agent-diff #1", out)
@@ -456,7 +456,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(unanswered(self.dir), [1])
 
     def test_edit_and_cancel_reach_agent_only_before_delivery(self):
-        self.queue({"id": 1, **self.NOTE}, {"id": 2, **self.NOTE, "text": "а тут?"})
+        self.queue({"id": 1, **self.MESSAGE}, {"id": 2, **self.MESSAGE, "text": "а тут?"})
         self.assertEqual(self.post("edit", {"id": 1, "text": "зачем так?"}), {})
         self.assertEqual(self.post("cancel", {"id": 2}), {})
         payload = json.loads(self.next_().communicate(timeout=5)[0])
@@ -465,7 +465,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(unanswered(self.dir), [1])
 
     def test_canceled_message_is_skipped_and_does_not_wait_for_answer(self):
-        self.queue({"id": 1, **self.NOTE}, {"id": 2, **self.NOTE, "text": "а тут?"})
+        self.queue({"id": 1, **self.MESSAGE}, {"id": 2, **self.MESSAGE, "text": "а тут?"})
         self.assertEqual(self.post("cancel", {"id": 1}), {})
         # Повторная отмена того же сообщения — не ошибка: двойной клик не даёт красного тоста
         self.assertEqual(self.post("cancel", {"id": 1}), {})
@@ -486,7 +486,7 @@ class ExchangeTest(unittest.TestCase):
                 self.assertEqual(json.loads(e.exception.read().decode())["error"], "нет номера сообщения")
 
     def test_edit_and_cancel_are_refused_after_delivery(self):
-        self.queue({"id": 1, **self.NOTE})
+        self.queue({"id": 1, **self.MESSAGE})
         self.next_().communicate(timeout=5)
         for action, body in (("edit", {"id": 1, "text": "ещё"}), ("cancel", {"id": 1})):
             req = urllib.request.Request(
@@ -625,10 +625,10 @@ class ExchangeTest(unittest.TestCase):
         self.assertIn("комментарий: почему?", block)
 
     def test_thread_reply_shows_last_agent_answer_instead_of_code(self):
-        self.queue({"id": 1, **self.NOTE})
+        self.queue({"id": 1, **self.MESSAGE})
         catalog.add_reply(self.dir, 1, "старый ответ")
         catalog.add_reply(self.dir, 1, "чтобы `x` был задан")
-        self.queue({"id": 2, **self.NOTE, "text": "а если нет?", "thread": 1})
+        self.queue({"id": 2, **self.MESSAGE, "text": "а если нет?", "thread": 1})
 
         out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         thread_block = out.split("◆ agent-diff #2")[1]
@@ -640,12 +640,12 @@ class ExchangeTest(unittest.TestCase):
 
     def test_thread_reply_without_lines_has_no_line_number(self):
         # Файл сообщения удалён между снимками: onto.message обнулил строки, а ответ в его треде пришёл с start: null
-        self.queue({"id": 1, **self.NOTE})
+        self.queue({"id": 1, **self.MESSAGE})
         catalog.add_reply(self.dir, 1, "ответ")
         self.queue(
             {
                 "id": 2,
-                **self.NOTE,
+                **self.MESSAGE,
                 "start": None,
                 "end": None,
                 "text": "а теперь?",
@@ -706,7 +706,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(catalog.read_replies(self.dir), [{"id": 1, "text": "### Что получилось\nничего"}])
 
     def test_reanalysis_and_snapshot_reach_agent(self):
-        self.queue({"id": 1, **self.NOTE, "snapshot": "0123456789abcdef"}, {"id": 2, "kind": "reanalyze"})
+        self.queue({"id": 1, **self.MESSAGE, "snapshot": "0123456789abcdef"}, {"id": 2, "kind": "reanalyze"})
         out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         self.assertIn("◆ agent-diff #1 · a.py new:3 · снимок 0123456789\n", out)
         # Просьба без комментария: строки ответа у неё нет, следом идёт строка ожидания

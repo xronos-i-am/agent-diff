@@ -32,8 +32,8 @@ class CatalogCase(unittest.TestCase):
             return f.read()
 
 
-class Notes(CatalogCase):
-    def test_note_gets_next_id_and_only_known_fields(self):
+class Messages(CatalogCase):
+    def test_message_gets_next_id_and_only_known_fields(self):
         first = catalog.add_message(
             self.dir, {"path": "a.py", "text": "почему?", "client_id": "c1", "start": None, "tab": "t1"}
         )
@@ -43,7 +43,7 @@ class Notes(CatalogCase):
         self.assertEqual(catalog.read_messages(self.dir), [first, second])
         self.assertEqual(json.loads(self.read("feedback.jsonl").splitlines()[0])["text"], "почему?")
 
-    def test_concurrent_notes_get_distinct_ids(self):
+    def test_concurrent_messages_get_distinct_ids(self):
         threads = [threading.Thread(target=catalog.add_message, args=(self.dir, {"text": "x"})) for _ in range(20)]
         for t in threads:
             t.start()
@@ -60,7 +60,7 @@ class Notes(CatalogCase):
         self.assertEqual(catalog.read_replies(self.dir), [])
 
 
-class PendingNotes(CatalogCase):
+class PendingMessages(CatalogCase):
     """Сообщение, которого агент ещё не получил: человек может исправить его или отменить."""
 
     def test_edit_keeps_id_and_number_of_next(self):
@@ -70,7 +70,7 @@ class PendingNotes(CatalogCase):
         self.assertEqual(catalog.read_messages(self.dir), [{"id": 1, "text": "вопрос", "path": "a.py"}, second])
         self.assertEqual(second["id"], 2)
 
-    def test_canceled_note_is_not_read_but_keeps_its_number(self):
+    def test_canceled_message_is_not_read_but_keeps_its_number(self):
         catalog.add_message(self.dir, {"text": "первый"})
         catalog.cancel_message(self.dir, 1)
         second = catalog.add_message(self.dir, {"text": "второй"})
@@ -80,7 +80,7 @@ class PendingNotes(CatalogCase):
             json.loads(self.read("feedback.jsonl").splitlines()[0]), {"id": 1, "text": "первый", "canceled": True}
         )
 
-    def test_delivered_note_cannot_be_changed(self):
+    def test_delivered_message_cannot_be_changed(self):
         catalog.add_message(self.dir, {"text": "вопрос"})
         catalog.mark_delivered(self.dir, 1)
         with self.assertRaisesRegex(ValueError, "агент уже получил"):
@@ -89,7 +89,7 @@ class PendingNotes(CatalogCase):
             catalog.cancel_message(self.dir, 1)
         self.assertEqual(catalog.read_messages(self.dir)[0]["text"], "вопрос")
 
-    def test_missing_note_and_empty_text_are_refused(self):
+    def test_missing_message_and_empty_text_are_refused(self):
         with self.assertRaisesRegex(ValueError, "нет сообщения #7"):
             catalog.cancel_message(self.dir, 7)
         catalog.add_message(self.dir, {"text": "вопрос"})
@@ -97,7 +97,7 @@ class PendingNotes(CatalogCase):
             catalog.edit_message(self.dir, 1, "  ")
         self.assertEqual(catalog.read_messages(self.dir)[0]["text"], "вопрос")
 
-    def test_canceled_note_cannot_be_changed_but_canceling_again_is_fine(self):
+    def test_canceled_message_cannot_be_changed_but_canceling_again_is_fine(self):
         catalog.add_message(self.dir, {"text": "вопрос"})
         catalog.cancel_message(self.dir, 1)
         # Повторная отмена цели уже достигла: она не ошибка, а правка отменённого — ошибка
@@ -108,12 +108,12 @@ class PendingNotes(CatalogCase):
 
 
 class Replies(CatalogCase):
-    def test_reply_goes_after_its_note(self):
+    def test_reply_goes_after_its_message(self):
         catalog.add_message(self.dir, {"text": "вопрос"})
         catalog.add_reply(self.dir, 1, "ответ")
         self.assertEqual(catalog.read_replies(self.dir), [{"id": 1, "text": "ответ"}])
 
-    def test_reply_to_missing_note_is_refused(self):
+    def test_reply_to_missing_message_is_refused(self):
         with self.assertRaises(ValueError):
             catalog.add_reply(self.dir, 7, "ответ")
         self.assertFalse(os.path.exists(self.file("replies.jsonl")))

@@ -42,12 +42,14 @@ export const threadRef = (t: Pick<Thread, 'id' | 'author'>): string =>
 
 // Сколько ссылок на сообщения видно в панели: за началом треда ведёт ссылка на тред, за ранними
 // сообщениями — только «…», поэтому длинный тред не растягивает панель
-export const MESSAGE_LINKS = 2;
+export const MAX_MESSAGE_LINKS = 2;
 
 export interface MessageLink {
   // Место сообщения среди items треда: по нему страница находит блок сообщения в треде
   index: number;
   id: number | undefined;
+  // Провалившаяся отправка: в треде она помечена ✗, и в панели её нельзя выдавать за ожидающую доставки
+  failed: boolean;
   text: string;
 }
 
@@ -57,9 +59,11 @@ export function messageLinks(t: Pick<Thread, 'resolved' | 'items'>): {links: Mes
   if (t.resolved) return {links: [], hidden: 0};
   const all: MessageLink[] = [];
   t.items.forEach((item, index) => {
-    if (index > 0 && item.type === 'sent') all.push({index, id: item.id, text: item.text});
+    if (index > 0 && item.type === 'sent') {
+      all.push({index, id: item.id, failed: item.state === 'fail', text: item.text});
+    }
   });
-  return {links: all.slice(-MESSAGE_LINKS), hidden: Math.max(all.length - MESSAGE_LINKS, 0)};
+  return {links: all.slice(-MAX_MESSAGE_LINKS), hidden: Math.max(all.length - MAX_MESSAGE_LINKS, 0)};
 }
 
 // :12, :30–34, −:12 для стороны old, «шапка» у файла без строки; у общего треда места нет

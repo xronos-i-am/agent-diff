@@ -99,7 +99,7 @@ function drawThreadRows(t: Thread, tr: Element, other: Element, view: boolean, a
     });
     realRow.dataset.sent = String(t.key);
     // Место сообщения в треде: по нему панель ведёт экран к самому сообщению, а не к началу треда
-    realRow.dataset.messageIndex = String(idx);
+    if (slice.index !== null) realRow.dataset.messageIndex = String(slice.index);
     ghostRow.dataset.sent = String(t.key);
     ghostRow.setAttribute('aria-hidden', 'true');
     ghostRow.inert = true;

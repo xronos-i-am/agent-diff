@@ -165,7 +165,7 @@ interface InternalDiscussion {
 export const pathOf = (f: Pick<AnalysisFile, 'old' | 'new'>, side: Side | null | undefined): string =>
   (side === 'old' ? f.old || f.new : f.new || f.old) || '';
 
-// Выделение Сообщения: где он стоит и какой код захвачен; остальное (текст, тред, состояние) к выделению не относится
+// Выделение фрагмента: где он стоит и какой код захвачен; остальное (текст, тред, состояние) к выделению не относится
 export const selectionOf = (src: Partial<Selection>): Selection => ({
   path: src.path ?? null,
   side: src.side,
@@ -394,7 +394,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     state: ReplyState | undefined;
   }
 
-  // Реплики человека в треде с сервера и ответы агента на них: ответ стоит после сообщения, на которую он дан
+  // Сообщения человека в треде с сервера и ответы агента на них: ответ стоит после сообщения, на которое он дан
   function incomingEntries(inc: ServerDiscussion): {entries: IncomingEntry[]; said: Record<number, string[]>} {
     const entries: IncomingEntry[] = [];
     const said: Record<number, string[]> = {};
@@ -460,7 +460,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       disc.status = inc.status || 'open';
       const {entries, said} = incomingEntries(inc);
       const merged: SentReply[] = entries.map(item => {
-        // Номер или client_id: сообщение, отправленный отсюда, узнаётся и до того, как POST message вернул номер
+        // Номер или client_id: сообщение, отправленное отсюда, узнаётся и до того, как POST message вернул номер
         const known = disc.entries.find(
           old =>
             (old.message !== undefined && old.message === item.message) ||
@@ -576,7 +576,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       };
       if (disc.kind) item.kind = disc.kind;
       if (disc.author === 'agent') return {...item, text: disc.text, replies};
-      // У вопроса человека первое сообщение — сам вопрос: она идёт в text, а не в replies
+      // У вопроса человека первое сообщение — сам вопрос: оно идёт в text, а не в replies
       const [first, ...rest] = replies;
       return {...item, text: first?.text || '', client_id: first?.client_id, replies: rest};
     });

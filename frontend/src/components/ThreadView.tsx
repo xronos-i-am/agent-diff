@@ -96,6 +96,10 @@ export interface ThreadSlice {
   index: number | null;
 }
 
+// Адрес сообщения агента в срезе: страница ведёт по нему к сообщению и отмечает прочтение
+export const sliceSlot = (slice: ThreadSlice): string | undefined =>
+  slice.item?.type === 'agent' ? slice.item.slot : undefined;
+
 export function buildThreadSlices(t: Thread): ThreadSlice[] {
   if (t.resolved) {
     const first = t.items[0];
@@ -283,6 +287,7 @@ export function ThreadBox({thread, view, actions}: {thread: Thread; view: boolea
     <div data-sent-file={thread.key}>
       {slices.map((slice, idx) => {
         const cls = boxSliceClass(slice, thread.resolved, isSummary, view);
+        const slot = sliceSlot(slice);
         if (!view && thread.resolved) {
           return (
             // biome-ignore lint/a11y/useSemanticElements: тред содержит блочный markdown, поэтому button не подходит
@@ -291,6 +296,7 @@ export function ThreadBox({thread, view, actions}: {thread: Thread; view: boolea
               class={cls}
               role="button"
               tabIndex={0}
+              data-msg-slot={slot}
               onClick={() => actions.onReopen(thread.key)}
               onKeyDown={e => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -304,7 +310,7 @@ export function ThreadBox({thread, view, actions}: {thread: Thread; view: boolea
           );
         }
         return (
-          <div key={idx} class={cls} data-message-index={slice.index ?? undefined}>
+          <div key={idx} class={cls} data-message-index={slice.index ?? undefined} data-msg-slot={slot}>
             <ThreadItemContent thread={thread} slice={slice} view={view} actions={actions} />
           </div>
         );

@@ -15,7 +15,7 @@ import {
 } from '../format.ts';
 import {MD_CODE_PENDING} from '../markup.ts';
 import {markup} from '../markupInstance.ts';
-import {createTalk, type TalkApi, type Thread} from '../talk.ts';
+import {createTalk, type TalkApi, type Thread, type UnreadMessage} from '../talk.ts';
 import * as fileToc from '../toc.ts';
 import type {CategoryKey, DiscussionKind, DiscussionStatus, PageData, Side} from '../types.ts';
 import {AskPopover, type PickedSelection, pickSelection, selectionReference} from './AskPopover.tsx';
@@ -24,7 +24,7 @@ import {FileCard, SCROLL_MT} from './FileCard.tsx';
 import {CODE_CLS, Markdown} from './Markdown.tsx';
 import {Panel} from './Panel.tsx';
 import {type ThreadActions, ThreadBox} from './ThreadView.tsx';
-import {Toast} from './Toast.tsx';
+import {Toast, type ToastItem} from './Toast.tsx';
 import {type ReaskState, setBarHeight, Toolbar} from './Toolbar.tsx';
 
 const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
@@ -32,6 +32,19 @@ const AGENT_OFF = 'Агент не слушает: комментарии не �
 const TO_REVIEW_TEXT = 'Отправь итог этого треда комментарием в PR/MR.';
 // Текст сообщения, которое кнопка «Создать issue» просит агента выпустить черновик фидбека; тот же текст в SKILL.md
 const TO_ISSUE_TEXT = 'Создай issue из этого черновика фидбека.';
+// Сколько живёт тост непрочитанного сообщения агента
+const UNREAD_TOAST_MS = 8000;
+
+// Начало сообщения в кадре: по нему сообщение считается прочитанным. Панель тредов — навигация, её блоки
+// адреса непрочитанного не несут и сюда не попадают
+const startInFrame = (top: number) => top >= 0 && top < window.innerHeight;
+
+function atTopInFrame(slot: string): boolean {
+  const el = document.querySelector(`[data-msg-slot="${slot}"]`);
+  // Свёрнутый файл держит блок в разметке, но не показывает его: нулевой прямоугольник — не кадр
+  if (!el?.getClientRects().length) return false;
+  return startInFrame(el.getBoundingClientRect().top);
+}
 
 // Выделение для сообщения в существующем треде: код автора треда не шлётся — его контекст и так в треде
 function threadPicked(talk: TalkApi, t: Thread): PickedSelection {
@@ -135,6 +148,7 @@ export function App({initialData, categories}: AppProps) {
   const [reask, setReask] = useState<ReaskState | null>(null);
   const [agentOff, setAgentOff] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [unreadToasts, setUnreadToasts] = useState<UnreadMessage[]>([]);
   const [ask, setAsk] = useState<AskState>(EMPTY_ASK);
 
   const initialOpen = useMemo(() => computeInitialOpen(initialData, categories), [initialData, categories]);
@@ -162,6 +176,11 @@ export function App({initialData, categories}: AppProps) {
   const tabIdRef = useRef(Math.random().toString(36).slice(2));
   const heartbeatTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const unreadTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  // Слоты, о которых страница уже сказала тостом: повторно о них не сообщает
+  const announcedRef = useRef<Set<string>>(new Set());
+  // Откуда пошёл переход по счётчику тулбара: повторный клик ведёт к следующему непрочитанному
+  const lastUnreadRef = useRef<string | null>(null);
   const fileHandlesRef = useRef<Map<number, DiffHandle>>(new Map());
 
   const bumpTalk = useCallback(() => setTalkTick(n => n + 1), []);
@@ -171,6 +190,59 @@ export function App({initialData, categories}: AppProps) {
     clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToastMsg(null), 3000);
   }, []);
+
+  const removeUnreadToast = useCallback((slot: string) => {
+    const timer = unreadTimersRef.current.get(slot);
+    if (timer !== undefined) clearTimeout(timer);
+    unreadTimersRef.current.delete(slot);
+    setUnreadToasts(list => list.filter(item => item.slot !== slot));
+  }, []);
+
+  const showUnreadToast = useCallback(
+    (item: UnreadMessage) => {
+      setUnreadToasts(list => (list.some(old => old.slot === item.slot) ? list : [...list, item]));
+      const timer = setTimeout(() => removeUnreadToast(item.slot), UNREAD_TOAST_MS);
+      unreadTimersRef.current.set(item.slot, timer);
+    },
+    [removeUnreadToast],
+  );
+
+  // Прочитано, когда начало сообщения попало в кадр при видимой вкладке: отметка и тост уходят вместе
+  const markRead = useCallback(
+    (slots: string[]) => {
+      let changed = false;
+      for (const slot of slots) {
+        if (!talk.markRead(slot)) continue;
+        changed = true;
+        removeUnreadToast(slot);
+      }
+      if (changed) bumpTalk();
+    },
+    [talk, bumpTalk, removeUnreadToast],
+  );
+
+  // Прокрутка возвращает в кадр сообщения, которые в него уже попадали: пересечение случилось раньше кадра,
+  // и наблюдатель об этом не сообщит — непрочитанные проверяются сами
+  const readVisibleUnread = useCallback(() => {
+    if (document.visibilityState !== 'visible') return;
+    const slots = talk.unread().flatMap(item => (atTopInFrame(item.slot) ? [item.slot] : []));
+    if (slots.length) markRead(slots);
+  }, [talk, markRead]);
+
+  // Тост ловит момент прихода, но не для сообщения, которое уже в кадре: его страница сразу отмечает прочитанным.
+  // Пришедшее при скрытой вкладке ждёт возврата, и отсчёт тоста начинается с показа
+  const announceUnread = useCallback(() => {
+    if (document.visibilityState !== 'visible') return;
+    const fresh = talk.unread().filter(item => !announcedRef.current.has(item.slot));
+    if (!fresh.length) return;
+    for (const item of fresh) announcedRef.current.add(item.slot);
+    const seen: string[] = [];
+    for (const item of fresh) {
+      if (atTopInFrame(item.slot)) seen.push(item.slot);
+      else showUnreadToast(item);
+    }
+    if (seen.length) markRead(seen);
+  }, [talk, markRead, showUnreadToast]);
 
   const registerHandle = useCallback((index: number, handle: DiffHandle | null) => {
     if (handle) fileHandlesRef.current.set(index, handle);
@@ -290,6 +362,85 @@ export function App({initialData, categories}: AppProps) {
     obs.observe(document.body, {childList: true, subtree: true});
     return () => obs.disconnect();
   }, []);
+
+  // Сообщение прочитано, когда его начало попало в кадр при видимой вкладке. Наблюдатель заводится на каждый
+  // блок с адресом сообщения, включая дорисованные позже строки диффа
+  useEffect(() => {
+    if (view || typeof IntersectionObserver === 'undefined') return;
+    const observed = new WeakSet<Element>();
+    const io = new IntersectionObserver(entries => {
+      if (document.visibilityState !== 'visible') return;
+      const slots: string[] = [];
+      for (const entry of entries) {
+        if (!entry.isIntersecting || !startInFrame(entry.boundingClientRect.top)) continue;
+        const slot = (entry.target as HTMLElement).dataset.msgSlot;
+        if (slot) slots.push(slot);
+      }
+      if (slots.length) markRead(slots);
+    });
+    const watch = () => {
+      for (const el of document.querySelectorAll<HTMLElement>('[data-msg-slot]')) {
+        if (observed.has(el)) continue;
+        observed.add(el);
+        io.observe(el);
+      }
+    };
+    // Разметку меняют и подсветка кода, и дорисовка диффа: обход собирается в один на пачку изменений
+    let queued = false;
+    const scheduleWatch = () => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        watch();
+      });
+    };
+    watch();
+    const mutations = new MutationObserver(scheduleWatch);
+    mutations.observe(document.body, {childList: true, subtree: true});
+    return () => {
+      io.disconnect();
+      mutations.disconnect();
+    };
+  }, [view, markRead]);
+
+  // Тост появляется после перерисовки: здесь уже видно, попало ли сообщение в кадр
+  useEffect(() => {
+    announceUnread();
+    readVisibleUnread();
+  }, [talkTick, announceUnread, readVisibleUnread]);
+
+  // Прокрутка и ресайз меняют кадр без новых сообщений: прочитанное в нём снимается здесь
+  useEffect(() => {
+    if (view) return;
+    let queued = false;
+    const onScroll = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        readVisibleUnread();
+      });
+    };
+    addEventListener('scroll', onScroll, {passive: true});
+    addEventListener('resize', onScroll);
+    return () => {
+      removeEventListener('scroll', onScroll);
+      removeEventListener('resize', onScroll);
+    };
+  }, [view, readVisibleUnread]);
+
+  // Пришедшее при скрытой вкладке показывается при возврате: отсчёт тоста начинается с показа.
+  // Заодно отмечается прочитанным всё, что уже в кадре: наблюдатель молчал, пока вкладка была скрыта
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      announceUnread();
+      readVisibleUnread();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [announceUnread, readVisibleUnread]);
 
   // Подсветка выделенных строк для активного поповера
   useEffect(() => {
@@ -891,10 +1042,45 @@ export function App({initialData, categories}: AppProps) {
     [talk, threadScope, handleOpenDiscussion],
   );
 
+  // В решённом треде сообщения свёрнуты: ответа агента в разметке нет, и тред раскрывается перед переходом
+  const openUnreadMessage = useCallback(
+    (item: UnreadMessage) => {
+      if (talk.thread(item.thread)?.resolved) void changeStatus(item.thread, 'open');
+      handleOpenMessage(item.thread, item.index);
+    },
+    [talk, changeStatus, handleOpenMessage],
+  );
+
+  // Счётчик тулбара: первый непрочитанный, повторный клик — следующий. Порядок — порядок прихода сообщений
+  const handleNextUnread = useCallback(() => {
+    const list = talk.unread();
+    if (!list.length) return;
+    const at = lastUnreadRef.current === null ? -1 : list.findIndex(item => item.slot === lastUnreadRef.current);
+    const next = list[(at + 1) % list.length];
+    lastUnreadRef.current = next.slot;
+    openUnreadMessage(next);
+  }, [talk, openUnreadMessage]);
+
+  // Клик по тосту ведёт к сообщению агента и закрывает тост
+  const handleUnreadToast = useCallback(
+    (item: UnreadMessage) => {
+      removeUnreadToast(item.slot);
+      openUnreadMessage(item);
+    },
+    [removeUnreadToast, openUnreadMessage],
+  );
+
   // Данные для рендера текущего состояния
   void talkTick;
   const counts = talk.counts();
   const thinkingIds = talk.thinking();
+  const unreadList = talk.unread();
+  const unreadByThread = new Map<number, number>();
+  for (const item of unreadList) unreadByThread.set(item.thread, (unreadByThread.get(item.thread) ?? 0) + 1);
+  const toastItems: ToastItem[] = [
+    ...unreadToasts.map(item => ({key: item.slot, text: item.text, onClick: () => handleUnreadToast(item)})),
+    ...(toastMsg ? [{key: 'note', text: toastMsg}] : []),
+  ];
   const generalThreads = talk.general();
   const outThreads = talk.outOfDiff();
   const readingOrder = fileToc.reading(data.files, data.ann.groups, Object.keys(categories)).flatMap(s => s.files);
@@ -941,6 +1127,7 @@ export function App({initialData, categories}: AppProps) {
         hasFresh={data.files.some(f => Boolean(f.fresh?.length))}
         panelOpen={panelOpen}
         counts={counts}
+        unreadCount={unreadList.length}
         thinkingIds={thinkingIds}
         reask={reask}
         agentOff={agentOff}
@@ -949,6 +1136,7 @@ export function App({initialData, categories}: AppProps) {
           if (!panelOpen) setPanelTab('talk');
           setPanelOpen(cur => !cur);
         }}
+        onNextUnread={handleNextUnread}
         onExpandAll={() => handleExpandAll(true)}
         onCollapseAll={() => handleExpandAll(false)}
         onReanalyze={() => void handleReanalyze()}
@@ -963,6 +1151,7 @@ export function App({initialData, categories}: AppProps) {
           data={data}
           categories={categories}
           groups={panelGroups}
+          unreadByThread={unreadByThread}
           folded={folded}
           curPath={curPath}
           lastOpened={lastOpened}
@@ -1114,7 +1303,7 @@ export function App({initialData, categories}: AppProps) {
           onCancel={closeAsk}
         />
       )}
-      <Toast message={toastMsg} />
+      <Toast items={toastItems} />
     </>
   );
 }

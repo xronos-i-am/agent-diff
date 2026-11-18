@@ -121,7 +121,7 @@ test('тред и ответ агента раньше номера сообще
   assert.equal(talk.thread(root.rootKey)?.canReply, true);
   assert.deepEqual(talk.thread(root.rootKey)?.items, [
     {type: 'sent', state: 'ok', id: 1, text: 'первый', err: undefined},
-    {type: 'agent', text: 'ответ 1'},
+    {type: 'agent', text: 'ответ 1', slot: 'm1:0'},
   ]);
 
   // Продолжение в том же треде: ключ перерисовки — корень треда, кнопка ответа пропадает до нового ответа агента
@@ -137,9 +137,9 @@ test('тред и ответ агента раньше номера сообще
   assert.equal(talk.thread(root.rootKey)?.canReply, true);
   assert.deepEqual(talk.thread(root.rootKey)?.items, [
     {type: 'sent', state: 'ok', id: 1, text: 'первый', err: undefined},
-    {type: 'agent', text: 'ответ 1'},
+    {type: 'agent', text: 'ответ 1', slot: 'm1:0'},
     {type: 'sent', state: 'ok', id: 2, text: 'второй', err: undefined},
-    {type: 'agent', text: 'ответ 2'},
+    {type: 'agent', text: 'ответ 2', slot: 'm2:0'},
   ]);
 });
 
@@ -197,7 +197,7 @@ test('начальная загрузка, сообщения вне диффа 
   assert.equal(inFile[0].code, 'c');
   assert.equal(inFile[0].items[0].type, 'sent');
   if (inFile[0].items[0].type === 'sent') assert.equal(inFile[0].items[0].state, 'ok');
-  assert.deepEqual(inFile[0].items[1], {type: 'agent', text: 'ответ'});
+  assert.deepEqual(inFile[0].items[1], {type: 'agent', text: 'ответ', slot: 'm1:0'});
   assert.equal(out.length, 1);
   assert.equal(out[0].id, 2);
   assert.equal(out[0].path, 'gone.py');
@@ -287,9 +287,9 @@ test('комментарий агента и ответ человека в од
   });
   const [x, y] = talk.fileThreads(0);
   assert.deepEqual(x.items, [
-    {type: 'agent', text: 'сменилось значение'},
+    {type: 'agent', text: 'сменилось значение', slot: `a${x.key}`},
     {type: 'sent', state: 'ok', id: 1, text: 'почему?', err: undefined},
-    {type: 'agent', text: 'по задаче'},
+    {type: 'agent', text: 'по задаче', slot: 'm1:0'},
   ]);
   assert.deepEqual(
     [x.author, x.id, x.replies, x.last, x.waiting, x.canReply],
@@ -361,6 +361,85 @@ test('панель: порядок групп и тредов, ⏳ и ✗, сч�
   const failed = talk.thread(bad.rootKey);
   assert.deepEqual([failed?.failed, failed?.waiting], [true, false]);
   assert.deepEqual(talk.counts(), {total: 9, waiting: 3});
+});
+
+test('непрочитанное: ответ агента при открытой странице — слот, место в треде и отметка прочтения', () => {
+  const talk = createTalk({files: FILES, discussions: [human(1, 'a.py', 4, 4, 'вопрос')]});
+  // Всё, что пришло с начальной страницей, прочитано
+  assert.deepEqual(talk.unread(), []);
+
+  const [thread] = talk.fileThreads(0);
+  assert.equal(talk.reply({id: 1, text: 'ответ'}, 1), thread.key);
+  assert.deepEqual(talk.unread(), [{slot: 'm1:0', thread: thread.key, index: 1, text: 'ответ'}]);
+
+  // Второй ответ — свой слот и своя позиция в треде
+  talk.reply({id: 1, text: 'ещё'}, 2);
+  assert.deepEqual(
+    talk.unread().map(m => [m.slot, m.index, m.text]),
+    [
+      ['m1:0', 1, 'ответ'],
+      ['m1:1', 2, 'ещё'],
+    ],
+  );
+
+  // Прочитанное уходит из списка, повторная отметка не врёт
+  assert.equal(talk.markRead('m1:0'), true);
+  assert.equal(talk.markRead('m1:0'), false);
+  assert.deepEqual(
+    talk.unread().map(m => m.slot),
+    ['m1:1'],
+  );
+});
+
+test('непрочитанное: комментарий агента и описание группы из place не дублируются пересборкой', () => {
+  const talk = createTalk({files: FILES});
+  const data = () => ({files: FILES, discussions: [agent('x', 'a.py', 3, 'сменилось'), group('cli', 0, 'команда')]});
+  talk.place(data());
+  const [x] = talk.fileThreads(0);
+  const g = talk.group(0);
+  assert.ok(g);
+  assert.deepEqual(
+    talk.unread().map(m => [m.slot, m.thread, m.index, m.text]),
+    [
+      [`a${x.key}`, x.key, 0, 'сменилось'],
+      [`a${g.key}`, g.key, 0, 'команда'],
+    ],
+  );
+
+  // Те же данные ещё раз: новых сообщений агента нет
+  talk.place(data());
+  assert.equal(talk.unread().length, 2);
+
+  // Ушедший при повторном анализе комментарий из счётчика пропадает
+  talk.place({files: FILES, discussions: []});
+  assert.deepEqual(talk.unread(), []);
+});
+
+test('непрочитанное: ответы из place не повторяют пришедшие событием', () => {
+  const talk = createTalk({files: FILES, discussions: [human(1, 'a.py', 4, 4, 'вопрос')]});
+  const placed = (replies: Array<{author: 'agent'; text: string}>) =>
+    talk.place({files: FILES, discussions: [human(1, 'a.py', 4, 4, 'вопрос', {replies})]});
+
+  placed([]);
+  talk.reply({id: 1, text: 'ответ'}, 1);
+  // Пересборка принесла тот же ответ и ещё один: непрочитанным становится только новый
+  placed([
+    {author: 'agent', text: 'ответ'},
+    {author: 'agent', text: 'второй'},
+  ]);
+  assert.deepEqual(
+    talk.unread().map(m => [m.slot, m.index, m.text]),
+    [
+      ['m1:0', 1, 'ответ'],
+      ['m1:1', 2, 'второй'],
+    ],
+  );
+
+  placed([
+    {author: 'agent', text: 'ответ'},
+    {author: 'agent', text: 'второй'},
+  ]);
+  assert.equal(talk.unread().length, 2);
 });
 
 test('listing: файл вне порядка чтения не теряется', () => {

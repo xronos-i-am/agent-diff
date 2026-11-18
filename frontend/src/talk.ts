@@ -60,9 +60,18 @@ export interface SendResult {
 }
 
 export type ThreadItem =
-  | {type: 'agent'; text: string}
+  // slot — адрес сообщения агента для непрочитанного: тред, сообщение человека-адресата и индекс ответа
+  | {type: 'agent'; text: string; slot: string}
   | {type: 'sent'; state: ReplyState; id: number | undefined; text: string; err: string | undefined}
   | {type: 'wait'};
+
+// Непрочитанное сообщение агента: где оно стоит в треде, чтобы страница вела к нему экран
+export interface UnreadMessage {
+  slot: string;
+  thread: number;
+  index: number;
+  text: string;
+}
 
 export interface Thread {
   key: number;
@@ -130,6 +139,10 @@ export interface TalkApi {
   listing(order: number[]): ListingGroup[];
   counts(): {total: number; waiting: number};
   thinking(): number[];
+  // Тексты агента, пришедшие при открытой странице и ещё не попавшие началом в кадр
+  unread(): UnreadMessage[];
+  // Сообщение попало в кадр: с него снимается отметка непрочитанного
+  markRead(slot: string): boolean;
   hasLate(): boolean;
   cursor(): number;
   snapshot(): ServerDiscussion[];
@@ -188,6 +201,8 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   let discs: InternalDiscussion[] = [];
   // Ответы агента по номеру сообщения, на которое он ответил: ответ приходит раньше номера и раньше новых данных
   const answers: Record<number, string[]> = {};
+  // Непрочитанные в порядке прихода: слот -> никуда, место в треде ищется по текущим данным
+  let unreadSlots: string[] = [];
   let cur = 0;
   let nextKey = 1;
 
@@ -219,16 +234,39 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   const discOfMessage = (message: number | undefined) =>
     message === undefined ? undefined : entryByMessage(message)?.disc;
 
+  // Слот непрочитанного: «тред + сообщение человека-адресат + индекс ответа», у слова агента в начале треда —
+  // «a<ключ>». Номер сообщения человека однозначно задаёт тред, поэтому второй раз его в слот не пишем. Сквозной
+  // нумерации сообщений ещё нет, и слот держит адрес без неё; формат знают только эти две функции
+  const startSlot = (key: number) => `a${key}`;
+  const answerSlot = (message: number, at: number) => `m${message}:${at}`;
+  const noteUnread = (slot: string) => {
+    if (!unreadSlots.includes(slot)) unreadSlots.push(slot);
+  };
+  // Где сейчас стоит сообщение: тред и место среди items, по ним страница ведёт экран
+  const slotAt = (slot: string): {thread: number; index: number; text: string} | null => {
+    for (const disc of discs) {
+      const t = thread(disc.key);
+      if (!t) continue;
+      const index = t.items.findIndex(item => item.type === 'agent' && item.slot === slot);
+      if (index < 0) continue;
+      const item = t.items[index];
+      if (item.type === 'agent') return {thread: disc.key, index, text: item.text};
+    }
+    return null;
+  };
+
   function thread(key: number): Thread | null {
     const disc = byKey(key);
     if (!disc) return null;
     const items: ThreadItem[] = [];
-    if (disc.author === 'agent') items.push({type: 'agent', text: disc.text});
+    if (disc.author === 'agent') items.push({type: 'agent', text: disc.text, slot: startSlot(disc.key)});
     for (const entry of disc.entries) {
       items.push({type: 'sent', state: entry.state, id: entry.message, text: entry.text, err: entry.err});
-      const said = entry.message === undefined ? undefined : answers[entry.message];
-      for (const text of said || []) items.push({type: 'agent', text});
-      if (entry.message !== undefined && entry.state === 'ok' && !said) items.push({type: 'wait'});
+      if (entry.message === undefined) continue;
+      const said = answers[entry.message];
+      for (const [at, text] of (said || []).entries())
+        items.push({type: 'agent', text, slot: answerSlot(entry.message, at)});
+      if (entry.state === 'ok' && !said) items.push({type: 'wait'});
     }
     const last = items[items.length - 1];
     const spoken = items.filter((item): item is Exclude<ThreadItem, {type: 'wait'}> => item.type !== 'wait');
@@ -369,6 +407,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   function reply(answer: {id: number; text: string}, nextCursor?: number): number | null {
     answers[answer.id] = answers[answer.id] || [];
     answers[answer.id].push(answer.text);
+    noteUnread(answerSlot(answer.id, answers[answer.id].length - 1));
     if (nextCursor !== undefined) cur = nextCursor;
     else cur++;
     const disc = discOfMessage(answer.id);
@@ -423,24 +462,26 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     const statusChanged: number[] = [];
     for (const inc of data.discussions || []) {
       const first = inc.client_id;
-      const disc: InternalDiscussion = (inc.id ? byId(inc.id) : undefined) ||
-        (first ? discs.find(item => item.id === undefined && item.entries[0]?.client_id === first) : undefined) || {
-          key: nextKey++,
-          id: undefined,
-          author: inc.author,
-          origin: inc.origin,
-          kind: undefined,
-          group: null,
-          path: null,
-          side: null,
-          start: null,
-          end: null,
-          lost: false,
-          code: undefined,
-          text: '',
-          status: 'open',
-          entries: [],
-        };
+      const known =
+        (inc.id ? byId(inc.id) : undefined) ||
+        (first ? discs.find(item => item.id === undefined && item.entries[0]?.client_id === first) : undefined);
+      const disc: InternalDiscussion = known || {
+        key: nextKey++,
+        id: undefined,
+        author: inc.author,
+        origin: inc.origin,
+        kind: undefined,
+        group: null,
+        path: null,
+        side: null,
+        start: null,
+        end: null,
+        lost: false,
+        code: undefined,
+        text: '',
+        status: 'open',
+        entries: [],
+      };
       const anchor = inc.anchor;
       Object.assign(disc, {
         id: inc.id,
@@ -454,6 +495,8 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         end: orNull(anchor?.end),
         lost: Boolean(anchor?.lost),
       });
+      // Новый комментарий или описание группы: его слово агента ещё никто не видел
+      if (!known && inc.author === 'agent') noteUnread(startSlot(disc.key));
       if (inc.code !== undefined) disc.code = inc.code;
       if (inc.author === 'agent') disc.text = inc.text || '';
       if ((disc.status || 'open') !== (inc.status || 'open')) statusChanged.push(disc.key);
@@ -483,7 +526,11 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       // Ответы только дописываются: событие могло принести ответ позже, чем собраны эти данные
       for (const [message, texts] of Object.entries(said)) {
         const messageId = Number(message);
-        if (!answers[messageId] || answers[messageId].length < texts.length) answers[messageId] = texts;
+        const had = answers[messageId] || [];
+        if (had.length < texts.length) {
+          answers[messageId] = texts;
+          for (let at = had.length; at < texts.length; at += 1) noteUnread(answerSlot(messageId, at));
+        }
       }
       fromServer.push(disc);
     }
@@ -514,6 +561,19 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       .map(entry => entry.message);
   const hasLate = () => discs.some(disc => disc.entries.some(entry => entry.state === 'late'));
   const cursor = () => cur;
+
+  // Непрочитанное в порядке прихода; ушедший из данных тред сюда не попадает
+  const unread = (): UnreadMessage[] =>
+    unreadSlots.flatMap(slot => {
+      const at = slotAt(slot);
+      return at ? [{slot, ...at}] : [];
+    });
+  const markRead = (slot: string) => {
+    const at = unreadSlots.indexOf(slot);
+    if (at < 0) return false;
+    unreadSlots.splice(at, 1);
+    return true;
+  };
 
   // Шапка файла и потерявшие строку — раньше остальных, остальные — по номеру строки; равные номера — как пришли
   const lineOrder = (list: Thread[]) =>
@@ -585,6 +645,8 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   if (initial) {
     place(initial);
     cur = (initial.replies || []).length;
+    // Начальная страница — не «пришло при открытой странице»: после перезагрузки всё прочитано
+    unreadSlots = [];
   }
 
   return {
@@ -607,6 +669,8 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     listing,
     counts,
     thinking,
+    unread,
+    markRead,
     hasLate,
     cursor,
     snapshot,

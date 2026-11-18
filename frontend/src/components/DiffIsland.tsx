@@ -53,7 +53,7 @@ function threadsSignature(threads: Thread[]): string {
             x.type === 'sent'
               ? `s:${x.state}:${x.id ?? ''}:${x.text}:${x.err ?? ''}`
               : x.type === 'agent'
-                ? `a:${x.text}`
+                ? `a:${x.slot}:${x.text}`
                 : 'w',
           )
           .join('|')}`,

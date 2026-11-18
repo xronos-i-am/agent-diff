@@ -5,6 +5,7 @@ import {hljs as slimHljs} from 'diff2html/lib-esm/ui/js/highlight.js-slim.js';
 import {h, render} from 'preact';
 import {
   buildThreadSlices,
+  sliceSlot,
   type ThreadActions,
   ThreadItemContent,
   type ThreadSliceKind,
@@ -100,6 +101,9 @@ function drawThreadRows(t: Thread, tr: Element, other: Element, view: boolean, a
     realRow.dataset.sent = String(t.key);
     // Место сообщения в треде: по нему панель ведёт экран к самому сообщению, а не к началу треда
     if (slice.index !== null) realRow.dataset.messageIndex = String(slice.index);
+    // Адрес сообщения агента: по нему страница отмечает прочтение, когда начало попало в кадр
+    const slot = sliceSlot(slice);
+    if (slot) realRow.dataset.msgSlot = slot;
     ghostRow.dataset.sent = String(t.key);
     ghostRow.setAttribute('aria-hidden', 'true');
     ghostRow.inert = true;

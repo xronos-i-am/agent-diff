@@ -79,7 +79,7 @@ test('messageLinks: под ссылкой на тред — последние �
     text,
     err: undefined,
   });
-  const agent = (text: string): Thread['items'][number] => ({type: 'agent', text});
+  const agent = (text: string): Thread['items'][number] => ({type: 'agent', text, slot: `slots/${text}`});
   const links = (items: Thread['items'], resolved = false) => messageLinks({items, resolved});
 
   // Корневое сообщение уже показано в самой ссылке на тред: строка под ней — только про следующие

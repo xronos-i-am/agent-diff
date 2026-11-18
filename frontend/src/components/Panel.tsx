@@ -12,6 +12,8 @@ export interface PanelProps {
   data: PageData;
   categories: Record<CategoryKey, string>;
   groups: ListingGroup[];
+  // Непрочитанные сообщения агента по ключу треда: подсветка строки и число у номера
+  unreadByThread: Map<number, number>;
   folded: Set<string>;
   curPath: string | null;
   lastOpened: number | null;
@@ -72,6 +74,7 @@ function PanelThreadItem({
   withPath,
   view,
   isCurrent,
+  unread,
   onOpen,
   onOpenMessage,
 }: {
@@ -79,6 +82,7 @@ function PanelThreadItem({
   withPath: boolean;
   view: boolean;
   isCurrent: boolean;
+  unread: number;
   onOpen: (key: number) => void;
   onOpenMessage: (key: number, index: number) => void;
 }) {
@@ -98,7 +102,10 @@ function PanelThreadItem({
     <div>
       <button
         type="button"
-        class={pitemCls(isCurrent, `pl-[26px] ${thread.resolved ? 'opacity-55 ' : ''}`)}
+        class={pitemCls(
+          isCurrent,
+          `pl-[26px] ${thread.resolved ? 'opacity-55 ' : ''}${unread ? 'bg-primary/10 ' : ''}`,
+        )}
         data-panel-item="1"
         data-key={thread.key}
         onClick={() => onOpen(thread.key)}
@@ -110,6 +117,15 @@ function PanelThreadItem({
           {refText && (
             <span data-thread-num="1" class="flex-none font-mono text-[13px] font-medium text-base-content/80">
               {refText}
+            </span>
+          )}
+          {unread > 0 && (
+            <span
+              data-unread={unread}
+              class="flex-none rounded px-1 font-mono text-[13px] font-semibold text-primary"
+              title={`непрочитанных сообщений агента: ${unread}`}
+            >
+              ✉ {unread}
             </span>
           )}
           {thread.failed ? (
@@ -225,6 +241,7 @@ export function Panel({
   data,
   categories,
   groups,
+  unreadByThread,
   folded,
   curPath,
   lastOpened,
@@ -333,6 +350,7 @@ export function Panel({
                       withPath={g.kind === 'out'}
                       view={view}
                       isCurrent={t.key === lastOpened}
+                      unread={unreadByThread.get(t.key) ?? 0}
                       onOpen={onOpenDiscussion}
                       onOpenMessage={onOpenMessage}
                     />

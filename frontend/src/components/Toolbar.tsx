@@ -21,12 +21,15 @@ export interface ToolbarProps {
   hasFresh: boolean;
   panelOpen: boolean;
   counts: {total: number; waiting: number};
+  // Непрочитанные сообщения агента: счётчик живёт и после того, как агент закончил думать
+  unreadCount: number;
   thinkingIds: number[];
   reask: ReaskState | null;
   agentOff: string | null;
   // Адрес формы фидбека из данных страницы: в экспорте кнопка — ссылка на неё
   feedback?: string;
   onTogglePanel: () => void;
+  onNextUnread: () => void;
   onExpandAll: () => void;
   onCollapseAll: () => void;
   onReanalyze: () => void;
@@ -52,11 +55,13 @@ export function Toolbar({
   hasFresh,
   panelOpen,
   counts,
+  unreadCount,
   thinkingIds,
   reask,
   agentOff,
   feedback,
   onTogglePanel,
+  onNextUnread,
   onExpandAll,
   onCollapseAll,
   onReanalyze,
@@ -98,6 +103,20 @@ export function Toolbar({
         >
           {view ? `💬 ${counts.total}` : `💬 ${counts.total} · ⏳ ${counts.waiting}`}
         </button>
+        {!view && (
+          <button
+            type="button"
+            class={TOOLBAR_BTN_CLS}
+            data-a="unread"
+            data-unread={unreadCount}
+            title={
+              unreadCount ? `Непрочитанных сообщений агента: ${unreadCount} — вести к первому` : 'Непрочитанных нет'
+            }
+            onClick={onNextUnread}
+          >
+            ✉ {unreadCount}
+          </button>
+        )}
         <button type="button" class={TOOLBAR_BTN_CLS} data-a="open" onClick={onExpandAll}>
           🔽 Развернуть всё
         </button>

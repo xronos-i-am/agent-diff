@@ -508,6 +508,232 @@ class PageUiTest(unittest.TestCase):
             page.close()
             self.assertEqual(errors, [])
 
+    def test_unread_agent_reply_toast_counter_and_panel(self):
+        # Вопрос человека уже на странице; ответ агента приходит при открытой странице, когда тред вне кадра
+        with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:
+            f.write(
+                json.dumps(
+                    {"id": 1, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "первый вопрос"},
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+        with self.serve() as url:
+            page = self._browser.new_page(viewport={"width": 1280, "height": 800})
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 1}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            self.assertEqual(page.locator('[data-a="unread"]').get_attribute("data-unread"), "0")
+            # Панель открыта заранее: клик по её кнопке после ответа прокрутил бы страницу к кнопке
+            page.click("#count-btn")
+            page.wait_for_selector("#panel:not([hidden])")
+
+            # Уводим тред из кадра: ответ должен прийти вне видимой части страницы
+            page.evaluate(
+                "() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.body.append(pad); }"
+            )
+            page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+            with open(os.path.join(self.review, "replies.jsonl"), "w") as f:
+                f.write(json.dumps({"id": 1, "text": "ответ агента"}, ensure_ascii=False) + "\n")
+
+            toast = page.locator("#toast [data-toast-unread]")
+            toast.wait_for()
+            self.assertIn("ответ агента", toast.text_content())
+            self.assertEqual(page.locator('[data-a="unread"]').get_attribute("data-unread"), "1")
+
+            # Панель тредов: подсветка строки и число непрочитанных рядом с номером треда
+            row = page.locator("#panel [data-panel-item][data-key]", has_text="первый вопрос")
+            self.assertEqual(row.count(), 1)
+            self.assertEqual(row.locator("[data-unread]").text_content().strip(), "✉ 1")
+
+            # Клик по тосту ведёт к ответу агента: он попадает в кадр и становится прочитанным
+            toast.click()
+            page.wait_for_function("() => document.querySelector('[data-a=\"unread\"]').dataset.unread === '0'")
+            self.assertEqual(page.locator("#toast [data-toast-unread]").count(), 0)
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_unread_reply_in_frame_is_read_without_toast(self):
+        # Вопрос уже в кадре: ответ агента на него тоже попадает в кадр, и тост про него не появляется
+        with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:
+            f.write(
+                json.dumps(
+                    {"id": 1, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "вопрос в кадре"},
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+        with self.serve() as url:
+            page = self._browser.new_page(viewport={"width": 1280, "height": 800})
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 1}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            page.evaluate(
+                "() => { const row = document.querySelector('#root [data-cmt-row]:not([data-ghost])');"
+                " row.scrollIntoView({block: 'start'}); }"
+            )
+            with open(os.path.join(self.review, "replies.jsonl"), "w") as f:
+                f.write(json.dumps({"id": 1, "text": "ответ рядом"}, ensure_ascii=False) + "\n")
+
+            page.wait_for_function(
+                "() => [...document.querySelectorAll('[data-msg-slot]')]"
+                ".some(el => el.textContent.includes('ответ рядом'))"
+            )
+            # Даём эффектам страницы обработать кадр, затем проверяем след
+            page.wait_for_timeout(500)
+            self.assertEqual(page.locator('[data-a="unread"]').get_attribute("data-unread"), "0")
+            self.assertEqual(page.locator("#toast [data-toast-unread]").count(), 0)
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_unread_read_when_scrolled_back_to_message(self):
+        # Ответ пришёл выше кадра: к нему возвращаются прокруткой, и он прочитывается без клика по тосту
+        with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:
+            f.write(
+                json.dumps(
+                    {"id": 1, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "выше кадра"},
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+        with self.serve() as url:
+            page = self._browser.new_page(viewport={"width": 1280, "height": 800})
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 1}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            page.evaluate(
+                "() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.body.append(pad); }"
+            )
+            page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+            with open(os.path.join(self.review, "replies.jsonl"), "w") as f:
+                f.write(json.dumps({"id": 1, "text": "ответ выше"}, ensure_ascii=False) + "\n")
+
+            page.wait_for_function("() => document.querySelector('[data-a=\"unread\"]').dataset.unread === '1'")
+            # Встаём так, что начало ответа чуть выше кадра, а сам он виден: пересечение уже случилось,
+            # и наблюдатель о моменте, когда начало войдёт в кадр, не сообщит — прочитать должна прокрутка
+            top = page.evaluate(
+                "() => [...document.querySelectorAll('[data-msg-slot]')]"
+                ".find(el => el.textContent.includes('ответ выше')).getBoundingClientRect().top + window.scrollY"
+            )
+            page.evaluate("(top) => window.scrollTo(0, top + 10)", top)
+            page.wait_for_timeout(300)
+            self.assertEqual(page.locator('[data-a="unread"]').get_attribute("data-unread"), "1")
+            page.evaluate("(top) => window.scrollTo(0, Math.floor(top))", top)
+            page.wait_for_function("() => document.querySelector('[data-a=\"unread\"]').dataset.unread === '0'")
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_unread_toast_waits_for_hidden_tab(self):
+        # Пришло при неактивной вкладке: след виден сразу, а тост показывается при возврате
+        with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:
+            f.write(
+                json.dumps(
+                    {"id": 1, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "вопрос"},
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+        with self.serve() as url:
+            page = self._browser.new_page(viewport={"width": 1280, "height": 800})
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 1}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            page.evaluate(
+                "() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.body.append(pad); }"
+            )
+            page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+            page.evaluate(
+                "() => { Object.defineProperty(document, 'visibilityState', {configurable: true,"
+                " get: () => 'hidden'}); document.dispatchEvent(new Event('visibilitychange')); }"
+            )
+            with open(os.path.join(self.review, "replies.jsonl"), "w") as f:
+                f.write(json.dumps({"id": 1, "text": "ответ в скрытую вкладку"}, ensure_ascii=False) + "\n")
+
+            page.wait_for_function("() => document.querySelector('[data-a=\"unread\"]').dataset.unread === '1'")
+            self.assertEqual(page.locator("#toast [data-toast-unread]").count(), 0)
+            page.evaluate(
+                "() => { Object.defineProperty(document, 'visibilityState', {configurable: true,"
+                " get: () => 'visible'}); document.dispatchEvent(new Event('visibilitychange')); }"
+            )
+            toast = page.locator("#toast [data-toast-unread]")
+            toast.wait_for()
+            self.assertIn("ответ в скрытую вкладку", toast.text_content())
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_unread_counter_leads_to_first_then_next(self):
+        # Два непрочитанных в разных концах страницы: клик по счётчику ведёт к первому, повторный — к следующему
+        with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:
+            f.writelines(
+                json.dumps(message, ensure_ascii=False) + "\n"
+                for message in (
+                    {"id": 1, "path": None, "text": "общий вопрос"},
+                    {"id": 2, "path": "src/extra.py", "side": "new", "start": 2, "end": 2, "text": "вопрос к файлу"},
+                )
+            )
+        with self.serve() as url:
+            page = self._browser.new_page(viewport={"width": 1280, "height": 800})
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 2}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            # Разносим общий тред и файл по высоте и встаём между ними: оба вопроса вне кадра
+            page.evaluate(
+                "() => { const pad = document.createElement('div'); pad.style.height = '1200px';"
+                " document.getElementById('general').insertAdjacentElement('afterend', pad); }"
+            )
+            page.evaluate("() => window.scrollTo(0, 600)")
+            with open(os.path.join(self.review, "replies.jsonl"), "w") as f:
+                f.writelines(
+                    json.dumps({"id": 1, "text": "первый ответ"}, ensure_ascii=False)
+                    + "\n"
+                    + json.dumps({"id": 2, "text": "второй ответ"}, ensure_ascii=False)
+                    + "\n"
+                )
+
+            counter = page.locator('[data-a="unread"]')
+            page.wait_for_function("() => document.querySelector('[data-a=\"unread\"]').dataset.unread === '2'")
+            counter.click()
+            page.wait_for_function("() => document.querySelector('[data-a=\"unread\"]').dataset.unread === '1'")
+            counter.click()
+            page.wait_for_function("() => document.querySelector('[data-a=\"unread\"]').dataset.unread === '0'")
+            page.close()
+            self.assertEqual(errors, [])
+
     def test_find_copy_beforematch_and_doc_selection(self):
         # В этом тесте live.doc должен быть включён — проверим через build_page с готовым map.json
         data, _ = page_mod.page_data(self.review)

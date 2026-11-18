@@ -852,6 +852,45 @@ export function App({initialData, categories}: AppProps) {
     [talk, ensureFileDrawn],
   );
 
+  // Где искать сообщения треда: секция группы, нарисованный файл или «Общие» и «вне диффа»
+  const threadScope = useCallback(
+    (t: Thread): Element | null => {
+      if (t.group !== null) return document.getElementById(`g${t.group}`);
+      if (t.file >= 0) return ensureFileDrawn(t.file);
+      return document.getElementById(t.path === null ? 'general' : 'out');
+    },
+    [ensureFileDrawn],
+  );
+
+  // Сообщение треда: строка диффа под якорем или блок сообщения в треде. Номер сообщения сквозной только внутри
+  // треда, поэтому ищем его вместе с ключом треда
+  const handleOpenMessage = useCallback(
+    (threadKey: number, index: number) => {
+      const t = talk.thread(threadKey);
+      if (!t) return;
+      const jump = () => {
+        const el =
+          threadScope(t)?.querySelector(
+            `[data-sent="${t.key}"][data-message-index="${index}"], [data-sent-file="${t.key}"] [data-message-index="${index}"]`,
+          ) ?? null;
+        if (!el) return false;
+        el.scrollIntoView({block: 'start'});
+        flash(el);
+        return true;
+      };
+      setLastOpened(threadKey);
+      // Тред и его сообщения дорисовываются в следующем коммите Preact, а высоты строк — после выравнивания:
+      // ждём два кадра, иначе прокрутка уезжает на старую высоту
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (!jump()) handleOpenDiscussion(threadKey);
+        });
+      });
+      if (!wide()) setPanelOpen(false);
+    },
+    [talk, threadScope, handleOpenDiscussion],
+  );
+
   // Данные для рендера текущего состояния
   void talkTick;
   const counts = talk.counts();
@@ -938,6 +977,7 @@ export function App({initialData, categories}: AppProps) {
           }
           onOpenToc={handleOpenToc}
           onOpenDiscussion={handleOpenDiscussion}
+          onOpenMessage={handleOpenMessage}
         />
         <main id="app" class="flex-1 min-w-0 max-w-[1800px] mx-auto p-4">
           <h1 class="text-[23px] font-bold mb-1">{data.title}</h1>

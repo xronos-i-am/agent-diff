@@ -1,6 +1,6 @@
 // Боковая панель навигации: вкладки «Треды», «Порядок чтения» и «Дерево».
 import {useLayoutEffect, useRef} from 'preact/hooks';
-import {label, lineLabel, type PanelTab, plural, TAB_LABELS, threadRef} from '../format.ts';
+import {label, lineLabel, messageLinks, type PanelTab, plural, TAB_LABELS, threadRef} from '../format.ts';
 import type {ListingGroup, Thread} from '../talk.ts';
 import * as fileToc from '../toc.ts';
 import type {AnalysisFile, CategoryKey, PageData} from '../types.ts';
@@ -20,6 +20,7 @@ export interface PanelProps {
   onToggleDir: (path: string) => void;
   onOpenToc: (target: string | null, file?: number) => void;
   onOpenDiscussion: (key: number) => void;
+  onOpenMessage: (key: number, index: number) => void;
 }
 
 const PITEM_BASE =
@@ -70,12 +71,14 @@ function PanelThreadItem({
   view,
   isCurrent,
   onOpen,
+  onOpenMessage,
 }: {
   thread: Thread;
   withPath: boolean;
   view: boolean;
   isCurrent: boolean;
   onOpen: (key: number) => void;
+  onOpenMessage: (key: number, index: number) => void;
 }) {
   const meta = [
     thread.replies
@@ -87,34 +90,59 @@ function PanelThreadItem({
     .join(' · ');
   const whereText = (withPath && thread.path !== null ? thread.path : '') + lineLabel(thread);
   const refText = threadRef(thread);
+  const {links, hidden} = messageLinks(thread);
 
   return (
-    <button
-      type="button"
-      class={pitemCls(isCurrent, `pl-[26px] ${thread.resolved ? 'opacity-55 ' : ''}`)}
-      data-panel-item="1"
-      data-key={thread.key}
-      onClick={() => onOpen(thread.key)}
-    >
-      <span class="flex gap-1.5 items-baseline">
-        <span>{thread.author === 'agent' ? '🤖' : '👤'}</span>
-        {whereText && <span class="flex-none font-mono text-base-content/60">{whereText}</span>}
-        <span class="flex-1 min-w-0 truncate">{thread.text}</span>
-        {refText && (
-          <span data-thread-num="1" class="flex-none font-mono text-[13px] font-medium text-base-content/80">
-            {refText}
+    <div>
+      <button
+        type="button"
+        class={pitemCls(isCurrent, `pl-[26px] ${thread.resolved ? 'opacity-55 ' : ''}`)}
+        data-panel-item="1"
+        data-key={thread.key}
+        onClick={() => onOpen(thread.key)}
+      >
+        <span class="flex gap-1.5 items-baseline">
+          <span>{thread.author === 'agent' ? '🤖' : '👤'}</span>
+          {whereText && <span class="flex-none font-mono text-base-content/60">{whereText}</span>}
+          <span class="flex-1 min-w-0 truncate">{thread.text}</span>
+          {refText && (
+            <span data-thread-num="1" class="flex-none font-mono text-[13px] font-medium text-base-content/80">
+              {refText}
+            </span>
+          )}
+          {thread.failed ? (
+            <span class="inline-block w-4 text-center font-bold text-error cursor-help" title="не отправлено">
+              ✗
+            </span>
+          ) : thread.waiting && !view ? (
+            <span title="ждёт ответа">⏳</span>
+          ) : null}
+        </span>
+        {meta && <span class="block pl-[1.7em] text-[13px] text-base-content/60">{meta}</span>}
+      </button>
+      {hidden > 0 && (
+        <div class="py-0.5 text-sm leading-snug text-base-content/60" style={{paddingLeft: '40px'}}>
+          …
+        </div>
+      )}
+      {links.map(link => (
+        <button
+          key={link.index}
+          type="button"
+          class="block w-full text-left border-0 border-l-[3px] border-l-transparent py-0.5 pr-3 text-sm leading-snug cursor-pointer hover:bg-base-200"
+          data-message-link={link.index}
+          style={{paddingLeft: '40px'}}
+          onClick={() => onOpenMessage(thread.key, link.index)}
+        >
+          <span class="flex gap-1.5 items-baseline">
+            <span class="flex-none font-mono text-[13px] text-base-content/60">
+              {link.id === undefined ? '⏳' : `#${link.id}`}
+            </span>
+            <span class="flex-1 min-w-0 truncate">{link.text}</span>
           </span>
-        )}
-        {thread.failed ? (
-          <span class="inline-block w-4 text-center font-bold text-error cursor-help" title="не отправлено">
-            ✗
-          </span>
-        ) : thread.waiting && !view ? (
-          <span title="ждёт ответа">⏳</span>
-        ) : null}
-      </span>
-      {meta && <span class="block pl-[1.7em] text-[13px] text-base-content/60">{meta}</span>}
-    </button>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -201,6 +229,7 @@ export function Panel({
   onToggleDir,
   onOpenToc,
   onOpenDiscussion,
+  onOpenMessage,
 }: PanelProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const shownTabRef = useRef<PanelTab>(tab);
@@ -301,6 +330,7 @@ export function Panel({
                       view={view}
                       isCurrent={t.key === lastOpened}
                       onOpen={onOpenDiscussion}
+                      onOpenMessage={onOpenMessage}
                     />
                   ))}
                 </section>

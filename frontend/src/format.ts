@@ -40,6 +40,28 @@ export const plural = (n: number): string =>
 export const threadRef = (t: Pick<Thread, 'id' | 'author'>): string =>
   t.id === undefined ? '' : t.author === 'agent' ? String(t.id) : `#${t.id}`;
 
+// Сколько ссылок на сообщения видно в панели: за началом треда ведёт ссылка на тред, за ранними
+// сообщениями — только «…», поэтому длинный тред не растягивает панель
+export const MESSAGE_LINKS = 2;
+
+export interface MessageLink {
+  // Место сообщения среди items треда: по нему страница находит блок сообщения в треде
+  index: number;
+  id: number | undefined;
+  text: string;
+}
+
+// Ссылки на сообщения под ссылкой на тред: все сообщения человека, кроме первого, — оно и есть ссылка на тред.
+// У решённого треда сообщения не нарисованы, и вести к ним некуда
+export function messageLinks(t: Pick<Thread, 'resolved' | 'items'>): {links: MessageLink[]; hidden: number} {
+  if (t.resolved) return {links: [], hidden: 0};
+  const all: MessageLink[] = [];
+  t.items.forEach((item, index) => {
+    if (index > 0 && item.type === 'sent') all.push({index, id: item.id, text: item.text});
+  });
+  return {links: all.slice(-MESSAGE_LINKS), hidden: Math.max(all.length - MESSAGE_LINKS, 0)};
+}
+
 // :12, :30–34, −:12 для стороны old, «шапка» у файла без строки; у общего треда места нет
 export function lineLabel(t: Pick<Thread, 'path' | 'side' | 'start' | 'end'>): string {
   if (t.path === null) return '';

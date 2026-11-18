@@ -447,6 +447,67 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual([r.get("canceled") for r in records], [True, True])
             page.close()
 
+    def test_panel_links_lead_to_messages(self):
+        # Четыре сообщения одного треда: корень виден в самой ссылке на тред, под ней — две последние ссылки,
+        # а раннее сообщение скрыто многоточием, чтобы длинный тред не растягивал панель
+        with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:
+            f.writelines(
+                json.dumps(message, ensure_ascii=False) + "\n"
+                for message in (
+                    {"id": 1, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "первый вопрос"},
+                    {"id": 2, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "второе", "thread": 1},
+                    {"id": 3, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "третье", "thread": 1},
+                    {
+                        "id": 4,
+                        "path": "src/app.py",
+                        "side": "new",
+                        "start": 2,
+                        "end": 2,
+                        "text": "четвёртое",
+                        "thread": 1,
+                    },
+                )
+            )
+        with self.serve() as url:
+            page = self._browser.new_page(viewport={"width": 1280, "height": 800})
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 0}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            page.click("#count-btn")
+            page.wait_for_selector("#panel:not([hidden])")
+
+            row = page.locator("#panel [data-panel-item]", has_text="первый вопрос")
+            self.assertEqual(row.count(), 1)
+            self.assertEqual(row.locator("[data-thread-num]").text_content(), "#1")
+            links = row.locator("xpath=..").locator("[data-message-link]")
+            self.assertEqual(links.count(), 2)
+            self.assertEqual([re.match(r"#(\d+)", t).group(1) for t in links.all_text_contents()], ["3", "4"])
+            self.assertEqual(row.locator("xpath=..").get_by_text("…", exact=True).count(), 1)
+
+            # Ссылка на сообщение ставит его начало в кадр и подсвечивает: ответ агента под ним остаётся виден
+            # Страница в тесте короткая, поэтому удлиняем её: иначе прокрутить сообщение к верху некуда
+            page.evaluate(
+                "() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.body.append(pad); }"
+            )
+            links.first.click()
+            target = page.locator('[data-message-index="2"]').first
+            target.wait_for()
+            page.wait_for_function(
+                "(el) => el.hasAttribute('data-jump') && el.getBoundingClientRect().top < 120",
+                arg=target.element_handle(),
+            )
+            # Панель не закрывается на широком экране, а тред отмечен текущим
+            self.assertFalse(page.locator("#panel").is_hidden())
+            page.close()
+            self.assertEqual(errors, [])
+
     def test_find_copy_beforematch_and_doc_selection(self):
         # В этом тесте live.doc должен быть включён — проверим через build_page с готовым map.json
         data, _ = page_mod.page_data(self.review)

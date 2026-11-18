@@ -7,12 +7,14 @@ import {
   isDoc,
   label,
   lineLabel,
+  messageLinks,
   movedTitle,
   plural,
   stat,
   threadRef,
   where,
 } from '../frontend/src/format.ts';
+import type {Thread} from '../frontend/src/talk.ts';
 import type {CategoryKey, PageData} from '../frontend/src/types.ts';
 
 const CATEGORIES: Record<CategoryKey, string> = {
@@ -67,6 +69,43 @@ test('threadRef: у треда человека — номер корневог�
   assert.equal(threadRef({id: 'g:main', author: 'agent'}), 'g:main');
   // Ещё не дошедший до сервера тред ссылки не имеет
   assert.equal(threadRef({id: undefined, author: 'human'}), '');
+});
+
+test('messageLinks: под ссылкой на тред — последние два сообщения человека, ранние скрыты многоточием', () => {
+  const said = (id: number, text: string): Thread['items'][number] => ({
+    type: 'sent',
+    state: 'ok',
+    id,
+    text,
+    err: undefined,
+  });
+  const agent = (text: string): Thread['items'][number] => ({type: 'agent', text});
+  const links = (items: Thread['items'], resolved = false) => messageLinks({items, resolved});
+
+  // Корневое сообщение уже показано в самой ссылке на тред: строка под ней — только про следующие
+  assert.deepEqual(links([said(7, 'вопрос'), agent('ответ')]), {links: [], hidden: 0});
+  assert.deepEqual(links([said(7, 'вопрос'), agent('ответ'), said(9, 'уточнение')]), {
+    links: [{index: 2, id: 9, text: 'уточнение'}],
+    hidden: 0,
+  });
+  // Ответ агента в конце не мешает: ссылки ведут к сообщениям человека, а не к последней строке треда
+  assert.deepEqual(links([said(7, 'a'), said(9, 'b'), agent('ответ'), said(11, 'c')]).links, [
+    {index: 1, id: 9, text: 'b'},
+    {index: 3, id: 11, text: 'c'},
+  ]);
+  // Длинный тред панель не растягивает: видны два последних, ранние — за «…»
+  const long = links([said(7, 'a'), said(9, 'b'), said(11, 'c'), said(13, 'd'), said(15, 'e')]);
+  assert.deepEqual(
+    long.links.map(link => link.id),
+    [13, 15],
+  );
+  assert.equal(long.hidden, 2);
+  // У треда агента своё слово стоит в ссылке на тред, поэтому ссылками становятся все сообщения человека
+  assert.deepEqual(links([agent('вопрос агента'), said(8, 'ответ человека')]).links, [
+    {index: 1, id: 8, text: 'ответ человека'},
+  ]);
+  // Решённый тред свёрнут: сообщений в разметке нет, вести к ним некуда
+  assert.deepEqual(links([said(7, 'a'), said(9, 'b')], true), {links: [], hidden: 0});
 });
 
 test('isDoc: срабатывает только в live.doc для непустых markdown-файлов', () => {

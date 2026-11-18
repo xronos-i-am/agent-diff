@@ -285,3 +285,8 @@ td.__ad-expand button:hover {
   margin: 8px 0;
   border-top: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent);
 }
+
+/* Переход к сообщению из панели тредов: строка не прячется под панелью инструментов */
+[data-message-index] {
+  scroll-margin-top: calc(var(--bar-h, 48px) + 8px);
+}

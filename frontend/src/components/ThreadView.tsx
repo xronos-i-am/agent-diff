@@ -293,7 +293,7 @@ export function ThreadBox({thread, view, actions}: {thread: Thread; view: boolea
           );
         }
         return (
-          <div key={idx} class={cls}>
+          <div key={idx} class={cls} data-message-index={idx}>
             <ThreadItemContent thread={thread} slice={slice} view={view} actions={actions} />
           </div>
         );

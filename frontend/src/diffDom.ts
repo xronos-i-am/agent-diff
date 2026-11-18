@@ -1,4 +1,4 @@
-// Изолированная DOM-логика вокруг diff2html: отрисовка диффа, вычитка, перенесённые строки, расширение контекста и ветки.
+// Изолированная DOM-логика вокруг diff2html: отрисовка диффа, вычитка, перенесённые строки, расширение контекста и треды.
 import {ColorSchemeType} from 'diff2html/lib-esm/types.js';
 import {Diff2HtmlUI} from 'diff2html/lib-esm/ui/js/diff2html-ui-slim.js';
 import {hljs as slimHljs} from 'diff2html/lib-esm/ui/js/highlight.js-slim.js';
@@ -29,7 +29,7 @@ export function lineNum(tr: Element): number | null {
   return Number.isNaN(n) ? null : n;
 }
 
-// Последняя строка комментариев под строкой диффа: новая ветка встаёт после аннотации и прежних веток
+// Последняя строка комментариев под строкой диффа: новый тред встаёт после аннотации и прежних тредов
 function below(tr: Element): Element {
   const next = (r: Element) => r.nextElementSibling;
   while (next(tr)?.hasAttribute('data-cmt-row') && !next(tr)?.hasAttribute('data-mv-link')) {

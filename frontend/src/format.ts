@@ -9,7 +9,7 @@ export const ROLE_LABELS: Record<string, string> = {
 };
 
 export const TAB_LABELS = {
-  talk: 'Обсуждения',
+  talk: 'Треды',
   order: 'Порядок чтения',
   tree: 'Дерево',
 } as const;
@@ -35,7 +35,12 @@ export const plural = (n: number): string =>
       ? 'ответа'
       : 'ответов';
 
-// :12, :30–34, −:12 для стороны old, «шапка» у файла без строки; у общего обсуждения места нет
+// Ссылка на тред для панели: у треда человека — номер корневого фрагмента, у треда агента — его id;
+// у не дошедшего до сервера треда ссылки нет
+export const threadRef = (t: Pick<Thread, 'id' | 'author'>): string =>
+  t.id === undefined ? '' : t.author === 'agent' ? String(t.id) : `#${t.id}`;
+
+// :12, :30–34, −:12 для стороны old, «шапка» у файла без строки; у общего треда места нет
 export function lineLabel(t: Pick<Thread, 'path' | 'side' | 'start' | 'end'>): string {
   if (t.path === null) return '';
   if (t.start === null || t.start === undefined) return 'шапка';

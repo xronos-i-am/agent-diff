@@ -28,12 +28,12 @@ import {Toast} from './Toast.tsx';
 import {type ReaskState, setBarHeight, Toolbar} from './Toolbar.tsx';
 
 const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
-// Текст реплики, которую кнопка «В PR/MR» постит в ветку; тот же текст агент опознаёт по SKILL.md
-const TO_REVIEW_TEXT = 'Отправь итог этого обсуждения комментарием в PR/MR.';
+// Текст реплики, которую кнопка «В PR/MR» постит в тред; тот же текст агент опознаёт по SKILL.md
+const TO_REVIEW_TEXT = 'Отправь итог этого треда комментарием в PR/MR.';
 // Текст реплики, которой кнопка «Создать issue» просит агента выпустить черновик фидбека; тот же текст в SKILL.md
 const TO_ISSUE_TEXT = 'Создай issue из этого черновика фидбека.';
 
-// Выделение для реплики в существующей ветке: код автора обсуждения не шлётся — его контекст и так в ветке
+// Выделение для реплики в существующем треде: код автора треда не шлётся — его контекст и так в треде
 function threadPicked(talk: TalkApi, t: Thread): PickedSelection {
   const picked: PickedSelection = {...talk.select(t), thread: t.id, rows: []};
   if (t.author === 'agent') {
@@ -610,12 +610,12 @@ export function App({initialData, categories}: AppProps) {
     });
   }, []);
 
-  // Новая ветка фидбека в «Общих»: панель открывается на ней, а страница прыгает к её месту
+  // Новый тред фидбека в «Общих»: панель открывается на нём, а страница прыгает к его месту
   const openGeneralThread = useCallback((key: number) => {
     setPanelTab('talk');
     setPanelOpen(true);
     setLastOpened(key);
-    // Ветка появляется в разметке после перерисовки: таймер ждёт её, а requestAnimationFrame мог обогнать
+    // Тред появляется в разметке после перерисовки: таймер ждёт его, а requestAnimationFrame мог обогнать
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         const box = document.querySelector(`#general [data-sent-file="${key}"]`);
@@ -652,7 +652,7 @@ export function App({initialData, categories}: AppProps) {
         await editSent(note, text);
         return;
       }
-      // Фидбек не ждёт слушающего агента: его ветка и ссылка на форму нужны человеку и без агента
+      // Фидбек не ждёт слушающего агента: его тред и ссылка на форму нужны человеку и без агента
       if (cur.feedback) {
         closeAsk();
         await sendFeedback(text);
@@ -666,7 +666,7 @@ export function App({initialData, categories}: AppProps) {
     [sendNote, closeAsk, editSent, sendFeedback],
   );
 
-  // Фиксированная просьба в ветку: текст распознаёт агент, а подходит ли ветка — её проверка
+  // Фиксированная просьба в тред: текст распознаёт агент, а подходит ли тред — его проверка
   const handleFixed = useCallback(
     (threadKey: number, text: string, fits: (t: Thread) => boolean) => {
       if (agentOffRef.current) {
@@ -680,8 +680,8 @@ export function App({initialData, categories}: AppProps) {
     [talk, sendNote, showToast],
   );
 
-  // Кнопка «В PR/MR»: в ветку уходит обычная реплика-просьба с фиксированным текстом, по нему агент
-  // опознаёт публикацию итога обсуждения; без предпросмотра — ответ агента придёт в ту же ветку
+  // Кнопка «В PR/MR»: в тред уходит обычная реплика-просьба с фиксированным текстом, по нему агент
+  // опознаёт публикацию итога треда; без предпросмотра — ответ агента придёт в тот же тред
   const handleToReview = useCallback(
     (threadKey: number) => handleFixed(threadKey, TO_REVIEW_TEXT, t => t.start !== null && t.file >= 0),
     [handleFixed],
@@ -800,7 +800,7 @@ export function App({initialData, categories}: AppProps) {
       let target: Element | null = null;
       let at: ScrollLogicalPosition = 'center';
       if (t.group !== null) {
-        // Ветка группы стоит под заголовком своей группы, а не у строки диффа
+        // Тред группы стоит под заголовком своей группы, а не у строки диффа
         const section = document.getElementById(`g${t.group}`);
         const box = section?.querySelector(`[data-sent-file="${key}"]`);
         if (box) lit.push(box);
@@ -820,7 +820,7 @@ export function App({initialData, categories}: AppProps) {
           } else {
             if (box) lit.push(box);
             else {
-              // Потерянные ветки монтируются в <DiffIsland> в следующем коммите Preact
+              // Потерянные треды монтируются в <DiffIsland> в следующем коммите Preact
               requestAnimationFrame(() => {
                 const pendingBox = d.querySelector(`[data-sent-file="${key}"]`);
                 if (pendingBox) flash(pendingBox);
@@ -998,7 +998,7 @@ export function App({initialData, categories}: AppProps) {
             ))}
           </div>
           {data.ann.groups.map((g, k) => {
-            // Описание группы — первая реплика её ветки: на неё отвечают и её решают как общий summary
+            // Описание группы — первая реплика её треда: на неё отвечают и её решают как общий summary
             const groupThread = talk.group(k);
             return (
               <Fragment key={`grp-${k}`}>

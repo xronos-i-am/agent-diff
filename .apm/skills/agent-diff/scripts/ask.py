@@ -1,5 +1,5 @@
-"""Вопросы агента человеку: --ask кладёт вопрос в questions.jsonl, --withdraw снимает его. Вопрос — обсуждение
-`q:<n>` (docs/discussions.md): ответ человека идёт обычным фрагментом с thread `q:<n>`."""
+"""Вопросы агента человеку: --ask кладёт вопрос в questions.jsonl, --withdraw снимает его. Вопрос — тред
+`q:<n>`: ответ человека идёт обычным фрагментом с thread `q:<n>`."""
 
 import catalog
 import discussions

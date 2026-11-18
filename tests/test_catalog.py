@@ -238,7 +238,7 @@ class Statuses(CatalogCase):
         catalog.set_status(self.dir, "a:x", "resolved")
         catalog.set_status(self.dir, "h:1", "resolved")
         catalog.add_note(self.dir, {"text": "вопрос"})
-        catalog.add_note(self.dir, {"text": "ответ в ветке", "thread": 1})
+        catalog.add_note(self.dir, {"text": "ответ в треде", "thread": 1})
         self.assertEqual(catalog.read_resolved(self.dir), {"a:x": "resolved", "h:1": "open"})
         catalog.add_note(self.dir, {"text": "ответ агенту", "thread": "a:x"})
         self.assertEqual(catalog.read_resolved(self.dir), {"a:x": "open", "h:1": "open"})

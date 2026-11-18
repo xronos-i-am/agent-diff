@@ -1,6 +1,6 @@
-// Боковая панель навигации: вкладки «Обсуждения», «Порядок чтения» и «Дерево».
+// Боковая панель навигации: вкладки «Треды», «Порядок чтения» и «Дерево».
 import {useLayoutEffect, useRef} from 'preact/hooks';
-import {label, lineLabel, type PanelTab, plural, TAB_LABELS} from '../format.ts';
+import {label, lineLabel, type PanelTab, plural, TAB_LABELS, threadRef} from '../format.ts';
 import type {ListingGroup, Thread} from '../talk.ts';
 import * as fileToc from '../toc.ts';
 import type {AnalysisFile, CategoryKey, PageData} from '../types.ts';
@@ -86,6 +86,7 @@ function PanelThreadItem({
     .filter(Boolean)
     .join(' · ');
   const whereText = (withPath && thread.path !== null ? thread.path : '') + lineLabel(thread);
+  const refText = threadRef(thread);
 
   return (
     <button
@@ -99,6 +100,11 @@ function PanelThreadItem({
         <span>{thread.author === 'agent' ? '🤖' : '👤'}</span>
         {whereText && <span class="flex-none font-mono text-base-content/60">{whereText}</span>}
         <span class="flex-1 min-w-0 truncate">{thread.text}</span>
+        {refText && (
+          <span data-thread-num="1" class="flex-none font-mono text-[13px] font-medium text-base-content/80">
+            {refText}
+          </span>
+        )}
         {thread.failed ? (
           <span class="inline-block w-4 text-center font-bold text-error cursor-help" title="не отправлено">
             ✗
@@ -233,8 +239,8 @@ export function Panel({
           role="tab"
           data-tab="talk"
           aria-selected={tab === 'talk'}
-          title="Обсуждения"
-          aria-label="Обсуждения"
+          title="Треды"
+          aria-label="Треды"
           onClick={() => switchTab('talk')}
         >
           💬
@@ -301,7 +307,7 @@ export function Panel({
               );
             })
           ) : (
-            <div class={EMPTY_CLS}>Обсуждений пока нет</div>
+            <div class={EMPTY_CLS}>Тредов пока нет</div>
           ))}
 
         {tab === 'order' &&

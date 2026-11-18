@@ -10,6 +10,7 @@ import {
   movedTitle,
   plural,
   stat,
+  threadRef,
   where,
 } from '../frontend/src/format.ts';
 import type {CategoryKey, PageData} from '../frontend/src/types.ts';
@@ -57,6 +58,15 @@ test('lineLabel и where: форматируют адресацию коммен
   assert.equal(where({path: null}), 'без строки');
   assert.equal(where({path: 'a.py', side: 'old'}), 'a.py old');
   assert.equal(where({path: 'a.py', side: 'new', start: 4, end: 7}), 'a.py new:4–7');
+});
+
+test('threadRef: у треда человека — номер корневого фрагмента, у треда агента — его id', () => {
+  assert.equal(threadRef({id: 7, author: 'human'}), '#7');
+  assert.equal(threadRef({id: 'a:summary', author: 'agent'}), 'a:summary');
+  assert.equal(threadRef({id: 'q:1', author: 'agent'}), 'q:1');
+  assert.equal(threadRef({id: 'g:main', author: 'agent'}), 'g:main');
+  // Ещё не дошедший до сервера тред ссылки не имеет
+  assert.equal(threadRef({id: undefined, author: 'human'}), '');
 });
 
 test('isDoc: срабатывает только в live.doc для непустых markdown-файлов', () => {

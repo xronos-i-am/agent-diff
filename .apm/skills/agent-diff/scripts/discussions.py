@@ -1,5 +1,5 @@
-"""Обсуждения: комментарии агента из аннотации и ветки фрагментов человека в одной структуре.
-Устройство модели, стабильность id и якоря описаны в docs/discussions.md репозитория скилла."""
+"""Треды: комментарии агента из аннотации и фрагменты человека в одной структуре.
+У треда стабильный id, автор, якорь, текст, ответы и статус; разговор ведут страница и Переписка."""
 
 import hashlib
 import json
@@ -23,48 +23,48 @@ def comment_id(c):
 
 
 def human_id(note_id):
-    """id обсуждения человека — номер его корневого фрагмента."""
+    """id треда человека — номер его корневого фрагмента."""
     return f"h:{note_id}"
 
 
 def question_id(number):
-    """id обсуждения вопроса агента — номер его записи в questions.jsonl."""
+    """id треда вопроса агента — номер его записи в questions.jsonl."""
     return f"q:{number}"
 
 
 def is_question(thread):
-    """thread — id обсуждения вопроса агента."""
+    """thread — id треда вопроса агента."""
     return isinstance(thread, str) and thread.startswith("q:")
 
 
 def group_id(g):
-    """id обсуждения группы: явный id группы или запасной ключ по хешу заголовка.
+    """id треда группы: явный id группы или запасной ключ по хешу заголовка.
 
     Явный id переживает правку заголовка и описания, а запасной держится за заголовок: без id группа,
-    переименованная при повторном анализе, начинает обсуждение заново."""
+    переименованная при повторном анализе, начинает тред заново."""
     if g.get("id"):
         return g["id"]
     return "~" + hashlib.sha1((g.get("title") or "").encode()).hexdigest()[:_HASH_LEN]
 
 
 def is_group(thread):
-    """thread — id обсуждения группы аннотации."""
+    """thread — id треда группы аннотации."""
     return isinstance(thread, str) and thread.startswith("g:")
 
 
 def thread_id(thread):
-    """id обсуждения, которому принадлежит фрагмент с thread: id обсуждения агента или номер корневого
+    """id треда, которому принадлежит фрагмент с thread: id треда агента или номер корневого
     фрагмента человека."""
     return thread if isinstance(thread, str) else human_id(thread)
 
 
 def of_note(note):
-    """id обсуждения, в которое входит фрагмент note."""
+    """id треда, в который входит фрагмент note."""
     return human_id(note["id"]) if note.get("thread") is None else thread_id(note["thread"])
 
 
 def feedback_root(note, records):
-    """Корневая заметка ветки фидбека или None: такой может быть и сама note, и её корень по thread."""
+    """Корневая заметка треда фидбека или None: такой может быть и сама note, и её корень по thread."""
     by_id = {n["id"]: n for n in records}
     cur = note
     while cur is not None:
@@ -89,14 +89,14 @@ def _extra(n, *names):
 
 
 def collect(ann, files, notes, replies, resolved=None, questions=()):
-    """Обсуждения страницы: ann — аннотация на показанных файлах files, notes — фрагменты на тех же
-    файлах, replies — ответы агента из Переписки, resolved — статусы по id обсуждения (catalog.read_resolved),
+    """Треды страницы: ann — аннотация на показанных файлах files, notes — фрагменты на тех же
+    файлах, replies — ответы агента из Переписки, resolved — статусы по id треда (catalog.read_resolved),
     questions — вопросы агента человеку (catalog.read_questions) с якорем на показанном снимке."""
     resolved = resolved or {}
     answers = {}
     for r in replies:
         answers.setdefault(r["id"], []).append({"author": "agent", "text": r["text"]})
-    # Фрагмент с thread — ответ человека в ветке: номер корневого фрагмента или id обсуждения агента
+    # Фрагмент с thread — ответ человека в треде: номер корневого фрагмента или id треда агента
     threads = {}
     for n in notes:
         if n.get("thread") and not n.get("kind"):
@@ -122,7 +122,7 @@ def collect(ann, files, notes, replies, resolved=None, questions=()):
                 "status": resolved.get("a:summary", "open"),
             }
         )
-    # Описание группы — первая реплика ветки под заголовком группы; группа без описания ветки не имеет,
+    # Описание группы — первая реплика треда под заголовком группы; группа без описания треда не имеет,
     # а синтетическая группа страницы («Без группы») — не группа агента
     for gi, g in enumerate(ann.get("groups", [])):
         if not g.get("description") or g.get("placeholder"):
@@ -169,7 +169,7 @@ def collect(ann, files, notes, replies, resolved=None, questions=()):
             }
         )
     for n in notes:
-        # Просьба о повторном анализе — не обсуждение, а фрагмент с thread — ответ в чужой ветке
+        # Просьба о повторном анализе — не тред, а фрагмент с thread — ответ в чужом треде
         if n.get("kind") == REANALYZE or n.get("thread"):
             continue
         entry = {
@@ -182,7 +182,7 @@ def collect(ann, files, notes, replies, resolved=None, questions=()):
             "replies": thread(n["id"], answers.get(n["id"], [])),
             "status": resolved.get(human_id(n["id"]), "open"),
         }
-        # Страница отличает ветку фидбека от вопроса по диффу: у заметки без якоря своего признака нет
+        # Страница отличает тред фидбека от вопроса по диффу: у заметки без якоря своего признака нет
         if n.get("kind"):
             entry["kind"] = n["kind"]
         found.append(entry)

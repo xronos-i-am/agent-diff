@@ -155,7 +155,7 @@ class PageUiTest(unittest.TestCase):
             # Подсветка markdown через MutationObserver
             page.wait_for_selector("#general [data-md] [data-md-code][data-highlighted]")
 
-            # Описание группы — такая же отвечаемая ветка, как общий summary: кнопки ответа и «решено»
+            # Описание группы — такой же отвечаемый тред, как общий summary: кнопки ответа и «решено»
             group_box = page.locator("#g0 [data-sent-file]")
             self.assertEqual(group_box.count(), 1)
             self.assertEqual(group_box.locator('[data-a="reply"]').count(), 1)
@@ -168,6 +168,12 @@ class PageUiTest(unittest.TestCase):
             page.click("#count-btn")
             page.wait_for_selector("#panel:not([hidden])")
             self.assertGreater(page.locator("#panel [data-panel-item]").count(), 0)
+            self.assertEqual(page.get_attribute('#panel [data-tab="talk"]', "title"), "Треды")
+            # Номер треда в панели: id треда агента виден в его строке
+            nums = page.locator("#panel [data-thread-num]").all_text_contents()
+            self.assertIn("a:summary", nums)
+            self.assertIn("g:main", nums)
+            self.assertIn("a:c1", nums)
             self.assertEqual(page.locator('#panel h4:has-text("Группы")').count(), 1)
             page.click('#panel [data-tab="order"]')
             self.assertGreater(page.locator("#panel [data-target]").count(), 0)
@@ -296,7 +302,7 @@ class PageUiTest(unittest.TestCase):
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(url, wait_until="load")
             page.wait_for_selector("#root [data-file-card][data-drawn]")
-            # Страница прокручена: прыжок к новой ветке видно по возврату к «Общим»
+            # Страница прокручена: прыжок к новому треду видно по возврату к «Общим»
             page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
             self.assertGreater(page.evaluate("() => window.scrollY"), 0)
 
@@ -317,6 +323,8 @@ class PageUiTest(unittest.TestCase):
             )
             current = page.locator("#panel [data-panel-item]", has_text="кнопка не работает")
             self.assertIn("bg-[var(--sent)]", current.get_attribute("class"))
+            # У треда человека номер — номер его корневого фрагмента, как в блоках ◆ agent-diff #N
+            self.assertEqual(current.locator("[data-thread-num]").text_content(), "#1")
             # «Создать issue» — только у ответа агента: до черновика публиковать нечего
             self.assertEqual(
                 page.locator('#general [data-sent-file] [data-a="to-issue"]').count(),
@@ -369,14 +377,14 @@ class PageUiTest(unittest.TestCase):
             toast.wait_for()
             self.assertIn("Агент не слушает —", toast.text_content())
             self.assertIn("issues/new?template=feedback.md", toast.text_content())
-            # Ветка всё равно в «Общих»: ссылка на форму и ожидание доставки видны человеку
+            # Тред всё равно в «Общих»: ссылка на форму и ожидание доставки видны человеку
             page.wait_for_selector("#panel:not([hidden])")
             item = page.locator("#panel [data-panel-item]", has_text="не доходит до агента")
             self.assertIn("⏳", item.text_content())
             page.close()
 
     def test_edit_and_cancel_stuck_message(self):
-        # Две реплики одной ветки, отправленные до появления агента: обе в очереди с ⏳, и человек может исправить
+        # Две реплики одного треда, отправленные до появления агента: обе в очереди с ⏳, и человек может исправить
         # или отменить каждую, пока --next её не напечатал, а не только последнюю
         with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:
             f.writelines(
@@ -423,7 +431,7 @@ class PageUiTest(unittest.TestCase):
                 record = json.loads(f.readline())
             self.assertEqual([record["id"], record["text"]], [1, "исправленный вопрос"])
 
-            # Отмена второй реплики оставляет ветку с первой: у неё по-прежнему есть кнопки
+            # Отмена второй реплики оставляет тред с первой: у него по-прежнему есть кнопки
             second.locator('[data-a="cancel-note"]').click()
             page.wait_for_function(
                 "() => ![...document.querySelectorAll('[data-cmt-row]:not([data-ghost])')]"

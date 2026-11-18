@@ -1,4 +1,4 @@
-// Изолированный остров diff2html: ленивый рендер (IntersectionObserver), вычитка, expand и ветки под строками.
+// Изолированный остров diff2html: ленивый рендер (IntersectionObserver), вычитка, expand и треды под строками.
 import type {RefObject} from 'preact';
 import {useEffect, useMemo, useRef, useState} from 'preact/hooks';
 import {alignRows, cleanupCommentRows, drawDiff, type LostThread, syncThreadsInDiff} from '../diffDom.ts';

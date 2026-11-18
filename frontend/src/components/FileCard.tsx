@@ -1,4 +1,4 @@
-// Карточка одного файла: шапка <summary>, ветки шапки и остров диффа <DiffIsland>.
+// Карточка одного файла: шапка <summary>, треды шапки и остров диффа <DiffIsland>.
 import {useEffect, useRef, useState} from 'preact/hooks';
 import {label, ROLE_LABELS, stat} from '../format.ts';
 import type {Thread} from '../talk.ts';

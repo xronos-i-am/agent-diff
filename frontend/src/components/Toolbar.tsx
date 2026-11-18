@@ -1,4 +1,4 @@
-// Верхняя закреплённая панель управления: счётчик обсуждений, массовое сворачивание, повторный анализ и экспорт.
+// Верхняя закреплённая панель управления: счётчик тредов, массовое сворачивание, повторный анализ и экспорт.
 import {useEffect, useRef} from 'preact/hooks';
 import type {ReplyState} from '../types.ts';
 import {StatusEntry} from './ThreadView.tsx';
@@ -93,7 +93,7 @@ export function Toolbar({
           id="count-btn"
           aria-controls="panel"
           aria-expanded={panelOpen}
-          title={view ? `Обсуждений: ${counts.total}` : `Обсуждений: ${counts.total}; ждут ответа: ${counts.waiting}`}
+          title={view ? `Тредов: ${counts.total}` : `Тредов: ${counts.total}; ждут ответа: ${counts.waiting}`}
           onClick={onTogglePanel}
         >
           {view ? `💬 ${counts.total}` : `💬 ${counts.total} · ⏳ ${counts.waiting}`}

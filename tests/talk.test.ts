@@ -1,7 +1,8 @@
-// Логика Переписки страницы: состояния фрагментов, ветки, ответы раньше номера,
+// Логика Переписки страницы: состояния фрагментов, треды, ответы раньше номера,
 // выход из диффа, переименование и гонка отправки со свежим снимком.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {threadRef} from '../frontend/src/format.ts';
 import {createTalk, pathOf, selectionOf} from '../frontend/src/talk.ts';
 import type {ServerDiscussion} from '../frontend/src/types.ts';
 
@@ -74,7 +75,7 @@ test('правка и отмена фрагмента, которого аген
   const kept = talk.thread(asked.rootKey)?.items[0];
   assert.equal(kept?.type === 'sent' ? kept.text : null, 'вопрос');
 
-  // Ветка человека без реплик после отмены исчезает целиком
+  // Тред человека без реплик после отмены исчезает целиком
   const second = talk.send({path: 'a.py', side: 'new', start: 2, end: 2, code: 'y', text: 'вторая'});
   talk.sent(second.key, {id: 2, delivered: false});
   assert.equal(talk.cancel(2), second.rootKey);
@@ -82,7 +83,7 @@ test('правка и отмена фрагмента, которого аген
   assert.equal(talk.counts().total, 1);
 });
 
-test('правка и отмена реплики в ветке агента оставляют его слово', () => {
+test('правка и отмена реплики в треде агента оставляют его слово', () => {
   const talk = createTalk({
     files: FILES,
     delivered: 0,
@@ -107,7 +108,7 @@ test('правка и отмена реплики в ветке агента о�
   assert.deepEqual(talk.snapshot()[0].replies, []);
 });
 
-test('ветка и ответ агента раньше номера фрагмента', () => {
+test('тред и ответ агента раньше номера фрагмента', () => {
   const talk = createTalk({files: FILES});
   const root = talk.send({path: 'a.py', side: 'new', start: 3, end: 3, code: 'x', text: 'первый'});
 
@@ -123,7 +124,7 @@ test('ветка и ответ агента раньше номера фрагм
     {type: 'agent', text: 'ответ 1'},
   ]);
 
-  // Продолжение в той же ветке: ключ перерисовки — корень ветки, кнопка ответа пропадает до нового ответа агента
+  // Продолжение в том же треде: ключ перерисовки — корень треда, кнопка ответа пропадает до нового ответа агента
   const follow = talk.send({path: 'a.py', side: 'new', start: 3, end: 3, code: 'x', text: 'второй', thread: 1});
   assert.equal(follow.rootKey, root.rootKey);
   assert.equal(talk.thread(root.rootKey)?.canReply, false);
@@ -202,7 +203,7 @@ test('начальная загрузка, фрагменты вне диффа 
   assert.equal(out[0].path, 'gone.py');
   if (out[0].items[0].type === 'sent') assert.equal(out[0].items[0].state, 'late');
 
-  // Файл a.py откатили, а gone.py вернулся: ветки меняются местами без потери ключей
+  // Файл a.py откатили, а gone.py вернулся: треды меняются местами без потери ключей
   const key1 = inFile[0].key;
   const key2 = out[0].key;
   const deliveredKeys = talk.place({
@@ -227,7 +228,7 @@ test('начальная загрузка, фрагменты вне диффа 
     ['sent', 'agent'],
   );
 
-  // Переименование и сдвиг строк на новом снимке обновляют путь и строки корня ветки
+  // Переименование и сдвиг строк на новом снимке обновляют путь и строки корня треда
   talk.place({
     files: [{old: 'gone.py', new: 'renamed.py'}],
     delivered: 2,
@@ -269,7 +270,7 @@ test('гонка с новым снимком: фрагмент без id узн
   if (firstItem?.type === 'sent') assert.equal(firstItem.state, 'ok');
 });
 
-test('комментарий агента и ответ человека в одной ветке; повторный анализ убирает ушедший комментарий', () => {
+test('комментарий агента и ответ человека в одном треде; повторный анализ убирает ушедший комментарий', () => {
   const talk = createTalk({
     files: [{old: 'a.py', new: 'a.py'}],
     delivered: 1,
@@ -305,7 +306,7 @@ test('комментарий агента и ответ человека в од
   assert.equal(talk.counts().total, 1);
 });
 
-test('панель: порядок групп и обсуждений, ⏳ и ✗, счётчики', () => {
+test('панель: порядок групп и тредов, ⏳ и ✗, счётчики', () => {
   const files = [
     {old: 'a.py', new: 'a.py'},
     {old: 'b.py', new: 'b.py'},
@@ -376,7 +377,7 @@ test('listing: файл вне порядка чтения не теряется
   );
 });
 
-test('статус приходит с сервера, и place называет обсуждения, у которых он сменился', () => {
+test('статус приходит с сервера, и place называет треды, у которых он сменился', () => {
   const talk = createTalk({
     files: FILES,
     discussions: [agent('x', 'a.py', 1, 'слово', {status: 'resolved'}), human(1, 'a.py', 2, 2, 'q')],
@@ -401,7 +402,7 @@ test('статус приходит с сервера, и place называет
   );
 });
 
-test('setStatus меняет статус по id; обсуждению без id статус не ставится', () => {
+test('setStatus меняет статус по id; треду без id статус не ставится', () => {
   const talk = createTalk({files: FILES, discussions: [agent('x', 'a.py', 1, 'слово')]});
   const [a] = talk.fileThreads(0);
   assert.deepEqual(talk.setStatus(a.key, 'resolved'), {id: 'a:x', status: 'resolved', was: 'open'});
@@ -413,7 +414,7 @@ test('setStatus меняет статус по id; обсуждению без i
   assert.equal(talk.setStatus(999, 'resolved'), null);
 });
 
-test('новая реплика человека и ответ агента возвращают решённое обсуждение в открытые', () => {
+test('новая реплика человека и ответ агента снова открывают решённый тред', () => {
   const talk = createTalk({
     files: FILES,
     discussions: [
@@ -454,7 +455,7 @@ test('selectionOf берёт только выделение: путь, стор
   });
 });
 
-test('select: из индекса файла и стороны выводит путь, из ветки берёт готовый', () => {
+test('select: из индекса файла и стороны выводит путь, из треда берёт готовый', () => {
   const talk = createTalk({files: FILES});
   const span = {side: 'old' as const, start: 3, end: 4, code: 'x'};
   assert.deepEqual(talk.select({file: 0, ...span}), {file: 0, path: 'old.py', ...span});
@@ -466,7 +467,7 @@ test('select: из индекса файла и стороны выводит п
   assert.deepEqual(again, {file: 0, path: 'old.py', ...span});
 });
 
-test('send отдаёт payload для сервера: выделение, текст, ветка и client_id', () => {
+test('send отдаёт payload для сервера: выделение, текст, тред и client_id', () => {
   const talk = createTalk({files: FILES});
   const {payload, client_id} = talk.send({
     path: 'a.py',
@@ -489,7 +490,17 @@ test('send отдаёт payload для сервера: выделение, те�
   });
 });
 
-test('ответ на комментарий агента без реплик встаёт веткой под него', () => {
+test('тред, отправленный со страницы, до ответа сервера номера не имеет', () => {
+  const talk = createTalk({files: FILES});
+  const {key, rootKey} = talk.send({path: 'a.py', side: 'new', start: 1, end: 1, text: 'вопрос'});
+  const t = talk.thread(rootKey);
+  assert.ok(t);
+  assert.equal(threadRef(t), '');
+  talk.sent(key, {id: 5, delivered: false});
+  assert.equal(threadRef(talk.thread(rootKey) ?? t), '#5');
+});
+
+test('ответ на комментарий агента без реплик встаёт тредом под него', () => {
   const talk = createTalk({
     files: FILES,
     discussions: [agent('x', 'a.py', 3, 'сменилось'), agent('g', null, null, 'общее')],
@@ -523,7 +534,7 @@ const question = (n: number, text: string, extra: Partial<ServerDiscussion> = {}
   ...extra,
 });
 
-test('вопрос агента: общий, ждёт ответа человека, ссылка на ветку — его id', () => {
+test('вопрос агента: общий, ждёт ответа человека, ссылка на тред — его id', () => {
   const talk = createTalk({files: FILES, delivered: 0, discussions: [question(1, 'намеренно?')]});
   const [q] = talk.general();
   assert.deepEqual(
@@ -585,7 +596,7 @@ test('вопрос агента к строке стоит у файла, а п�
   );
 });
 
-test('snapshot отдаёт обсуждения, из которых createTalk восстанавливает ветки с ответами и статусами', () => {
+test('snapshot отдаёт треды, из которых createTalk восстанавливает ответы и статусы', () => {
   const initial = {
     files: [{old: 'a.py', new: 'a.py'}],
     delivered: 1,
@@ -605,7 +616,7 @@ test('snapshot отдаёт обсуждения, из которых createTalk
   // Ответ агента на второй вопрос
   talk.reply({id: 2, text: 'ответ на вопрос 2'});
 
-  // Человек пишет продолжение в первой ветке
+  // Человек пишет продолжение в первом треде
   const follow = talk.send({
     path: 'a.py',
     side: 'new',
@@ -668,7 +679,7 @@ const group = (id: string, index: number, text: string, extra: Partial<ServerDis
   ...extra,
 });
 
-test('описание группы — ветка под заголовком, а не общее обсуждение', () => {
+test('описание группы — тред под заголовком, а не общий тред', () => {
   const talk = createTalk({files: FILES, discussions: [group('cli', 0, 'новая команда')]});
   const g = talk.group(0);
   assert.ok(g);
@@ -682,7 +693,7 @@ test('описание группы — ветка под заголовком, 
   assert.equal(talk.counts().total, 1);
 });
 
-test('панель показывает ветки групп отдельным разделом «Группы»', () => {
+test('панель показывает треды групп отдельным разделом «Группы»', () => {
   const talk = createTalk({
     files: FILES,
     discussions: [group('cli', 0, 'новая команда'), human(1, null, null, null, 'общий вопрос')],
@@ -698,7 +709,7 @@ test('панель показывает ветки групп отдельным
   );
 });
 
-test('ответ человека на описание группы встаёт в ту же ветку', () => {
+test('ответ человека на описание группы встаёт в тот же тред', () => {
   const talk = createTalk({files: FILES, discussions: [group('cli', 0, 'текст')]});
   const g = talk.group(0);
   assert.ok(g);
@@ -774,7 +785,7 @@ test('фидбек без выделения встаёт в «Общие» и �
   assert.equal(t.start, null);
 });
 
-test('kind фидбека переживает place и snapshot, а ответ агента открывает ветку', () => {
+test('kind фидбека переживает place и snapshot, а ответ агента открывает тред', () => {
   const note: ServerDiscussion = {
     id: 'h:1',
     author: 'human',

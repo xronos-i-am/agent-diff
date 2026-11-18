@@ -522,7 +522,7 @@ def stop(path):
 
 # Длинный фрагмент целиком лежит в feedback.jsonl: в выводе агенту хватает начала
 NOTE_CODE_LINES = 40
-# Ответ в ветке напоминает агенту его последний ответ в ней: начала хватает, чтобы узнать разговор
+# Ответ в треде напоминает агенту его последний ответ в нём: начала хватает, чтобы узнать разговор
 NOTE_REPLY_LINES = 5
 # Сколько next ждёт фрагментов без --wait, прежде чем выйти пустым: обычный вызов шелла у Codex ограничен
 # 5 минутами, а висящую дольше команду харнесс убил бы, не дав ей сказать, что делать дальше.
@@ -568,7 +568,7 @@ def prepare_cmd(path):
 
 
 def find_comment(path, thread):
-    """Комментарий или описание группы аннотации по id обсуждения `a:<id>` и `g:<id>`; None — аннотации нет,
+    """Комментарий или описание группы аннотации по id треда `a:<id>` и `g:<id>`; None — аннотации нет,
     её дописывают или id в ней нет."""
     try:
         ann = catalog.read_annotations(path)
@@ -588,7 +588,7 @@ def find_comment(path, thread):
 
 
 def find_question(path, thread):
-    """Вопрос агента по id обсуждения `q:<n>` или None: такой записи в questions.jsonl нет."""
+    """Вопрос агента по id треда `q:<n>` или None: такой записи в questions.jsonl нет."""
     return next((q for q in catalog.read_questions(path) if discussions.question_id(q["id"]) == thread), None)
 
 
@@ -602,10 +602,10 @@ def quoted(text, source):
 
 
 def note_block(path, r, records, wait=None):
-    """Блок `◆ agent-diff #N` фрагмента r для агента; records — все фрагменты каталога, для веток;
+    """Блок `◆ agent-diff #N` фрагмента r для агента; records — все фрагменты каталога, для тредов;
     wait — --wait, с которым ждёт команда ответа."""
     lines = (r.get("code") or "").split("\n")
-    # Обсуждение без якоря — без стороны и строк: слова None в заголовке нет
+    # Тред без якоря — без стороны и строк: слова None в заголовке нет
     where = "" if r.get("side") is None else str(r["side"])
     # У фрагмента без строк — файл удалён между снимками — только сторона, как where на странице
     if r.get("start") is not None and where:
@@ -626,7 +626,7 @@ def note_block(path, r, records, wait=None):
     elif isinstance(thread, str):
         # Ответ на комментарий или вопрос агента: сам текст — в annotations.json или questions.jsonl по id,
         # а не копией в записи фрагмента
-        # Вид обсуждения задаёт и метку блока, и поиск текста, и файл источника: остальное ниже общее
+        # Вид треда задаёт и метку блока, и поиск текста, и файл источника: остальное ниже общее
         if discussions.is_question(thread):
             kind, owner, finder, missing = "вопрос", "твой", find_question, "записи о вопросе нет"
             source = catalog.questions_file(path)
@@ -646,7 +646,7 @@ def note_block(path, r, records, wait=None):
         out_ = [f"◆ agent-diff #{r['id']} · ответ на {kind} {thread}" + (f" · {anchor}" if anchor else "")]
         found = finder(path, thread)
         if found is None:
-            out_.append(f"  обсуждение {thread} не найдено в {source}: {missing}")
+            out_.append(f"  тред {thread} не найден в {source}: {missing}")
         else:
             out_.append(f"  {owner} {kind}:")
             has_id = found.get("id") is not None
@@ -654,20 +654,20 @@ def note_block(path, r, records, wait=None):
         ids = {x["id"] for x in records if x.get("thread") == thread}
         answer = last_reply(catalog.read_replies(path), ids - {r["id"]})
         if answer:
-            out_.append("  твой последний ответ в ветке:")
+            out_.append("  твой последний ответ в треде:")
             out_ += quoted(answer, f"в {catalog.replies_file(path)}")
     elif thread:
-        # Код ветки агент уже видел в её первом фрагменте: вместо кода — его последний ответ в ветке
+        # Код треда агент уже видел в его первом фрагменте: вместо кода — его последний ответ в треде
         ids = {x["id"] for x in records if x["id"] == thread or x.get("thread") == thread}
         if discussions.feedback_root(r, records):
-            # Фидбек-ветка без файла и строк: заголовок называет вид, а не место
-            out_ = [f"◆ agent-diff #{r['id']} · фидбек · ответ в ветке #{thread}"]
+            # Тред фидбека без файла и строк: заголовок называет вид, а не место
+            out_ = [f"◆ agent-diff #{r['id']} · фидбек · ответ в треде #{thread}"]
         else:
-            out_ = [f"◆ agent-diff #{r['id']} · ответ в ветке #{thread} · {r.get('path')} {where}"]
+            out_ = [f"◆ agent-diff #{r['id']} · ответ в треде #{thread} · {r.get('path')} {where}"]
         answer = last_reply(catalog.read_replies(path), ids - {r["id"]})
         if answer:
             answer_lines = answer.split("\n")
-            out_.append("  твой последний ответ в ветке:")
+            out_.append("  твой последний ответ в треде:")
             out_ += [f"  🤖 {line}" for line in answer_lines[:NOTE_REPLY_LINES]]
             if len(answer_lines) > NOTE_REPLY_LINES:
                 out_.append(f"  🤖 … ещё {len(answer_lines) - NOTE_REPLY_LINES} строк — в {catalog.replies_file(path)}")
@@ -678,7 +678,7 @@ def note_block(path, r, records, wait=None):
             out_.append(f"  │ … ещё {len(lines) - NOTE_CODE_LINES} строк — #{r['id']} в {catalog.notes_file(path)}")
     if wants_reply(r):
         out_.append(f"  комментарий: {r.get('text')}")
-        # Номер ответа — этого блока, а не ветки: ответ встаёт под тем фрагментом, на который отвечает
+        # Номер ответа — этого блока, а не треда: ответ встаёт под тем фрагментом, на который отвечает
         out_.append(f"  ответ — текст в stdin: {reply_cmd(path, r['id'], wait)}")
     return "\n".join(out_)
 
@@ -704,7 +704,7 @@ def fragment(path, r, records, wait=None):
         "code": r.get("code"),
         "comment": r.get("text"),
     }
-    # Вид обсуждения: у ответа в ветке фидбека своего kind нет, но агент должен видеть, куда он отвечает
+    # Вид треда: у ответа в треде фидбека своего kind нет, но агент должен видеть, куда он отвечает
     kind = r.get("kind") or (discussions.FEEDBACK if discussions.feedback_root(r, records) else None)
     if kind is not None:
         item["kind"] = kind

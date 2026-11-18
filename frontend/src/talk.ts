@@ -1,6 +1,6 @@
 // Логика Переписки страницы без DOM: бандлится в page.js, а тесты node импортируют этот модуль напрямую.
-// Источник — список обсуждений страницы (D.discussions, схема в docs/discussions.md): модуль сам добавляет в него
-// свежие фрагменты и ответы агента, и из его списка рисуются и панель, и обсуждения под строками.
+// Источник — список тредов страницы (D.discussions): модуль сам добавляет в него
+// свежие фрагменты и ответы агента, и из его списка рисуются и панель, и треды под строками.
 import type {
   AnalysisFile,
   DiscussionKind,
@@ -122,7 +122,7 @@ export interface TalkApi {
   ): {id: string; status: DiscussionStatus; was: DiscussionStatus} | null;
   place(data: TalkInitial): number[];
   thread(key: number): Thread | null;
-  // Ветка группы аннотации по номеру группы в D.ann.groups
+  // Тред группы аннотации по номеру группы в D.ann.groups
   group(index: number): Thread | null;
   fileThreads(file: number): Thread[];
   outOfDiff(): Thread[];
@@ -165,7 +165,7 @@ interface InternalDiscussion {
 export const pathOf = (f: Pick<AnalysisFile, 'old' | 'new'>, side: Side | null | undefined): string =>
   (side === 'old' ? f.old || f.new : f.new || f.old) || '';
 
-// Выделение Фрагмента: где он стоит и какой код захвачен; остальное (текст, ветка, состояние) к выделению не относится
+// Выделение Фрагмента: где он стоит и какой код захвачен; остальное (текст, тред, состояние) к выделению не относится
 export const selectionOf = (src: Partial<Selection>): Selection => ({
   path: src.path ?? null,
   side: src.side,
@@ -180,11 +180,11 @@ const orNull = <T>(value: T | null | undefined): T | null => (value === undefine
 
 export function createTalk(initial?: TalkInitial): TalkApi {
   let files: AnalysisFile[] = [];
-  // Обсуждение: {key, id, author, origin, path, side, start, end, lost, code, text, status, entries}.
-  // status — open или resolved, на стороне сервера он хранится по id обсуждения.
+  // Тред: {key, id, author, origin, path, side, start, end, lost, code, text, status, entries}.
+  // status — open или resolved, на стороне сервера он хранится по id треда.
   // text — слово агента, с которого начат комментарий аннотации; entries — реплики человека по порядку
   // ({key, note, client_id, text, state, err}), у вопроса человека первая из них — сам вопрос.
-  // Сначала идут обсуждения с сервера, за ними — отправленные здесь и ещё не вернувшиеся с него
+  // Сначала идут треды с сервера, за ними — отправленные здесь и ещё не вернувшиеся с него
   let discs: InternalDiscussion[] = [];
   // Ответы агента по номеру фрагмента, на который он ответил: ответ приходит раньше номера и раньше новых данных
   const answers: Record<number, string[]> = {};
@@ -198,7 +198,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   const byId = (id: string) => discs.find(disc => disc.id === id);
   const rootNote = (disc: InternalDiscussion) =>
     disc.author === 'agent' || !disc.entries.length ? undefined : disc.entries[0].note;
-  // Ссылка на ветку в запросе сервера: id обсуждения агента (комментарий `a:…` или вопрос `q:…`) или номер корневого фрагмента человека
+  // Ссылка на тред в запросе сервера: id треда агента (комментарий `a:…` или вопрос `q:…`) или номер корневого фрагмента человека
   const refOf = (disc: InternalDiscussion) => (disc.author === 'agent' ? disc.id : rootNote(disc));
   const byRef = (ref: string | number) =>
     typeof ref === 'string' ? byId(ref) : discs.find(disc => rootNote(disc) === ref);
@@ -250,7 +250,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       text: spoken.length ? spoken[0].text : '',
       replies: Math.max(spoken.length - 1, 0),
       last: lastSpoken && lastSpoken.type === 'agent' ? 'agent' : 'human',
-      // Ветка ждёт ответа, чьего бы то ни было: последнее слово за человеком, и он не получил ответа, или открытый
+      // Тред ждёт ответа, чьего бы то ни было: последнее слово за человеком, и он не получил ответа, или открытый
       // вопрос агента, где последнее слово за агентом; упавшая отправка — отдельный признак
       waiting:
         last !== undefined &&
@@ -262,7 +262,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     };
   }
 
-  // Выделение с путём: из страницы приходит индекс файла и сторона, из ветки — уже путь
+  // Выделение с путём: из страницы приходит индекс файла и сторона, из треда — уже путь
   function select(src: SelectInput): SelectedSpan {
     const file = src.file !== undefined ? src.file : fileOfSelection({path: src.path ?? null, side: src.side});
     const path = src.path !== undefined ? src.path : pathOf(files[file], src.side);
@@ -302,7 +302,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       discs.push(disc);
     }
     disc.entries.push(entry);
-    // Новая реплика человека возвращает решённое обсуждение в открытые: сервер делает то же при записи фрагмента
+    // Новая реплика человека снова открывает решённый тред: сервер делает то же при записи фрагмента
     disc.status = 'open';
     // payload — то, что страница отправляет серверу: форму записи фрагмента знает только модуль
     const payload: NotePayload = {
@@ -338,7 +338,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     if (!found) return null;
     const {disc, entry} = found;
     disc.entries = disc.entries.filter(item => item !== entry);
-    // Обсуждение человека без реплик исчезает целиком; у обсуждения агента остаётся его слово
+    // Тред человека без реплик исчезает целиком; у треда агента остаётся его слово
     if (!disc.entries.length && disc.author === 'human') discs = discs.filter(item => item !== disc);
     return disc.key;
   }
@@ -371,13 +371,13 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     if (nextCursor !== undefined) cur = nextCursor;
     else cur++;
     const disc = discOfNote(answer.id);
-    // Ответ агента, как и реплика человека, возвращает решённое обсуждение в открытые
+    // Ответ агента, как и реплика человека, снова открывает решённый тред
     if (disc) disc.status = 'open';
     return disc ? disc.key : null;
   }
 
-  // Статус обсуждения: меняется здесь сразу, а страница шлёт серверу {id, status} из ответа.
-  // Обсуждение без id сервер ещё не знает: статус ему не ставится — null
+  // Статус треда: меняется здесь сразу, а страница шлёт серверу {id, status} из ответа.
+  // Тред без id сервер ещё не знает: статус ему не ставится — null
   function setStatus(key: number, status: DiscussionStatus) {
     const disc = byKey(key);
     if (!disc || disc.id === undefined) return null;
@@ -393,7 +393,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     state: ReplyState | undefined;
   }
 
-  // Реплики человека обсуждения с сервера и ответы агента на них: ответ стоит после реплики, на которую он дан
+  // Реплики человека в треде с сервера и ответы агента на них: ответ стоит после реплики, на которую он дан
   function incomingEntries(inc: ServerDiscussion): {entries: IncomingEntry[]; said: Record<number, string[]>} {
     const entries: IncomingEntry[] = [];
     const said: Record<number, string[]> = {};
@@ -418,7 +418,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   function place(data: TalkInitial): number[] {
     files = data.files || [];
     const fromServer: InternalDiscussion[] = [];
-    // Обсуждения, у которых статус пришёл другой: страница перерисует их ветки, ключ блока файла от статуса не зависит
+    // Треды, у которых статус пришёл другой: страница перерисует их, ключ блока файла от статуса не зависит
     const statusChanged: number[] = [];
     for (const inc of data.discussions || []) {
       const first = inc.client_id;
@@ -486,18 +486,18 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       }
       fromServer.push(disc);
     }
-    // Комментарий агента, которого нет в новых данных, ушёл после повторного анализа; ветки человека не уходят
+    // Комментарий агента, которого нет в новых данных, ушёл после повторного анализа; треды человека не уходят
     discs = [...fromServer, ...discs.filter(disc => !fromServer.includes(disc) && disc.origin === 'human_question')];
     const changed = deliver(data.delivered || 0);
     return [...changed, ...statusChanged.filter(key => !changed.includes(key))];
   }
 
-  // Страница рисует ветки — обсуждения с ответами и состоянием, а не внутренние записи
+  // Страница рисует треды с ответами и состоянием, а не внутренние записи
   const threadsOf = (list: InternalDiscussion[]) =>
     list.map(disc => thread(disc.key)).filter((t): t is Thread => t !== null);
   const fileThreads = (file: number) => threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) === file));
   const outOfDiff = () => threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) < 0));
-  // Описание группы — ветка под заголовком группы, а не общее обсуждение
+  // Описание группы — тред под заголовком группы, а не общий тред
   const groupThreads = () =>
     threadsOf(discs.filter(disc => disc.origin === 'annotation_group')).sort((a, b) => (a.group ?? 0) - (b.group ?? 0));
   const group = (index: number) =>
@@ -543,13 +543,13 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     return groups;
   }
 
-  // Счётчик тулбара: сколько обсуждений всего и сколько ветвей ждут ответа
+  // Счётчик тулбара: сколько тредов всего и сколько ждут ответа
   const counts = () => {
     const all = discs.map(disc => thread(disc.key)).filter((t): t is Thread => t !== null);
     return {total: all.length, waiting: all.filter(item => item.waiting).length};
   };
 
-  // Снимок обсуждений в формате D.discussions: place читает его обратно
+  // Снимок тредов в формате D.discussions: place читает его обратно
   function snapshot(): ServerDiscussion[] {
     const said = (entry: SentReply): DiscussionReply[] =>
       (entry.note !== undefined ? answers[entry.note] || [] : []).map(text => ({author: 'agent' as const, text}));

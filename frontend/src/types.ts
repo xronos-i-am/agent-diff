@@ -4,7 +4,7 @@ export type CategoryKey = 'renamed' | 'nocontent' | 'deleted' | 'binary' | 'gene
 
 export type DiscussionStatus = 'open' | 'resolved';
 
-// Вид обращения человека в обсуждении: пока только фидбек владельцу скилла
+// Вид обращения человека в треде: пока только фидбек владельцу скилла
 export type DiscussionKind = 'feedback';
 
 export type ReplyState = 'sending' | 'late' | 'ok' | 'fail';
@@ -46,7 +46,7 @@ export interface AnnotationGroup {
   title?: string;
   description?: string;
   theme?: string;
-  // Синтетическая группа страницы («Без группы»): ветки обсуждения у неё нет
+  // Синтетическая группа страницы («Без группы»): треда у неё нет
   placeholder?: boolean;
   files?: GroupFile[];
 }
@@ -85,7 +85,7 @@ export interface ServerDiscussion {
   id?: string;
   author: 'human' | 'agent';
   origin: string;
-  // Номер группы аннотации у обсуждения с origin «annotation_group»
+  // Номер группы аннотации у треда с origin «annotation_group»
   group?: number;
   anchor?: Anchor;
   code?: string;
@@ -104,11 +104,11 @@ export interface PageData {
   old: string;
   head: string;
   range?: string;
-  // PR или MR, когда разбор по нему: кнопка «В PR/MR» в ветках есть только здесь
+  // PR или MR, когда разбор по нему: кнопка «В PR/MR» в тредах есть только здесь
   review?: {kind: 'pr' | 'mr'; number: number} | null;
   analyzed?: string;
   rules?: string | null;
-  // Названия разделов обсуждений: их отдаёт сервер, а страница только подставляет
+  // Названия разделов тредов: их отдаёт сервер, а страница только подставляет
   titles: {general: string; group: string; out: string};
   // Адрес формы фидбека: кнопка тулбара ведёт на него в сохранённой странице
   feedback?: string;

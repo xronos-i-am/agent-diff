@@ -22,7 +22,7 @@ _REPLIES = "replies.jsonl"
 # Вопросы агента человеку: их пишет --ask, а страница и --next читают через catalog
 _QUESTIONS = "questions.jsonl"
 _QUESTIONS_LOCK = "questions.lock"
-# Статус «решено» по id обсуждения: отдельно от annotations.json, который агент переписывает при повторном анализе
+# Статус «решено» по id треда: отдельно от annotations.json, который агент переписывает при повторном анализе
 _RESOLVED = "resolved.json"
 _RESOLVED_LOCK = "resolved.lock"
 _DELIVERED = "delivered"
@@ -197,7 +197,7 @@ def data_version(path):
 
 
 def read_resolved(path):
-    """Статусы обсуждений: {id: "open"|"resolved"}; файла нет или он битый — пустой словарь, все обсуждения открыты.
+    """Статусы тредов: {id: "open"|"resolved"}; файла нет или он битый — пустой словарь, все треды открыты.
 
     Записи не удаляются: комментарий агента, пропавший из аннотации и вернувшийся с тем же id, снова решён."""
     try:
@@ -209,11 +209,11 @@ def read_resolved(path):
 
 
 def set_status(path, discussion, status):
-    """Ставит обсуждению discussion статус status; неизвестный статус — ValueError."""
+    """Ставит треду discussion статус status; неизвестный статус — ValueError."""
     if status not in STATUSES:
         raise ValueError(f"статус {status!r}: ждали open или resolved")
     if not isinstance(discussion, str) or not discussion:
-        raise ValueError("нет id обсуждения")
+        raise ValueError("нет id треда")
     with _resolved_lock, open(_file(path, _RESOLVED_LOCK), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         statuses = read_resolved(path)
@@ -267,7 +267,7 @@ def read_replies(path):
 def add_note(path, note):
     """Дописывает фрагмент со следующим номером и возвращает его запись; поля вне записи фрагмента отбрасывает."""
     # Статус — до записи фрагмента: упавшая запись статуса не оставит фрагмента, который клиент отправил бы заново.
-    # Новая реплика человека в ветке возвращает решённое обсуждение в открытые
+    # Новая реплика человека в треде снова открывает решённый тред
     if note.get("thread") is not None and not note.get("kind"):
         set_status(path, discussions.thread_id(note["thread"]), "open")
     with _notes_lock:
@@ -341,8 +341,8 @@ def add_question(path, text, anchor=None):
 def add_reply(path, note_id, text):
     """Дописывает ответ агента на фрагмент #note_id; фрагмента нет — ValueError."""
     note = find_note(path, note_id)
-    # Ответ агента, как и реплика человека, возвращает решённое обсуждение в открытые; статус — до записи ответа.
-    # Ветка фидбека — такое же обсуждение, а просьба о повторном анализе обсуждением не является
+    # Ответ агента, как и реплика человека, снова открывает решённый тред; статус — до записи ответа.
+    # Тред фидбека — такой же тред, а просьба о повторном анализе тредом не является
     if note.get("kind") != discussions.REANALYZE:
         set_status(path, discussions.of_note(note), "open")
     _append_jsonl(path, _REPLIES, {"id": note_id, "text": text})

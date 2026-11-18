@@ -1,4 +1,4 @@
-// Компоненты рендеринга веток обсуждений и статусов реплик.
+// Компоненты рендеринга тредов и статусов реплик.
 import {plural} from '../format.ts';
 import type {Thread, ThreadItem} from '../talk.ts';
 import type {ReplyState} from '../types.ts';
@@ -76,7 +76,7 @@ export interface ThreadActions {
   // Правка и отмена отправленного, но не полученного агентом фрагмента
   onEditNote: (threadKey: number, note: number, anchorEl: HTMLElement) => void;
   onCancelNote: (note: number) => void;
-  // Публикация ветки комментарием в PR/MR; undefined у разборов не по PR/MR — кнопки нет
+  // Публикация треда комментарием в PR/MR; undefined у разборов не по PR/MR — кнопки нет
   onToReview?: (threadKey: number) => void;
   // Создание issue из черновика фидбека; undefined — кнопки нет
   onToIssue?: (threadKey: number) => void;
@@ -133,13 +133,13 @@ export function ThreadItemContent({
   const showReply = actionable && thread.canReply;
   const showResolve = actionable && thread.discussion !== undefined;
   // Фрагмент в очереди: номер уже есть, а агент его ещё не напечатал — текст и судьба ещё за человеком.
-  // В очереди может стоять не только последняя реплика ветки, поэтому кнопки не зависят от slice.isLast
+  // В очереди может стоять не только последняя реплика треда, поэтому кнопки не зависят от slice.isLast
   const pendingNote = !view && !thread.resolved && item.type === 'sent' && item.state === 'late' ? item.id : undefined;
-  // Публикация итога в PR/MR: у ветки должна быть строка в диффе, и разбор — по PR/MR
+  // Публикация итога в PR/MR: у треда должна быть строка в диффе, и разбор — по PR/MR
   const onToReview = actions.onToReview;
   const showToReview =
     actionable && thread.canReply && thread.start !== null && thread.file >= 0 && onToReview !== undefined;
-  // Фидбек-ветка строк в диффе не имеет: кнопка смотрит на её вид, а не на якорь
+  // Тред фидбека строк в диффе не имеет: кнопка смотрит на его вид, а не на якорь
   const onToIssue = actions.onToIssue;
   const showToIssue = actionable && thread.canReply && thread.kind === 'feedback' && onToIssue !== undefined;
 
@@ -273,7 +273,7 @@ export function ThreadBox({thread, view, actions}: {thread: Thread; view: boolea
         const cls = boxSliceClass(slice, thread.resolved, isSummary, view);
         if (!view && thread.resolved) {
           return (
-            // biome-ignore lint/a11y/useSemanticElements: ветка содержит блочный markdown, поэтому button не подходит
+            // biome-ignore lint/a11y/useSemanticElements: тред содержит блочный markdown, поэтому button не подходит
             <div
               key={idx}
               class={cls}

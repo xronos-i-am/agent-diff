@@ -88,7 +88,7 @@ class Categories(unittest.TestCase):
 
 
 class SectionTitles(unittest.TestCase):
-    """Названия разделов обсуждений отдаёт сервер: страница их в коде не держит."""
+    """Названия разделов тредов отдаёт сервер: страница их в коде не держит."""
 
     def test_page_data_names_every_section(self):
         d = tempfile.mkdtemp()

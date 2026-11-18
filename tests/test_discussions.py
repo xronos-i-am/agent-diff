@@ -1,4 +1,4 @@
-"""Обсуждения: комментарии агента и ветки человека в одной структуре данных страницы."""
+"""Треды: комментарии агента и фрагменты человека в одной структуре данных страницы."""
 
 import json
 import os
@@ -302,7 +302,7 @@ class Discussions(unittest.TestCase):
         )
 
     def test_synthetic_group_is_not_a_discussion(self):
-        # gone.py не попал в группу: страница добавит синтетическую «Без группы» с описанием, но ветки у неё нет
+        # gone.py не попал в группу: страница добавит синтетическую «Без группы» с описанием, но треда у неё нет
         self.annotate_groups([{"id": "cli", "title": "CLI", "description": "флаг", "files": [{"path": "a.py"}]}])
         self.assertEqual([d["id"] for d in self.discussions()[0]], ["g:cli"])
 

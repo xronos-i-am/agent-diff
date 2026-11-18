@@ -33,7 +33,7 @@
   text-align: left;
 }
 
-/* Совместимость с diff2html и строки разбора/обсуждений внутри таблиц диффа */
+/* Совместимость с diff2html и строки разбора/тредов внутри таблиц диффа */
 .__ad-diff-view .d2h-file-header {
   display: none;
 }
@@ -126,7 +126,7 @@ td.d2h-code-side-linenumber[data-fresh] {
   text-decoration: underline;
 }
 
-/* Решённое обсуждение свёрнуто до первого сообщения: оно приглушено, под ним пометка, клик по ветке раскрывает её */
+/* Решённый тред свёрнут до первого сообщения: он приглушён, под ним пометка, клик по треду раскрывает его */
 .__ad-cmt-row[data-resolved] td {
   cursor: pointer;
 }
@@ -163,7 +163,7 @@ td.__ad-expand button:hover {
   background: color-mix(in oklab, var(--color-primary) 15%, transparent);
 }
 
-/* Вспышка при переходе к строке или блоку обсуждения: плавно гаснет до обычного фона (JS снимает атрибут через 1,5 с) */
+/* Вспышка при переходе к строке или блоку треда: плавно гаснет до обычного фона (JS снимает атрибут через 1,5 с) */
 @keyframes flash-fade {
   from {
     background-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-base-100));

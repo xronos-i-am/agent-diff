@@ -533,7 +533,7 @@ class ExchangeTest(unittest.TestCase):
         out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         block = out.split("◆ agent-diff #2")[1]
         self.assertTrue(block.startswith(" · ответ на комментарий a:port\n"), block)
-        self.assertIn("  твой последний ответ в ветке:\n  🤖 из окружения", block)
+        self.assertIn("  твой последний ответ в треде:\n  🤖 из окружения", block)
         self.assertNotIn("None", out)
 
     def test_reply_to_agent_comment_old_side_and_long_text(self):
@@ -562,12 +562,12 @@ class ExchangeTest(unittest.TestCase):
         out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         self.assertIn("◆ agent-diff #1 · ответ на вопрос q:1 · a.py old:2\n", out)
         block = out.split("◆ agent-diff #2")[1]
-        self.assertIn("  твой последний ответ в ветке:\n  🤖 тогда верну", block)
+        self.assertIn("  твой последний ответ в треде:\n  🤖 тогда верну", block)
 
     def test_reply_to_missing_agent_question_says_so(self):
         self.queue({"id": 1, "text": "?", "thread": "q:7"})
         out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
-        self.assertIn("обсуждение q:7 не найдено в", out)
+        self.assertIn("тред q:7 не найден в", out)
         self.assertIn("комментарий: ?", out)
 
     def test_answers_to_two_questions_arrive_separately_once(self):
@@ -588,7 +588,7 @@ class ExchangeTest(unittest.TestCase):
             {"id": 1, "path": "a.py", "side": "new", "start": 3, "end": 3, "text": "а клиенты?", "thread": "a:port"}
         )
         out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
-        self.assertIn("обсуждение a:port не найдено в", out)
+        self.assertIn("тред a:port не найден в", out)
         self.assertNotIn("чужой", out)
         self.assertIn("комментарий: а клиенты?", out)
 
@@ -605,7 +605,7 @@ class ExchangeTest(unittest.TestCase):
         self.annotate(summary="")
         self.queue({"id": 2, "text": "ещё", "thread": "a:summary"})
         out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
-        self.assertIn("обсуждение a:summary не найдено в", out)
+        self.assertIn("тред a:summary не найден в", out)
         self.assertIn("комментарий: ещё", out)
 
     def test_reply_to_group_description_names_group_and_its_text(self):
@@ -632,14 +632,14 @@ class ExchangeTest(unittest.TestCase):
 
         out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         thread_block = out.split("◆ agent-diff #2")[1]
-        self.assertTrue(thread_block.startswith(" · ответ в ветке #1 · a.py new:3"), thread_block)
+        self.assertTrue(thread_block.startswith(" · ответ в треде #1 · a.py new:3"), thread_block)
         self.assertIn("  🤖 чтобы `x` был задан", thread_block)
         self.assertNotIn("старый ответ", thread_block)
         self.assertNotIn("x = 1", thread_block)
         self.assertIn("комментарий: а если нет?", thread_block)
 
     def test_thread_reply_without_lines_has_no_line_number(self):
-        # Файл фрагмента удалён между снимками: onto.note обнулил строки, а ответ в его ветке пришёл с start: null
+        # Файл фрагмента удалён между снимками: onto.note обнулил строки, а ответ в его треде пришёл с start: null
         self.queue({"id": 1, **self.NOTE})
         catalog.add_reply(self.dir, 1, "ответ")
         self.queue(
@@ -656,7 +656,7 @@ class ExchangeTest(unittest.TestCase):
 
         out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         thread_block = out.split("◆ agent-diff #2")[1]
-        self.assertTrue(thread_block.startswith(" · ответ в ветке #1 · a.py new · снимок 0123456789\n"), thread_block)
+        self.assertTrue(thread_block.startswith(" · ответ в треде #1 · a.py new · снимок 0123456789\n"), thread_block)
         self.assertNotIn("None", out)
 
     def test_feedback_block_names_kind_and_text(self):
@@ -682,8 +682,8 @@ class ExchangeTest(unittest.TestCase):
         payload = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])
         out = payload["display"]
         block = out.split("◆ agent-diff #2")[1]
-        self.assertTrue(block.startswith(" · фидбек · ответ в ветке #1\n"), block)
-        self.assertIn("  твой последний ответ в ветке:\n  🤖 ### Что делали", block)
+        self.assertTrue(block.startswith(" · фидбек · ответ в треде #1\n"), block)
+        self.assertIn("  твой последний ответ в треде:\n  🤖 ### Что делали", block)
         self.assertNotIn("None", out)
         self.assertEqual([f.get("kind") for f in payload["fragments"]], ["feedback", "feedback"])
 

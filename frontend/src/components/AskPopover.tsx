@@ -127,6 +127,12 @@ function useFloatingPosition(
   }, [active, reference, placement]);
 }
 
+// Хоткей отправки одной записью: плашка в кнопке и обработчик клавиш не разойдутся
+const submitHotkey = {
+  label: '^ ⏎',
+  pressed: (e: KeyboardEvent) => e.key === 'Enter' && (e.ctrlKey || e.metaKey),
+};
+
 export interface AskPopoverProps {
   buttonVisible: boolean;
   askOpen: boolean;
@@ -197,7 +203,7 @@ export function AskPopover({
         ref={askRef}
         style={{display: askOpen ? 'block' : 'none'}}
         onKeyDown={e => {
-          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+          if (submitHotkey.pressed(e)) {
             e.preventDefault();
             submit();
           } else if (e.key === 'Escape') {
@@ -227,15 +233,23 @@ export function AskPopover({
             type="button"
             class="btn btn-sm btn-primary text-base"
             data-a="send"
+            aria-keyshortcuts="Control+Enter Meta+Enter"
             disabled={Boolean(agentOff)}
             onClick={submit}
           >
             {feedback ? 'Черновик' : edit ? 'Сохранить' : 'Отправить агенту'}
+            <span
+              data-ask-keys="1"
+              class="rounded-md bg-black/20 px-1.5 py-0.5 font-mono text-xs leading-none"
+              aria-hidden="true"
+            >
+              {submitHotkey.label}
+            </span>
           </button>
           <button type="button" class="btn btn-sm btn-ghost text-base" data-a="cancel" onClick={onCancel}>
             Отмена
           </button>
-          <span class="ml-auto text-xs text-base-content/60">Ctrl+Enter — отправить, Esc — отмена</span>
+          <span class="ml-auto text-xs text-base-content/60">Esc — отмена</span>
         </div>
       </div>
     </>

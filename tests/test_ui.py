@@ -220,6 +220,13 @@ class PageUiTest(unittest.TestCase):
 
             page.click("#ask-btn")
             page.wait_for_selector("#ask", state="visible")
+            # Подсказка хоткея отправки — плашкой внутри кнопки, как у GitHub, а не текстом рядом
+            self.assertEqual(page.locator('#ask [data-a="send"] [data-ask-keys]').inner_text().strip(), "^ ⏎")
+            self.assertEqual(
+                page.get_attribute('#ask [data-a="send"]', "aria-keyshortcuts"), "Control+Enter Meta+Enter"
+            )
+            self.assertEqual(page.locator("#ask").get_by_text("Ctrl+Enter").count(), 0)
+            self.assertIn("Esc — отмена", page.locator("#ask").inner_text())
             ask_box = page.locator("#ask").bounding_box()
             self.assertIsNotNone(ask_box)
             self.assertGreaterEqual(ask_box["x"], 0)

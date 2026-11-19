@@ -506,7 +506,7 @@ class PageUiTest(unittest.TestCase):
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(url, wait_until="load")
             page.wait_for_selector("#root [data-file-card][data-drawn]")
-            self.assertEqual(page.locator('[data-a="unread"]').get_attribute("data-unread"), "0")
+            self.assertEqual(page.locator("#count-btn [data-unread]").get_attribute("data-unread"), "0")
             # Панель открыта заранее: клик по её кнопке после ответа прокрутил бы страницу к кнопке
             page.click("#count-btn")
             page.wait_for_selector("#panel:not([hidden])")
@@ -522,7 +522,7 @@ class PageUiTest(unittest.TestCase):
             toast = page.locator("#toast [data-toast-unread]")
             toast.wait_for()
             self.assertIn("ответ агента", toast.text_content())
-            self.assertEqual(page.locator('[data-a="unread"]').get_attribute("data-unread"), "1")
+            self.assertEqual(page.locator("#count-btn [data-unread]").get_attribute("data-unread"), "1")
 
             # Панель тредов: подсветка строки и число непрочитанных рядом с номером треда
             row = page.locator("#panel [data-panel-item][data-key]", has_text="первый вопрос")
@@ -531,7 +531,7 @@ class PageUiTest(unittest.TestCase):
 
             # Клик по тосту ведёт к ответу агента: он попадает в кадр и становится прочитанным
             toast.click()
-            page.wait_for_function("() => document.querySelector('[data-a=\"unread\"]').dataset.unread === '0'")
+            page.wait_for_function("() => document.querySelector('#count-btn [data-unread]').dataset.unread === '0'")
             self.assertEqual(page.locator("#toast [data-toast-unread]").count(), 0)
             page.close()
             self.assertEqual(errors, [])
@@ -599,7 +599,7 @@ class PageUiTest(unittest.TestCase):
             const newNum = getComputedStyle(newPane.querySelector('.d2h-code-side-linenumber'));
             const docCell = card.querySelector('[data-doc-cell]');
             return {
-                oldNum: oldNum.display,
+                oldNumVisibility: oldNum.visibility,
                 oldNumWidth: oldNum.width,
                 newNum: newNum.display,
                 insBg: ins.backgroundColor,
@@ -612,9 +612,9 @@ class PageUiTest(unittest.TestCase):
         }""",
             doc_sel,
         )
-        # Номера старой стороны скрыты нулевой шириной, а не display: none: при table-layout: fixed столбец
-        # с display: none остаётся в сетке и забирает половину панели, а markdown ютится в её второй половине
-        self.assertEqual(styles["oldNum"], "table-cell")
+        # Номера старой стороны не видны и не читаются скринридером, но и половину панели не забирают:
+        # при table-layout: fixed display: none оставляет столбец в сетке
+        self.assertEqual(styles["oldNumVisibility"], "hidden")
         self.assertLess(float(styles["oldNumWidth"].removesuffix("px")), 1)
         self.assertNotEqual(styles["newNum"], "none")
         self.assertGreater(styles["cellWidth"], styles["paneWidth"] * 0.9)

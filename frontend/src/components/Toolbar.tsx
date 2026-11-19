@@ -30,7 +30,6 @@ export interface ToolbarProps {
   // Адрес формы фидбека из данных страницы: в экспорте кнопка — ссылка на неё
   feedback?: string;
   onTogglePanel: () => void;
-  onNextUnread: () => void;
   onExpandAll: () => void;
   onCollapseAll: () => void;
   onReanalyze: () => void;
@@ -64,7 +63,6 @@ export function Toolbar({
   agentOff,
   feedback,
   onTogglePanel,
-  onNextUnread,
   onExpandAll,
   onCollapseAll,
   onReanalyze,
@@ -87,6 +85,10 @@ export function Toolbar({
   const reasking = Boolean(reask && reask.state === 'ok');
   const hasThinking = thinkingIds.length > 0;
   const showThinking = !view && agentOff === null && (hasThinking || reasking);
+  const counterText = view ? `💬 ${counts.total}` : `💬 ${counts.total} · ⏳ ${counts.waiting}`;
+  const counterTitle = view
+    ? `Тредов: ${counts.total}`
+    : `Тредов: ${counts.total}; ждут ответа: ${counts.waiting}; непрочитанных сообщений агента: ${unreadCount}`;
 
   return (
     <div id="barhost" class="sticky top-0 z-20">
@@ -95,35 +97,25 @@ export function Toolbar({
         class="bg-base-100 px-4 py-2 border-b border-base-content/15 flex gap-2 items-center flex-wrap"
         ref={barRef}
       >
-        {/* Счётчики тредов и непрочитанных — один сросшийся блок: это числа об одном и том же разговоре */}
-        <div class="join">
-          <button
-            type="button"
-            class={`${TOOLBAR_BTN_CLS} join-item${panelOpen ? ' btn-active' : ''}`}
-            data-a="panel"
-            id="count-btn"
-            aria-controls="panel"
-            aria-expanded={panelOpen}
-            title={view ? `Тредов: ${counts.total}` : `Тредов: ${counts.total}; ждут ответа: ${counts.waiting}`}
-            onClick={onTogglePanel}
-          >
-            {view ? `💬 ${counts.total}` : `💬 ${counts.total} · ⏳ ${counts.waiting}`}
-          </button>
+        {/* Счётчики тредов, ожидающих и непрочитанных — одна кнопка: это числа об одном и том же разговоре */}
+        <button
+          type="button"
+          class={`${TOOLBAR_BTN_CLS}${panelOpen ? ' btn-active' : ''}`}
+          data-a="panel"
+          id="count-btn"
+          aria-controls="panel"
+          aria-expanded={panelOpen}
+          title={counterTitle}
+          onClick={onTogglePanel}
+        >
+          {counterText}
           {!view && (
-            <button
-              type="button"
-              class={`${TOOLBAR_BTN_CLS} join-item`}
-              data-a="unread"
-              data-unread={unreadCount}
-              title={
-                unreadCount ? `Непрочитанных сообщений агента: ${unreadCount} — вести к первому` : 'Непрочитанных нет'
-              }
-              onClick={onNextUnread}
-            >
-              ✉ {unreadCount}
-            </button>
+            <span data-unread={unreadCount}>
+              {' · ✉ '}
+              {unreadCount}
+            </span>
           )}
-        </div>
+        </button>
         <button type="button" class={TOOLBAR_BTN_CLS} data-a="open" onClick={onExpandAll}>
           🔽 Развернуть всё
         </button>

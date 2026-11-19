@@ -180,8 +180,6 @@ export function App({initialData, categories}: AppProps) {
   const unreadTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   // Слоты, о которых страница уже сказала тостом: повторно о них не сообщает
   const announcedRef = useRef<Set<string>>(new Set());
-  // Откуда пошёл переход по счётчику тулбара: повторный клик ведёт к следующему непрочитанному
-  const lastUnreadRef = useRef<string | null>(null);
   const fileHandlesRef = useRef<Map<number, DiffHandle>>(new Map());
 
   const bumpTalk = useCallback(() => setTalkTick(n => n + 1), []);
@@ -1072,16 +1070,6 @@ export function App({initialData, categories}: AppProps) {
 
   const openUnreadMessage = useCallback((item: UnreadMessage) => openMessage(item.thread, item.index), [openMessage]);
 
-  // Счётчик тулбара: первый непрочитанный, повторный клик — следующий. Порядок — порядок прихода сообщений
-  const handleNextUnread = useCallback(() => {
-    const list = talk.unread();
-    if (!list.length) return;
-    const at = lastUnreadRef.current === null ? -1 : list.findIndex(item => item.slot === lastUnreadRef.current);
-    const next = list[(at + 1) % list.length];
-    lastUnreadRef.current = next.slot;
-    openUnreadMessage(next);
-  }, [talk, openUnreadMessage]);
-
   // Клик по тосту ведёт к сообщению агента и закрывает тост
   const handleUnreadToast = useCallback(
     (item: UnreadMessage) => {
@@ -1158,7 +1146,6 @@ export function App({initialData, categories}: AppProps) {
           if (!panelOpen) setPanelTab('talk');
           setPanelOpen(cur => !cur);
         }}
-        onNextUnread={handleNextUnread}
         onExpandAll={() => handleExpandAll(true)}
         onCollapseAll={() => handleExpandAll(false)}
         onReanalyze={() => void handleReanalyze()}

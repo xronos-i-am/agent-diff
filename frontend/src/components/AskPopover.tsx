@@ -133,9 +133,9 @@ const submitHotkey = {
   pressed: (e: KeyboardEvent) => e.key === 'Enter' && (e.ctrlKey || e.metaKey),
 };
 
-// Приглушённая отправка: на яркой primary подсказка хоткея не читалась, а base-content держит контраст в обеих темах
+// Отправка в мягкой primary-заливке: голубой текст держит цвет кнопки, а в тёмной теме светлеет ради контраста
 const SEND_BTN_CLS =
-  'btn btn-sm btn-soft btn-primary text-base-content hover:bg-primary/20 disabled:text-base-content/20 text-base';
+  'btn btn-sm btn-soft btn-primary bg-primary/20 text-primary dark:text-[color-mix(in_oklab,var(--color-primary)_60%,white)] hover:bg-primary/30 disabled:bg-base-content/10 disabled:text-base-content/20 text-base';
 
 export interface AskPopoverProps {
   buttonVisible: boolean;
@@ -244,7 +244,7 @@ export function AskPopover({
             {feedback ? 'Черновик' : edit ? 'Сохранить' : 'Отправить агенту'}
             <span
               data-ask-keys="1"
-              class="rounded-md bg-black/20 px-1.5 py-0.5 font-mono text-xs leading-none"
+              class="rounded-md bg-base-100 px-1.5 py-0.5 font-mono text-sm leading-none"
               aria-hidden="true"
             >
               {submitHotkey.label}

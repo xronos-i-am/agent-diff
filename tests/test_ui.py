@@ -163,8 +163,19 @@ class PageUiTest(unittest.TestCase):
             page.wait_for_selector("#g0 [data-md] [data-md-code][data-highlighted]")
             group_box.locator('[data-a="resolve"]').click()
             page.locator("#g0 [data-sent-file]").get_by_text("✓ решено").wait_for()
+            # Решённый тред свёрнут до первого сообщения: клик раскрывает его обратно
+            page.locator('#g0 [data-sent-file] [role="button"]').first.click()
+            page.wait_for_function("() => !document.querySelector('#g0 [data-sent-file] [role=\"button\"]')")
 
             # Боковая панель: 3 вкладки и сворачивание каталога в дереве
+            # Счётчики тредов и непрочитанных живут в одном join-блоке, поэтому читаются одним контролом
+            self.assertTrue(
+                page.eval_on_selector(
+                    "#count-btn",
+                    "el => el.parentElement.classList.contains('join') && el.classList.contains('join-item')"
+                    " && el.nextElementSibling?.classList.contains('join-item')",
+                )
+            )
             page.click("#count-btn")
             page.wait_for_selector("#panel:not([hidden])")
             self.assertGreater(page.locator("#panel [data-panel-item]").count(), 0)
@@ -224,6 +235,9 @@ class PageUiTest(unittest.TestCase):
 
             page.click("#ask-btn")
             page.wait_for_selector("#ask", state="visible")
+            # Кнопка отправки читается кнопкой — у неё есть рамка, а «Отмена» не призрачная
+            for sel_btn in ('#ask [data-a="send"]', '#ask [data-a="cancel"]'):
+                self.assertNotEqual(page.eval_on_selector(sel_btn, "el => getComputedStyle(el).borderTopWidth"), "0px")
             # Подсказка хоткея отправки — плашкой внутри кнопки, как у GitHub, а не текстом рядом
             self.assertEqual(page.locator('#ask [data-a="send"] [data-ask-keys]').inner_text().strip(), "^ ⏎")
             self.assertEqual(
@@ -241,16 +255,22 @@ class PageUiTest(unittest.TestCase):
             page.fill("#ask [data-ask-input]", "Вопрос по строке")
             page.click('#ask [data-a="send"]')
             page.wait_for_selector(f'{app_sel} [data-cmt-row][data-cmt-kind="sent"]:has-text("Вопрос по строке")')
+            # Отправка комментария панель не открывает: человек остаётся на странице
+            self.assertTrue(page.locator("#panel").is_hidden())
 
-            # Ответ на комментарий агента и перевод в "решено" + раскрытие обратно
+            # Ответ на комментарий агента: пока агент не ответил, тред ждёт, и «решено» не показывается — иначе
+            # ответ агента пришёл бы в свёрнутый тред, а «изменить/отменить» из очереди пропали бы
             page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-a="reply"]').first.click()
             page.wait_for_selector("#ask", state="visible")
             page.fill("#ask [data-ask-input]", "Уточнение")
             page.click('#ask [data-a="send"]')
-            page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-a="resolve"]').first.click()
-            page.wait_for_selector(f"{app_sel} [data-cmt-row]:not([data-ghost])[data-resolved-message]")
-            page.locator(f"{app_sel} [data-cmt-row]:not([data-ghost])[data-resolved-message]").first.click()
-            page.wait_for_function("(sel) => !document.querySelector(sel + ' [data-resolved-message]')", arg=app_sel)
+            replied = page.locator(
+                f'{app_sel} [data-cmt-row]:not([data-ghost])[data-cmt-kind="sent"]:has-text("Уточнение")'
+            )
+            replied.wait_for()
+            replied.locator('[data-a="edit-message"]').wait_for()
+            self.assertEqual(replied.locator('[data-a="resolve"]').count(), 0)
+            self.assertEqual(replied.locator('[data-a="edit-message"]').count(), 1)
 
             # Кнопка "Свернуть всё" и rebuild с сохранением data-drawn
             page.click('#barhost [data-a="close"]')
@@ -329,10 +349,14 @@ class PageUiTest(unittest.TestCase):
 
             branch = page.locator('#general [data-sent-file]:has-text("кнопка не работает")')
             branch.wait_for()
-            page.wait_for_selector("#panel:not([hidden])")
+            # Отправка не открывает панель: человек остаётся там, где читал, а тред виден в «Общих»
+            self.assertTrue(page.locator("#panel").is_hidden())
             # Фидбек не уводит страницу к «Общим»: человек остаётся там, где читал
             page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
             self.assertEqual(page.evaluate("() => window.scrollY"), before)
+            # Панель по клику на счётчик открывается на этом треде: он подсвечен, у него свой номер
+            page.click("#count-btn")
+            page.wait_for_selector("#panel:not([hidden])")
             current = page.locator("#panel [data-panel-item]", has_text="кнопка не работает")
             self.assertIn("bg-[var(--sent)]", current.get_attribute("class"))
             # У треда человека номер — номер его корневого сообщения, как в блоках ◆ agent-diff #N
@@ -389,9 +413,9 @@ class PageUiTest(unittest.TestCase):
             toast.wait_for()
             self.assertIn("Агент не слушает —", toast.text_content())
             self.assertIn("issues/new?template=feedback.md", toast.text_content())
-            # Тред всё равно в «Общих»: ссылка на форму и ожидание доставки видны человеку
-            page.wait_for_selector("#panel:not([hidden])")
-            item = page.locator("#panel [data-panel-item]", has_text="не доходит до агента")
+            # Тред всё равно в «Общих»: ссылка на форму и ожидание доставки видны человеку, а панель не открывается
+            self.assertTrue(page.locator("#panel").is_hidden())
+            item = page.locator('#general [data-sent-file]:has-text("не доходит до агента")')
             self.assertIn("⏳", item.text_content())
             page.close()
 
@@ -457,6 +481,59 @@ class PageUiTest(unittest.TestCase):
             with open(os.path.join(self.review, "feedback.jsonl")) as f:
                 records = [json.loads(line) for line in f]
             self.assertEqual([r.get("canceled") for r in records], [True, True])
+            page.close()
+
+    def test_repeated_reply_keeps_draft_and_switches_empty_form(self):
+        # Два комментария агента — два треда с кнопкой «ответить» в разных местах диффа
+        with open(os.path.join(self.review, "annotations.json")) as f:
+            ann = json.load(f)
+        ann["comments"].append(
+            {"id": "c2", "path": "src/app.py", "side": "new", "line": 1, "text": "Второй комментарий"}
+        )
+        with open(os.path.join(self.review, "annotations.json"), "w") as f:
+            json.dump(ann, f, ensure_ascii=False)
+        posted = []
+        with self.serve() as url:
+            page = self._browser.new_page(viewport={"width": 1280, "height": 800})
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 0}'
+                ),
+            )
+
+            def answer(route):
+                posted.append(route.request.post_data_json)
+                route.fulfill(status=200, content_type="application/json", body='{"id": 1, "delivered": true}')
+
+            page.route("**/message", answer)
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            sel = '[data-file-card][data-path="src/app.py"]'
+            first = page.locator(f'{sel} [data-cmt-row]:not([data-ghost]):has-text("Комментарий агента")')
+            second = page.locator(f'{sel} [data-cmt-row]:not([data-ghost]):has-text("Второй комментарий")')
+            # Пустая форма фидбека уступает место форме ответа у выбранного треда, а не остаётся фидбеком
+            page.click('#barhost [data-a="feedback"]')
+            page.wait_for_selector("#ask", state="visible")
+            self.assertEqual(page.get_attribute("#ask [data-ask-input]", "placeholder"), "Опишите, что случилось")
+            first.locator('[data-a="reply"]').click()
+            self.assertEqual(page.get_attribute("#ask [data-ask-input]", "placeholder"), "Текст сообщения")
+            self.assertIn("Отправить агенту", page.locator('#ask [data-a="send"]').inner_text())
+            page.fill("#ask [data-ask-input]", "черновик")
+            # Непустую форму повторный «ответить» не теряет: возвращает её в кадр, текст на месте
+            page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+            second.locator('[data-a="reply"]').click()
+            self.assertEqual(page.input_value("#ask [data-ask-input]"), "черновик")
+            box = page.locator("#ask").bounding_box()
+            self.assertGreaterEqual(box["y"], 0)
+            self.assertLess(box["y"] + box["height"], 800)
+            # Пустая форма уступает место новой у того треда, где нажали «ответить»
+            page.fill("#ask [data-ask-input]", "")
+            second.locator('[data-a="reply"]').click()
+            page.fill("#ask [data-ask-input]", "ответ второму")
+            page.click('#ask [data-a="send"]')
+            page.wait_for_selector(f'{sel} [data-cmt-row][data-cmt-kind="sent"]:has-text("ответ второму")')
+            self.assertEqual(posted[-1]["thread"], "a:c2")
             page.close()
 
     def test_panel_links_lead_to_messages(self):
@@ -914,6 +991,17 @@ class PageUiTest(unittest.TestCase):
         self.assertEqual(page.locator(f"{doc_sel} summary [data-stat]").count(), 0)
         self.assertEqual(page.locator('[data-file-card][data-path="src/extra.py"] summary [data-stat]').count(), 0)
         self.assertNotRegex(page.locator("#app > h1 + div").text_content(), r"\+\d+ −\d+")
+
+        # Слева документ для чтения: текст и заголовки крупнее правой колонки исходника
+        def font_px(el):
+            return float(page.eval_on_selector(el, "el => getComputedStyle(el).fontSize").removesuffix("px"))
+
+        text_px = font_px(f"{doc_sel} [data-doc-cell] .__ad-md p")
+        h1_px = font_px(f"{doc_sel} [data-doc-cell] .__ad-md h1")
+        code_px = font_px(f"{doc_sel} [data-diff-pane='new'] .d2h-code-line-ctn")
+        self.assertGreaterEqual(text_px, 16)
+        self.assertGreater(h1_px, text_px)
+        self.assertGreater(text_px, code_px)
         page.evaluate(
             """(sel) => {
             const cell = document.querySelector(sel + ' [data-doc-row] [data-doc-cell]');

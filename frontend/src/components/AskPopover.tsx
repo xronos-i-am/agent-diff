@@ -133,9 +133,10 @@ const submitHotkey = {
   pressed: (e: KeyboardEvent) => e.key === 'Enter' && (e.ctrlKey || e.metaKey),
 };
 
-// Отправка в мягкой primary-заливке: голубой текст держит цвет кнопки, а в тёмной теме светлеет ради контраста
+// Отправка в мягкой primary-заливке с рамкой: голубой текст держит цвет кнопки, а в тёмной теме светлеет
+// ради контраста; рамка отличает её от подсказки хоткея и делает кнопкой, а не надписью
 const SEND_BTN_CLS =
-  'btn btn-sm btn-soft btn-primary bg-primary/20 text-primary dark:text-[color-mix(in_oklab,var(--color-primary)_60%,white)] hover:bg-primary/30 hover:shadow-none disabled:bg-base-content/10 disabled:text-base-content/20 text-base';
+  'btn btn-sm btn-soft btn-primary border border-primary/40 bg-primary/20 text-primary dark:text-[color-mix(in_oklab,var(--color-primary)_60%,white)] hover:bg-primary/30 hover:border-primary/60 hover:shadow-none disabled:bg-base-content/10 disabled:text-base-content/20 text-base';
 
 export interface AskPopoverProps {
   buttonVisible: boolean;
@@ -178,7 +179,8 @@ export function AskPopover({
     if (!askOpen || !taRef.current) return;
     taRef.current.value = initial;
     taRef.current.focus({preventScroll: true});
-  }, [askOpen, title, initial]);
+    // reference — якорь формы: переход к другому треду инициализирует поле заново, как у новой формы
+  }, [askOpen, title, initial, reference]);
 
   const submit = () => {
     const trimmed = taRef.current?.value.trim() || '';
@@ -250,7 +252,7 @@ export function AskPopover({
               {submitHotkey.label}
             </span>
           </button>
-          <button type="button" class="btn btn-sm btn-ghost text-base" data-a="cancel" onClick={onCancel}>
+          <button type="button" class="btn btn-sm text-base" data-a="cancel" onClick={onCancel}>
             Отмена
           </button>
           <span class="ml-auto text-xs text-base-content/60">Esc — отмена</span>

@@ -95,32 +95,35 @@ export function Toolbar({
         class="bg-base-100 px-4 py-2 border-b border-base-content/15 flex gap-2 items-center flex-wrap"
         ref={barRef}
       >
-        <button
-          type="button"
-          class={`${TOOLBAR_BTN_CLS}${panelOpen ? ' btn-active' : ''}`}
-          data-a="panel"
-          id="count-btn"
-          aria-controls="panel"
-          aria-expanded={panelOpen}
-          title={view ? `Тредов: ${counts.total}` : `Тредов: ${counts.total}; ждут ответа: ${counts.waiting}`}
-          onClick={onTogglePanel}
-        >
-          {view ? `💬 ${counts.total}` : `💬 ${counts.total} · ⏳ ${counts.waiting}`}
-        </button>
-        {!view && (
+        {/* Счётчики тредов и непрочитанных — один сросшийся блок: это числа об одном и том же разговоре */}
+        <div class="join">
           <button
             type="button"
-            class={TOOLBAR_BTN_CLS}
-            data-a="unread"
-            data-unread={unreadCount}
-            title={
-              unreadCount ? `Непрочитанных сообщений агента: ${unreadCount} — вести к первому` : 'Непрочитанных нет'
-            }
-            onClick={onNextUnread}
+            class={`${TOOLBAR_BTN_CLS} join-item${panelOpen ? ' btn-active' : ''}`}
+            data-a="panel"
+            id="count-btn"
+            aria-controls="panel"
+            aria-expanded={panelOpen}
+            title={view ? `Тредов: ${counts.total}` : `Тредов: ${counts.total}; ждут ответа: ${counts.waiting}`}
+            onClick={onTogglePanel}
           >
-            ✉ {unreadCount}
+            {view ? `💬 ${counts.total}` : `💬 ${counts.total} · ⏳ ${counts.waiting}`}
           </button>
-        )}
+          {!view && (
+            <button
+              type="button"
+              class={`${TOOLBAR_BTN_CLS} join-item`}
+              data-a="unread"
+              data-unread={unreadCount}
+              title={
+                unreadCount ? `Непрочитанных сообщений агента: ${unreadCount} — вести к первому` : 'Непрочитанных нет'
+              }
+              onClick={onNextUnread}
+            >
+              ✉ {unreadCount}
+            </button>
+          )}
+        </div>
         <button type="button" class={TOOLBAR_BTN_CLS} data-a="open" onClick={onExpandAll}>
           🔽 Развернуть всё
         </button>

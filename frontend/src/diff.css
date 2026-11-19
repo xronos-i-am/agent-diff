@@ -186,6 +186,30 @@ td.__ad-expand button:hover {
   white-space: normal;
   overflow-wrap: anywhere;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Слева документ для чтения, а не строки кода: текст и заголовки крупнее, чем в правой колонке исходника */
+  font-size: 16px;
+  line-height: 1.6;
+}
+.__ad-diff-view .__ad-doc-cell .__ad-md :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.7em 0 0.35em;
+}
+.__ad-diff-view .__ad-doc-cell .__ad-md h1 {
+  font-size: 1.7em;
+}
+.__ad-diff-view .__ad-doc-cell .__ad-md h2 {
+  font-size: 1.45em;
+}
+.__ad-diff-view .__ad-doc-cell .__ad-md h3 {
+  font-size: 1.2em;
+}
+.__ad-diff-view .__ad-doc-cell .__ad-md h4 {
+  font-size: 1.05em;
+}
+.__ad-diff-view .__ad-doc-cell .__ad-md h5 {
+  font-size: 1em;
+}
+.__ad-diff-view .__ad-doc-cell .__ad-md h6 {
+  font-size: 0.95em;
 }
 
 /* Вычитка: строки файла — не правки, а исходник целиком. Зелёного фона и границ добавленных строк, знака «+»,

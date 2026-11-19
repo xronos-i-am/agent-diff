@@ -146,7 +146,11 @@ export function ThreadItemContent({
   const isQuestion = slice.isFirst && thread.origin === 'agent_question';
   const actionable = !view && slice.isLast && !thread.resolved;
   const showReply = actionable && thread.canReply;
-  const showResolve = actionable && thread.discussion !== undefined;
+  // Пока ход у агента — «думает…» или сообщение в очереди, — решать нечего: решённый тред свернулся бы,
+  // и ответ агента с кнопками «изменить/отменить» пропал бы из виду
+  const lastItem = thread.items[thread.items.length - 1];
+  const awaitingAgent = lastItem?.type === 'wait' || (lastItem?.type === 'sent' && lastItem.state !== 'fail');
+  const showResolve = actionable && thread.discussion !== undefined && !awaitingAgent;
   // Сообщение в очереди: номер уже есть, а агент его ещё не напечатал — текст и судьба ещё за человеком.
   // В очереди может стоять не только последнее сообщение треда, поэтому кнопки не зависят от slice.isLast
   const pendingMessage =

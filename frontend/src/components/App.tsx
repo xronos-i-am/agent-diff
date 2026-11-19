@@ -646,15 +646,31 @@ export function App({initialData, categories}: AppProps) {
     [talk, bumpTalk, showToast],
   );
 
+  // Поле открытой формы живёт в разметке поповера: спрашиваем его в одном месте
+  const askInput = () => document.querySelector<HTMLTextAreaElement>('#ask [data-ask-input]');
+
+  // Непустую открытую форму — черновик, который человек не должен потерять: возвращаем её в кадр
+  const bringAskIntoView = useCallback(() => {
+    const askEl = document.getElementById('ask');
+    if (!askEl) return;
+    askEl.scrollIntoView({block: 'center'});
+    askInput()?.focus({preventScroll: true});
+  }, []);
+
   const handleReply = useCallback(
     (threadKey: number, anchorEl: HTMLElement) => {
-      if (askRef.current.open) return;
       if (agentOffRef.current) {
         showToast(agentOffRef.current);
         return;
       }
       const t = talk.thread(threadKey);
       if (!t) return;
+      // Повторный «ответить» в другом месте: пустую форму закрываем и открываем новую у своего треда,
+      // а набранный черновик не трогаем — возвращаем его форму в кадр
+      if (askRef.current.open && askInput()?.value.trim()) {
+        bringAskIntoView();
+        return;
+      }
       const picked = threadPicked(talk, t);
       setAsk({
         buttonVisible: false,
@@ -666,7 +682,7 @@ export function App({initialData, categories}: AppProps) {
         edit: null,
       });
     },
-    [talk, showToast],
+    [talk, showToast, bringAskIntoView],
   );
 
   // Отправка сообщения: локальная запись, POST серверу и отметка доставки — общая у вопроса и фидбека
@@ -762,10 +778,10 @@ export function App({initialData, categories}: AppProps) {
     });
   }, []);
 
-  // Новый тред фидбека в «Общих»: панель открывается на нём, а страница остаётся там, где человек читал
-  const openGeneralThread = useCallback((key: number) => {
+  // Новый тред фидбека в «Общих»: панель на нём не открывается — человек остаётся там, где читал, а тред виден
+  // в блоке «Общие» на самой странице
+  const noteGeneralThread = useCallback((key: number) => {
     setPanelTab('talk');
-    setPanelOpen(true);
     setLastOpened(key);
   }, []);
 
@@ -776,13 +792,13 @@ export function App({initialData, categories}: AppProps) {
       const picked: PickedSelection = {...talk.select({path: null}), rows: []};
       try {
         const {rootKey, res} = await postMessage(picked, text, 'feedback');
-        openGeneralThread(rootKey);
+        noteGeneralThread(rootKey);
         if (!res.delivered) showToast(`Агент не слушает — ${dataRef.current.feedback ?? AGENT_OFF}`);
       } catch (err) {
         showToast(`Черновик не отправлен: ${(err as Error).message}`);
       }
     },
-    [talk, postMessage, openGeneralThread, showToast],
+    [talk, postMessage, noteGeneralThread, showToast],
   );
 
   const handleSend = useCallback(

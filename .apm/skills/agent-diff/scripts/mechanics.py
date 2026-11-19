@@ -27,9 +27,9 @@ MOVED_COLORS = [
     "color.diff.func=normal",
     "color.diff.context=normal",
 ]
-# Lock-файлы, логи и сгенерированные артефакты: при обновлении версий дают тысячи строк, читать их незачем.
-# Маска проверяется по имени файла. Большинство lock-файлов (yarn.lock, poetry.lock, uv.lock, Cargo.lock,
-# Gemfile.lock, Pipfile.lock и др.) закрывает *.lock, а в списке остальные
+# Lock-файлы, логи, минифицированные и прочие сгенерированные артефакты: при обновлении версий дают тысячи
+# строк, читать их незачем. Маска проверяется по имени файла. Большинство lock-файлов (yarn.lock, poetry.lock,
+# uv.lock, Cargo.lock, Gemfile.lock, Pipfile.lock и др.) закрывает *.lock, а в списке остальные
 GENERATED_PATTERNS = (
     "*.lock",
     "package-lock.json",
@@ -53,6 +53,20 @@ def is_generated(path):
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in GENERATED_PATTERNS)
 
 
+# Минифицированный файл — вывод сборки с именем, не попавшим в маски: строки в нём идут по сотни символов,
+# и в диффе это килобайты в одну-две строки. Границы: файл от нескольких килобайт, средняя строка — от 200 символов
+MINIFIED_BYTES, MINIFIED_LINE = 4096, 200
+
+
+def is_minified(content):
+    """Файл собран минификатором: от нескольких килобайт и строки в среднем по сотни символов. Размер считается
+    в байтах, а длина строки — в символах: кириллица занимает два байта и иначе ужала бы порог вдвое."""
+    if len(content) < MINIFIED_BYTES:
+        return False
+    text = content.decode(errors="replace")
+    return len(text) / (text.count("\n") + 1) >= MINIFIED_LINE
+
+
 ZERO_MODE = "000000"
 SYMLINK_MODE, SUBMODULE_MODE = "120000", "160000"
 
@@ -68,7 +82,8 @@ class Entry:
         # Режимы и сокращённые хеши объектов сторон из git diff --raw; у отсутствующей стороны режим 000000
         self.old_mode = self.new_mode = ZERO_MODE
         self.old_sha = self.new_sha = ""
-        # Что поменялось у файла категории nocontent: «пробелы», «режим 644 → 755», … У остальных None
+        # Что поменялось у файла категории nocontent или generated: «пробелы», «режим 644 → 755»,
+        # «минифицирован», … У остальных None
         self.detail = None
 
     @property
@@ -220,20 +235,20 @@ def blocks(olds, news, min_lines):
     return pairs
 
 
-def blob_lines(root, rev, path):
-    """Строки файла на ревизии, как текст."""
-    return git(root, "cat-file", "blob", f"{rev}:{path}", text=False).stdout.decode(errors="replace").split("\n")
+def blob(root, rev, path):
+    """Содержимое файла на ревизии, как байты."""
+    return git(root, "cat-file", "blob", f"{rev}:{path}", text=False).stdout
 
 
-def significant(lines):
+def significant(content):
     """Строки без пробельных символов по краям; пустые пропущены, пробелы внутри строки значимы."""
-    return [s for s in (line.strip() for line in lines) if s]
+    return [s for s in (line.strip() for line in content.decode(errors="replace").split("\n")) if s]
 
 
-def whitespace_only(root, e, old, head):
+def whitespace_only(old, new):
     """Файлы совпадают построчно без пробелов по краям строк и без пустых строк: любая смена отступа
     в любом формате — пробелы."""
-    return significant(blob_lines(root, old, e.old)) == significant(blob_lines(root, head, e.new))
+    return significant(old) == significant(new)
 
 
 def formatting_only(root, e, old, head, tmp):
@@ -287,6 +302,15 @@ def classify(root, items, old, head, has_difft):
             return "generated"
         if e.binary:
             return "binary"
+        # У сабмодуля объекта в этом репозитории нет, и содержимого не прочитать
+        if e.submodule:
+            new = content = None
+        else:
+            new = blob(root, head, e.new) if e.new else None
+            content = new if new is not None else blob(root, old, e.old)
+        if content is not None and is_minified(content):
+            e.detail = "минифицирован"
+            return "generated"
         if e.status == "R" and changed == 0:
             return "renamed"
         if e.status == "D":
@@ -294,9 +318,11 @@ def classify(root, items, old, head, has_difft):
         if note := nocontent_note(root, e, head):
             e.detail = note
             return "nocontent"
+        if e.submodule:
+            return "read"
         if e.status == "A" or changed == 0:
             return "read"
-        if whitespace_only(root, e, old, head):
+        if whitespace_only(blob(root, old, e.old), new):
             e.detail = "пробелы"
             return "nocontent"
         if has_difft:

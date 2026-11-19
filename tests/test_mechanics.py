@@ -338,13 +338,15 @@ class Classify(Base):
         self.assertIsNone(self.by_path["logic.py"].detail)
 
     def test_deleted_file_whose_code_moved_is_deleted(self):
-        e = mechanics.Entry("D", "gone.py", None, None)
-        e.dele = 4
+        # Путь должен быть в base: у удалённого файла классификация читает старую сторону
+        e = mechanics.Entry("D", "removed.txt", None, None)
+        e.dele = 2
         groups = mechanics.classify(self.repo, [e], self.base, self.head, False)
         self.assertEqual(groups["deleted"], [e])
 
     def test_added_nonempty_file_is_read(self):
-        e = mechanics.Entry("A", None, "new.txt", None)
+        # Файл должен быть в head: классификация читает его содержимое, чтобы узнать минификацию
+        e = mechanics.Entry("A", None, "added.txt", None)
         e.add = 1
         e.new_mode = "100644"
         self.assertEqual(mechanics.classify(self.repo, [e], self.base, self.head, False)["read"], [e])
@@ -427,15 +429,19 @@ class Fixture(unittest.TestCase):
         (key,) = [k for k, es in groups.items() if any(e.path == path for e in es)]
         return key
 
-
-class WhitespaceRule(Fixture):
-    """Строки равны, если совпадают без пробелов по краям; пустые строки пропускаются, пробелы внутри значимы."""
-
     def one(self, name, before, after, has_difft=False):
-        base = self.commit({name: before})
+        """Файл name из before в after (before=None — новый): категория и пометка. Рядом неизменный файл."""
+        files = {"keep.txt": lines("неизменное")}
+        if before is not None:
+            files[name] = before
+        base = self.commit(files)
         head = self.commit({name: after})
         items, groups = self.run_classify(base, head, has_difft)
         return self.category(groups, name), items[name].detail
+
+
+class WhitespaceRule(Fixture):
+    """Строки равны, если совпадают без пробелов по краям; пустые строки пропускаются, пробелы внутри значимы."""
 
     def test_space_inside_line_is_an_edit(self):
         self.assertEqual(self.one("a.txt", lines('print("a b")'), lines('print("ab")'))[0], "read")
@@ -501,6 +507,40 @@ class NoContent(Fixture):
         head = self.commit({"run.sh": lines("echo 2")}, chmod={"run.sh": 0o755})
         _, groups = self.run_classify(base, head)
         self.assertEqual([e.path for e in groups["read"]], ["run.sh"])
+
+
+class Minified(Fixture):
+    """Собранный минификатором файл — механика с пометкой, как lock-файл: строки в нём не читаются."""
+
+    def test_added_minified_file_is_generated_with_note(self):
+        content = "".join(f"var a{i}=" + "x" * 400 + ";\n" for i in range(20))
+        self.assertEqual(self.one("page.js", None, content), ("generated", "минифицирован"))
+
+    def test_changed_minified_file_is_generated(self):
+        before = "".join(f"var a{i}=" + "x" * 400 + ";\n" for i in range(20))
+        after = "".join(f"var a{i}=" + "y" * 400 + ";\n" for i in range(20))
+        self.assertEqual(self.one("page.js", before, after), ("generated", "минифицирован"))
+
+    def test_deleted_minified_file_is_generated_with_note(self):
+        content = "".join(f"var a{i}=" + "x" * 400 + ";\n" for i in range(20))
+        base = self.commit({"page.js": content})
+        head = self.commit({}, remove=["page.js"])
+        items, groups = self.run_classify(base, head)
+        self.assertEqual((self.category(groups, "page.js"), items["page.js"].detail), ("generated", "минифицирован"))
+
+    def test_long_cyrillic_lines_are_read(self):
+        """Длина строки считается в символах, а не в байтах: кириллица вдвое длиннее в UTF-8."""
+        content = lines(*["текст " * 20 for _ in range(40)])
+        self.assertEqual(self.one("заметки.md", None, content), ("read", None))
+
+    def test_small_file_with_long_lines_is_read(self):
+        """Меньше нескольких килобайт — обычный файл, даже если строки длинные."""
+        content = "".join(f"var a{i}=" + "x" * 400 + ";\n" for i in range(5))
+        self.assertEqual(self.one("page.js", None, content), ("read", None))
+
+    def test_large_file_with_short_lines_is_read(self):
+        content = lines(*[f"line_number_{i} = {i}" for i in range(600)])
+        self.assertEqual(self.one("logic.py", None, content), ("read", None))
 
 
 class Copies(Fixture):

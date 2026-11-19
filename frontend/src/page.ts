@@ -9,7 +9,7 @@ const CATEGORY: Record<CategoryKey, string> = {
   nocontent: 'Без содержимого',
   deleted: 'Удалены',
   binary: 'Бинарные',
-  generated: 'Lock-файлы',
+  generated: 'Сгенерированные',
   read: 'Остальное',
 };
 

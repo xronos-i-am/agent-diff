@@ -30,7 +30,11 @@ def card_text(target, items, moved, groups):
     section("nocontent", "БЕЗ СОДЕРЖИМОГО — смотреть не нужно", lambda e: f"{e.label()}  [{e.detail}]")
 
     section("binary", "БИНАРНЫЕ", lambda e: e.label())
-    section("generated", "LOCK-ФАЙЛЫ — смотреть не нужно", lambda e: f"{e.label()}  +{e.add} −{e.dele}")
+
+    def generated(e):
+        return f"{e.label()}  +{e.add} −{e.dele}" + (f"  [{e.detail}]" if e.detail else "")
+
+    section("generated", "СГЕНЕРИРОВАННЫЕ — смотреть не нужно", generated)
     section("deleted", "УДАЛЕНЫ", lambda e: f"{e.label()}  {stat(e, moved)}")
 
     def read(e):

@@ -630,7 +630,8 @@ class AwkwardNames(unittest.TestCase):
 
 
 class GeneratedFiles(unittest.TestCase):
-    """Lock-файлы не попадают в дифф для агента: они в other.diff, а в карте — только числом строк."""
+    """Lock-файлы и минифицированные артефакты не попадают в дифф для агента: они в other.diff,
+    а в карте — только числом строк."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="agent-diff-test-")
@@ -660,11 +661,22 @@ class GeneratedFiles(unittest.TestCase):
         sh("git", "add", "-A", cwd=self.repo)
         sh("git", "commit", "-q", "-m", "c", cwd=self.repo)
 
+    def test_minified_file_is_generated_with_note(self):
+        """Минифицированный артефакт отличается от lock-файла только пометкой в карте."""
+        with open(os.path.join(self.repo, "page.css"), "w") as f:
+            f.write("".join("body{margin:0}" + "x" * 400 + "\n" for _ in range(20)))
+        sh("git", "add", "-A", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "c", cwd=self.repo)
+        data = analysis.Analysis(self.repo, resolve(self.repo, "HEAD~..HEAD"), 30, 3).data()
+        self.assertEqual({f["new"]: f["category"] for f in data["files"]}["page.css"], "generated")
+        self.assertIn("СГЕНЕРИРОВАННЫЕ — смотреть не нужно", data["card"])
+        self.assertIn("page.css  +20 −0  [минифицирован]\n", data["card"])
+
     def test_lock_file_goes_to_other_diff_and_card_shows_counts(self):
         target = analysis.Analysis(self.repo, resolve(self.repo, "HEAD~..HEAD"), 30, 3)
         data = target.data()
         self.assertEqual({f["new"]: f["category"] for f in data["files"]}, {"a.txt": "read", "uv.lock": "generated"})
-        self.assertIn("LOCK-ФАЙЛЫ — смотреть не нужно", data["card"])
+        self.assertIn("СГЕНЕРИРОВАННЫЕ — смотреть не нужно", data["card"])
         self.assertIn("uv.lock  +2 −1\n", data["card"])
         out = os.path.join(self.tmp, "out")
         prepare.prepare(self.repo, out, data)

@@ -1,6 +1,6 @@
 // Карточка одного файла: шапка <summary>, треды шапки и остров диффа <DiffIsland>.
 import {useEffect, useRef, useState} from 'preact/hooks';
-import {label, ROLE_LABELS, stat} from '../format.ts';
+import {docMode, label, ROLE_LABELS, stat} from '../format.ts';
 import type {Thread} from '../talk.ts';
 import * as fileToc from '../toc.ts';
 import type {AnalysisFile, PageData, Side} from '../types.ts';
@@ -94,7 +94,11 @@ export function FileCard({
         >
           {copied ? '✓' : '📋'}
         </button>
-        <span class="font-mono text-sm text-base-content/60">{stat(file)}</span>
+        {!docMode(data) && (
+          <span class="font-mono text-sm text-base-content/60" data-stat="1">
+            {stat(file)}
+          </span>
+        )}
         {role && role !== 'read' && <span class={roleBadgeCls}>{ROLE_LABELS[role] || role}</span>}
         {note && (
           <span class="text-base-content/60">

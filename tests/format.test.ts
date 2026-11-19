@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import {
   buildReadingList,
   computeInitialOpen,
+  docMode,
   isDoc,
   label,
   messageLinks,
@@ -110,6 +111,13 @@ test('isDoc: срабатывает только в live.doc для непуст
   assert.equal(isDoc({old: null, new: 'README.MD', lines: []}, {live: {doc: true}}), false);
   assert.equal(isDoc({old: null, new: 'a.py', lines: ['x']}, {live: {doc: true}}), false);
   assert.equal(isDoc({old: null, new: 'README.md', lines: ['x']}, {live: null}), false);
+});
+
+test('docMode: вычитка включается только настройкой live.doc', () => {
+  assert.equal(docMode({live: {doc: true}}), true);
+  assert.equal(docMode({live: {doc: []}}), true);
+  assert.equal(docMode({live: {doc: null}}), false);
+  assert.equal(docMode({live: null}), false);
 });
 
 test('movedTitle: берёт адрес парного блока и падает на общий текст вне пар', () => {

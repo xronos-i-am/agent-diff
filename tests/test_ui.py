@@ -879,6 +879,41 @@ class PageUiTest(unittest.TestCase):
         # Вычитка markdown на docs/guide.md: слева [data-doc-row], выделение слева маппится на new: строки
         doc_sel = '[data-file-card][data-path="docs/guide.md"]'
         page.wait_for_selector(f"{doc_sel} [data-doc-row] [data-doc-cell]")
+        # Вид «вычитка» помечен на контейнере страницы, и украшения диффа в нём сняты: нет зелёного фона
+        # и границ добавленных строк, знака «+», старых номеров и заголовков ханков
+        self.assertEqual(page.locator("#layout[data-doc-view]").count(), 1)
+        styles = page.evaluate(
+            """(sel) => {
+            const card = document.querySelector(sel);
+            const oldPane = card.querySelector('[data-diff-pane="old"]');
+            const newPane = card.querySelector('[data-diff-pane="new"]');
+            const oldNum = getComputedStyle(oldPane.querySelector('.d2h-code-side-linenumber'));
+            const ins = getComputedStyle(newPane.querySelector('td.d2h-ins'));
+            const prefix = getComputedStyle(newPane.querySelector('.d2h-code-line-prefix'));
+            const hunk = newPane.querySelector('tbody tr:has(> td.d2h-info)');
+            const newNum = getComputedStyle(newPane.querySelector('.d2h-code-side-linenumber'));
+            return {
+                oldNum: oldNum.display,
+                newNum: newNum.display,
+                insBg: ins.backgroundColor,
+                insBorder: ins.borderColor,
+                prefix: prefix.display,
+                hunk: hunk ? getComputedStyle(hunk).display : 'absent',
+            };
+        }""",
+            doc_sel,
+        )
+        self.assertEqual(styles["oldNum"], "none")
+        self.assertNotEqual(styles["newNum"], "none")
+        self.assertEqual(styles["insBg"], "rgba(0, 0, 0, 0)")
+        self.assertEqual(styles["insBorder"], "rgba(0, 0, 0, 0)")
+        self.assertEqual(styles["prefix"], "none")
+        self.assertEqual(styles["hunk"], "none")
+        # Ни шапка файла, ни итог страницы не показывают статистику правок и метку «новый»:
+        # в вычитке сравнивать не с чем у любого файла, не только markdown
+        self.assertEqual(page.locator(f"{doc_sel} summary [data-stat]").count(), 0)
+        self.assertEqual(page.locator('[data-file-card][data-path="src/extra.py"] summary [data-stat]').count(), 0)
+        self.assertNotRegex(page.locator("#app > h1 + div").text_content(), r"\+\d+ −\d+")
         page.evaluate(
             """(sel) => {
             const cell = document.querySelector(sel + ' [data-doc-row] [data-doc-cell]');

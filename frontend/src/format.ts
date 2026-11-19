@@ -77,9 +77,12 @@ export function where(p: {
   return `${p.path} ${p.side}${p.start === null || p.start === undefined ? '' : `:${p.start}${p.end !== p.start ? `–${p.end}` : ''}`}`;
 }
 
+// Вычитка: страница показывает документы целиком, а не правки
+export const docMode = (d: Pick<PageData, 'live'>): boolean => d.live?.doc != null;
+
 // Вычитка: файл markdown, а не правка
 export const isDoc = (f: AnalysisFile, d: Pick<PageData, 'live'>): boolean =>
-  d.live?.doc != null && /\.(md|markdown)$/i.test(f.new || '') && (f.lines?.length ?? 0) > 0;
+  docMode(d) && /\.(md|markdown)$/i.test(f.new || '') && (f.lines?.length ?? 0) > 0;
 
 export const pairSide = (p: MovePair, side: Side): [string, number, number] =>
   side === 'old' ? [p.from, p.from_start, p.from_end] : [p.to, p.to_start, p.to_end];

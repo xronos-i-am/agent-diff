@@ -7,6 +7,7 @@ import {alignRows, fileCardIndex, flash, hljs, jumpToMoveRows, queueFindCopies, 
 import {
   buildReadingList,
   computeInitialOpen,
+  docMode,
   fileOpenKey,
   type PanelTab,
   pairSide,
@@ -1091,6 +1092,7 @@ export function App({initialData, categories}: AppProps) {
   const panelGroups = talk.listing(readingOrder);
 
   const total = data.files.reduce<[number, number]>((s, f) => [s[0] + (f.add ?? 0), s[1] + (f.del ?? 0)], [0, 0]);
+  const docPage = docMode(data);
   const placed = new Set(data.ann.groups.flatMap(g => (g.files || []).map(x => x.file)));
   const unplaced = data.files
     .map((_f, i) => i)
@@ -1148,7 +1150,7 @@ export function App({initialData, categories}: AppProps) {
         onFeedback={handleFeedback}
         onOpenThinking={handleOpenThinking}
       />
-      <div id="layout" class="flex items-start">
+      <div id="layout" class="flex items-start" data-doc-view={docPage ? '1' : undefined}>
         <Panel
           open={panelOpen}
           tab={panelTab}
@@ -1177,7 +1179,8 @@ export function App({initialData, categories}: AppProps) {
           <h1 class="text-[23px] font-bold mb-1">{data.title}</h1>
           <div class="text-base-content/60">
             {data.repo} · {data.range || `${data.old.slice(0, 10)}..${data.head.slice(0, 10)}`} · файлов{' '}
-            {data.files.length}, +{total[0]} −{total[1]}
+            {data.files.length}
+            {!docPage && `, +${total[0]} −${total[1]}`}
             {!view && (
               <>
                 {' '}

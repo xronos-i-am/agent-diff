@@ -188,6 +188,26 @@ td.__ad-expand button:hover {
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
+/* Вычитка: строки файла — не правки, а исходник целиком. Зелёного фона и границ добавленных строк, знака «+»,
+   старых номеров и заголовков ханков нет: слева markdown, справа исходник с новыми номерами */
+[data-doc-view] .d2h-ins {
+  background: transparent;
+  border-color: transparent;
+}
+[data-doc-view] .d2h-code-line-prefix {
+  display: none;
+}
+[data-doc-view] [data-diff-pane="old"] td.d2h-code-side-linenumber {
+  display: none;
+}
+[data-doc-view] [data-diff-pane="old"] .d2h-code-side-emptyplaceholder,
+[data-doc-view] [data-diff-pane="old"] .d2h-emptyplaceholder {
+  background: transparent;
+}
+[data-doc-view] tbody tr:has(> td.d2h-info) {
+  display: none;
+}
+
 /* Markdown комментариев, ответов и вычитки поверх сброса Tailwind Preflight */
 .__ad-md {
   overflow-wrap: anywhere;

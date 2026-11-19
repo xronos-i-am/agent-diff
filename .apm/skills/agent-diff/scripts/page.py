@@ -17,6 +17,8 @@ from analysis import file_key
 from patch import side_lines, trim
 
 PAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "assets", "page.html")
+# Карта CDN собирается из frontend/ и встаёт в шаблон: импорты — в import map, стили — в <link>
+CDN_MAP = os.path.join(os.path.dirname(PAGE), "importmap.json")
 # Код страницы собирается из frontend/ и встаёт в шаблон вместо заглушки
 EMBEDDED = {
     name: os.path.join(os.path.dirname(PAGE), file)
@@ -271,12 +273,29 @@ def page_data(path):
     return data, warnings
 
 
+def cdn_parts():
+    """Импорты для import map и теги стилей: обе части берутся из одной карты CDN."""
+    with open(CDN_MAP) as f:
+        cdn = json.load(f)
+    styles = "".join(
+        '<link rel="stylesheet" href="{}"{}>'.format(
+            html.escape(item["href"]),
+            f' media="{html.escape(item["media"])}"' if item.get("media") else "",
+        )
+        for item in cdn.get("styles", [])
+    )
+    return {
+        "IMPORT_MAP": json.dumps({"imports": cdn["imports"]}, ensure_ascii=False),
+        "CDN_STYLES": styles,
+    }
+
+
 def build_page(path):
     data, warnings = page_data(path)
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     with open(PAGE) as f:
         template = f.read()
-    parts = {"TITLE": html.escape(data["title"]), "DATA": payload}
+    parts = {"TITLE": html.escape(data["title"]), "DATA": payload, **cdn_parts()}
     for name, file in EMBEDDED.items():
         with open(file) as f:
             parts[name] = f.read()

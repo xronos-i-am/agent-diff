@@ -1,8 +1,6 @@
-/* Вход стилей страницы: Tailwind CSS v4 + DaisyUI v5, встроенные стили diff2html/highlight.js и предметный CSS диффа. */
+/* Вход стилей страницы: Tailwind CSS v4 + DaisyUI v5 и предметный CSS диффа. Стили diff2html и темы
+   highlight.js грузятся с CDN отдельными <link> — их версия одна с картой CDN. */
 @import "tailwindcss";
-@import "highlight.js/styles/github.min.css" screen and (prefers-color-scheme: light);
-@import "highlight.js/styles/github-dark.min.css" screen and (prefers-color-scheme: dark);
-@import "diff2html/bundles/css/diff2html.min.css";
 @import "./diff.css";
 @plugin "daisyui" {
   themes:

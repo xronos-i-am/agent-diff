@@ -25,10 +25,11 @@ setup:
 	$(KIT)/bump-kit.sh
 	lefthook install
 
-# Детерминированная сборка page.js и page.css из frontend/ в ассеты скилла
+# Детерминированная сборка page.js, page.css и карты CDN из frontend/ в ассеты скилла
 build-assets:
-	@command -v pnpm >/dev/null || { echo "make build-assets: нет pnpm — поставьте его: make setup" >&2; exit 1; }
-	pnpm --dir frontend exec esbuild src/page.ts --bundle --format=iife --target=es2022 --minify --outfile="$(ASSETS_OUT)/page.js"
+	@for t in node pnpm; do command -v $$t >/dev/null || { echo "make build-assets: нет $$t — поставьте его: make setup" >&2; exit 1; }; done
+	node frontend/scripts/importmap.mjs "$(ASSETS_OUT)/importmap.json"
+	pnpm --dir frontend exec esbuild src/page.ts --bundle --format=esm --packages=external --target=es2022 --minify --outfile="$(ASSETS_OUT)/page.js"
 	pnpm --dir frontend exec tailwindcss -i src/page.css -o "$(ASSETS_OUT)/page.css" --minify
 
 # Тесты лежат вне .apm/skills, поэтому в установленный скилл не попадают
@@ -36,7 +37,7 @@ test:
 	@for t in node pnpm uv; do command -v $$t >/dev/null || { echo "make test: нет $$t — поставьте его: make setup" >&2; exit 1; }; done
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	$(MAKE) --no-print-directory build-assets ASSETS_OUT="$$tmp" >/dev/null; \
-	for f in page.js page.css; do \
+	for f in page.js page.css importmap.json; do \
 		cmp -s "$$tmp/$$f" ".apm/skills/agent-diff/assets/$$f" || { \
 			echo "make test: .apm/skills/agent-diff/assets/$$f устарел — пересоберите: make build-assets" >&2; \
 			exit 1; \

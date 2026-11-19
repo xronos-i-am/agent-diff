@@ -5,7 +5,11 @@
 <!-- Перевод отключён и в самой странице: без Chrome её открывает браузер по умолчанию -->
 <meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Адрес страницы несёт токен сервера: внешние библиотеки не должны его получать -->
+<meta name="referrer" content="no-referrer">
 <title>__TITLE__</title>
+__CDN_STYLES__
+<script type="importmap">__IMPORT_MAP__</script>
 <style>
 __PAGE_CSS__
 </style>
@@ -13,7 +17,7 @@ __PAGE_CSS__
 <body>
 <div id="root"></div>
 <script id="data" type="application/json">__DATA__</script>
-<script>
+<script type="module">
 __PAGE_JS__
 </script>
 </body>

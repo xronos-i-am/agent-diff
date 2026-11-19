@@ -10,12 +10,12 @@ pre-commit:
       stage_fixed: true
       run: ruff check --fix --force-exclude {staged_files} && ruff format --force-exclude {staged_files}
     - name: biome
-      glob: ["*.{ts,tsx,css}", "frontend/*.json"]
+      glob: ["*.{ts,tsx,css,mjs}", "frontend/*.json"]
       stage_fixed: true
       run: biome check --write --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
     - name: tsc
       glob: ["*.ts", "*.tsx", "frontend/tsconfig.json"]
       run: pnpm --dir frontend exec tsc --noEmit
     - name: build-assets
-      glob: ["frontend/src/**", "frontend/package.json", "frontend/pnpm-lock.yaml"]
-      run: make build-assets && git add .apm/skills/agent-diff/assets/page.js .apm/skills/agent-diff/assets/page.css
+      glob: ["frontend/src/**", "frontend/scripts/**", "frontend/package.json", "frontend/pnpm-lock.yaml"]
+      run: make build-assets && git add .apm/skills/agent-diff/assets/page.js .apm/skills/agent-diff/assets/page.css .apm/skills/agent-diff/assets/importmap.json

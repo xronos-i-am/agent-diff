@@ -4,7 +4,14 @@
   "$schema": "https://biomejs.dev/schemas/2.6.6/schema.json",
   "files": {
     // !!.worktrees — не обходить вложенные worktree (/task), иначе biome check . падает на их biome.jsonc
-    "includes": ["frontend/src/**", "frontend/types/**", "frontend/*.json", "tests/*.ts", "!!.worktrees"]
+    "includes": [
+      "frontend/src/**",
+      "frontend/scripts/**",
+      "frontend/types/**",
+      "frontend/*.json",
+      "tests/*.ts",
+      "!!.worktrees"
+    ]
   },
   "css": {
     "parser": {

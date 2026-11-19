@@ -1,7 +1,7 @@
 // Изолированная DOM-логика вокруг diff2html: отрисовка диффа, вычитка, перенесённые строки, расширение контекста и треды.
 import {ColorSchemeType} from 'diff2html/lib-esm/types.js';
-import {Diff2HtmlUI} from 'diff2html/lib-esm/ui/js/diff2html-ui-slim.js';
-import {hljs as slimHljs} from 'diff2html/lib-esm/ui/js/highlight.js-slim.js';
+import {Diff2HtmlUI} from 'diff2html/lib-esm/ui/js/diff2html-ui-base.js';
+import hljsCommon from 'highlight.js/lib/common';
 import {h, render} from 'preact';
 import {
   buildThreadSlices,
@@ -17,7 +17,7 @@ import {markup} from './markupInstance.ts';
 import type {Thread} from './talk.ts';
 import type {AnalysisFile, MovePair, PageData, Side} from './types.ts';
 
-export const hljs = slimHljs as unknown as HljsLike;
+export const hljs = hljsCommon as unknown as HljsLike;
 
 export const fileCardIndex = (el: HTMLElement): number => +(el.dataset.fileIndex || '0');
 
@@ -349,16 +349,21 @@ export function drawDiff(
     return [];
   }
   file.view = file.view || file.patch;
-  const ui = new Diff2HtmlUI(el, file.view.replaceAll('\r', '␍'), {
-    outputFormat: 'side-by-side',
-    drawFileList: false,
-    matching: 'lines',
-    diffStyle: 'word',
-    highlight: true,
-    colorScheme: ColorSchemeType.AUTO,
-    fileContentToggle: false,
-    stickyFileHeaders: false,
-  });
+  const ui = new Diff2HtmlUI(
+    el,
+    file.view.replaceAll('\r', '␍'),
+    {
+      outputFormat: 'side-by-side',
+      drawFileList: false,
+      matching: 'lines',
+      diffStyle: 'word',
+      highlight: true,
+      colorScheme: ColorSchemeType.AUTO,
+      fileContentToggle: false,
+      stickyFileHeaders: false,
+    },
+    hljsCommon,
+  );
   ui.draw();
   ui.highlightCode();
   tagDiffStructure(el);

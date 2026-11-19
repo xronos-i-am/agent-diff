@@ -66,11 +66,22 @@ class BuildPage(unittest.TestCase):
         self.assertIn("<title>__DATA__ и __PAGE_JS__</title>", html)
         self.assertEqual(html.count(asset("page.js")), 1)
 
-    def test_no_external_cdn_tags(self):
-        """Собранная страница и шаблон автономны: внешних <script src> и <link> нет."""
+    def test_import_map_covers_page_imports(self):
+        """Карта CDN покрывает каждый внешний импорт страницы: новая библиотека без записи падает здесь."""
+        with open(os.path.join(SKILL, "assets", "page.js")) as f:
+            js = f.read()
+        with open(os.path.join(SKILL, "assets", "importmap.json")) as f:
+            imports = json.load(f)["imports"]
+        specifiers = set(re.findall(r'from"([^"]+)"', js))
+        self.assertTrue(specifiers)
+        self.assertEqual(specifiers - set(imports), set())
+
+    def test_page_embeds_cdn_map_and_styles(self):
+        """Внешние импорты страницы идут через карту CDN, а стили — отдельными <link> с no-referrer."""
         html = self.build("")
-        head = html.split("</head>", 1)[0]
-        self.assertIsNone(re.search(r"<(?:script|link)\b[^>]*(?:src|href)\s*=\s*[\"']?https?://", head, re.IGNORECASE))
+        self.assertIn('<meta name="referrer" content="no-referrer">', html)
+        self.assertIn('<script type="importmap">', html)
+        self.assertIn('rel="stylesheet" href="https://cdn.jsdelivr.net/', html)
 
 
 class Categories(unittest.TestCase):

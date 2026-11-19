@@ -43,7 +43,7 @@ export interface ToolbarProps {
 const TOOLBAR_BTN_CLS = 'btn btn-sm text-base';
 const FEEDBACK_TITLE = 'Претензия или пожелание о работе скилла agent-diff';
 
-// Значок GitHub рисуется в самой странице: внешних картинок и CDN у неё нет
+// Значок GitHub рисуется в самой странице: внешних картинок у неё нет
 function GitHubIcon() {
   return (
     <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" class="inline-block">
@@ -152,7 +152,7 @@ export function Toolbar({
             type="button"
             class={TOOLBAR_BTN_CLS}
             data-a="save-html"
-            title="Сохранить страницу в HTML-файл для чтения"
+            title="Сохранить страницу в HTML-файл для чтения с сетью"
             onClick={onSaveHtml}
           >
             💾 Сохранить HTML

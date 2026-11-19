@@ -133,6 +133,10 @@ const submitHotkey = {
   pressed: (e: KeyboardEvent) => e.key === 'Enter' && (e.ctrlKey || e.metaKey),
 };
 
+// Приглушённая отправка: на яркой primary подсказка хоткея не читалась, а base-content держит контраст в обеих темах
+const SEND_BTN_CLS =
+  'btn btn-sm btn-soft btn-primary text-base-content hover:bg-primary/20 disabled:text-base-content/20 text-base';
+
 export interface AskPopoverProps {
   buttonVisible: boolean;
   askOpen: boolean;
@@ -231,7 +235,7 @@ export function AskPopover({
         <div class="flex gap-2 items-center mt-1.5">
           <button
             type="button"
-            class="btn btn-sm btn-primary text-base"
+            class={SEND_BTN_CLS}
             data-a="send"
             aria-keyshortcuts="Control+Enter Meta+Enter"
             disabled={Boolean(agentOff)}

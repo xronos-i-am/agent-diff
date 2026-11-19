@@ -1,6 +1,6 @@
 // Боковая панель навигации: вкладки «Треды», «Порядок чтения» и «Дерево».
 import {useLayoutEffect, useRef} from 'preact/hooks';
-import {label, lineLabel, messageLinks, type PanelTab, plural, TAB_LABELS, threadRef} from '../format.ts';
+import {label, messageLinks, type PanelTab, plural, TAB_LABELS, threadRef} from '../format.ts';
 import type {ListingGroup, Thread} from '../talk.ts';
 import * as fileToc from '../toc.ts';
 import type {AnalysisFile, CategoryKey, PageData} from '../types.ts';
@@ -94,7 +94,7 @@ function PanelThreadItem({
   ]
     .filter(Boolean)
     .join(' · ');
-  const whereText = (withPath && thread.path !== null ? thread.path : '') + lineLabel(thread);
+  const pathText = withPath && thread.path !== null ? thread.path : '';
   const refText = threadRef(thread);
   const {links, hidden} = messageLinks(thread);
 
@@ -112,7 +112,7 @@ function PanelThreadItem({
       >
         <span class="flex gap-1.5 items-baseline">
           <span>{thread.author === 'agent' ? '🤖' : '👤'}</span>
-          {whereText && <span class="flex-none font-mono text-base-content/60">{whereText}</span>}
+          {pathText && <span class="flex-none font-mono text-base-content/60">{pathText}</span>}
           <span class="flex-1 min-w-0 truncate">{thread.text}</span>
           {refText && (
             <span data-thread-num="1" class="flex-none font-mono text-[13px] font-medium text-base-content/80">

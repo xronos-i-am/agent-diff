@@ -174,6 +174,10 @@ class PageUiTest(unittest.TestCase):
             self.assertIn("a:summary", nums)
             self.assertIn("g:main", nums)
             self.assertIn("a:c1", nums)
+            # Номер строк выделения в панели лишний: у треда остаются иконка автора, текст и номер треда
+            comment_item = page.locator("#panel [data-panel-item][data-key]", has_text="Комментарий агента")
+            self.assertEqual(comment_item.count(), 1)
+            self.assertEqual(comment_item.text_content(), "🤖Комментарий агентаa:c1")
             self.assertEqual(page.locator('#panel h4:has-text("Группы")').count(), 1)
             page.click('#panel [data-tab="order"]')
             self.assertGreater(page.locator("#panel [data-target]").count(), 0)
@@ -309,9 +313,10 @@ class PageUiTest(unittest.TestCase):
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(url, wait_until="load")
             page.wait_for_selector("#root [data-file-card][data-drawn]")
-            # Страница прокручена: прыжок к новому треду видно по возврату к «Общим»
+            # Страница прокручена донизу: фидбек не должен вернуть её к «Общим»
             page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
             self.assertGreater(page.evaluate("() => window.scrollY"), 0)
+            before = page.evaluate("() => window.scrollY")
 
             button = page.locator('#barhost [data-a="feedback"]')
             self.assertEqual(button.count(), 1)
@@ -325,9 +330,9 @@ class PageUiTest(unittest.TestCase):
             branch = page.locator('#general [data-sent-file]:has-text("кнопка не работает")')
             branch.wait_for()
             page.wait_for_selector("#panel:not([hidden])")
-            page.wait_for_function(
-                "() => Math.abs(document.getElementById('general').getBoundingClientRect().top) < 150"
-            )
+            # Фидбек не уводит страницу к «Общим»: человек остаётся там, где читал
+            page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+            self.assertEqual(page.evaluate("() => window.scrollY"), before)
             current = page.locator("#panel [data-panel-item]", has_text="кнопка не работает")
             self.assertIn("bg-[var(--sent)]", current.get_attribute("class"))
             # У треда человека номер — номер его корневого сообщения, как в блоках ◆ agent-diff #N

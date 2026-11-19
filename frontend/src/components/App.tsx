@@ -761,19 +761,11 @@ export function App({initialData, categories}: AppProps) {
     });
   }, []);
 
-  // Новый тред фидбека в «Общих»: панель открывается на нём, а страница прыгает к его месту
+  // Новый тред фидбека в «Общих»: панель открывается на нём, а страница остаётся там, где человек читал
   const openGeneralThread = useCallback((key: number) => {
     setPanelTab('talk');
     setPanelOpen(true);
     setLastOpened(key);
-    // Тред появляется в разметке после перерисовки: таймер ждёт его, а requestAnimationFrame мог обогнать
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        const box = document.querySelector(`#general [data-sent-file="${key}"]`);
-        document.getElementById('general')?.scrollIntoView({block: 'start'});
-        if (box) flash(box);
-      }),
-    );
   }, []);
 
   // Черновик фидбека уходит и без слушающего агента: сообщение ждёт в очереди, а человек получает ссылку

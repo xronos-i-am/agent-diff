@@ -66,13 +66,6 @@ export function messageLinks(t: Pick<Thread, 'resolved' | 'items'>): {links: Mes
   return {links: all.slice(-MAX_MESSAGE_LINKS), hidden: Math.max(all.length - MAX_MESSAGE_LINKS, 0)};
 }
 
-// :12, :30–34, −:12 для стороны old, «шапка» у файла без строки; у общего треда места нет
-export function lineLabel(t: Pick<Thread, 'path' | 'side' | 'start' | 'end'>): string {
-  if (t.path === null) return '';
-  if (t.start === null || t.start === undefined) return 'шапка';
-  return `${t.side === 'old' ? '−' : ''}:${t.start}${t.end !== null && t.end !== undefined && t.end !== t.start ? `–${t.end}` : ''}`;
-}
-
 // У фрагмента удалённого файла строк нет: остаются путь и сторона
 export function where(p: {
   path: string | null;

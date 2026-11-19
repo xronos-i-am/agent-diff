@@ -6,7 +6,6 @@ import {
   computeInitialOpen,
   isDoc,
   label,
-  lineLabel,
   messageLinks,
   movedTitle,
   plural,
@@ -51,12 +50,7 @@ test('plural: склоняет слово «сообщение»', () => {
   assert.equal(plural(24), 'сообщения');
 });
 
-test('lineLabel и where: форматируют адресацию комментария', () => {
-  assert.equal(lineLabel({path: null, side: null, start: null, end: null}), '');
-  assert.equal(lineLabel({path: 'a.py', side: 'new', start: null, end: null}), 'шапка');
-  assert.equal(lineLabel({path: 'a.py', side: 'new', start: 10, end: 10}), ':10');
-  assert.equal(lineLabel({path: 'a.py', side: 'old', start: 3, end: 5}), '−:3–5');
-
+test('where: форматирует адресацию комментария', () => {
   assert.equal(where({path: null}), 'без строки');
   assert.equal(where({path: 'a.py', side: 'old'}), 'a.py old');
   assert.equal(where({path: 'a.py', side: 'new', start: 4, end: 7}), 'a.py new:4–7');

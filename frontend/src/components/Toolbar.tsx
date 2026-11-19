@@ -83,6 +83,7 @@ export function Toolbar({
   const thinkingParts: string[] = [];
   if (thinkingIds.length) thinkingParts.push(`думает над ${thinkingIds.map(id => `#${id}`).join(', ')}`);
   if (reask && reask.state === 'ok') thinkingParts.push('разбирает заново');
+  const showThinking = !view && agentOff === null && thinkingParts.length > 0;
 
   return (
     <div id="barhost" class="sticky top-0 z-20">
@@ -166,38 +167,42 @@ export function Toolbar({
         <span id="agent-state" class="text-error font-semibold text-sm" hidden={!agentOff}>
           {agentOff || ''}
         </span>
-        {!view && (
-          <span
-            id="thinking"
-            class="ml-auto text-primary font-semibold text-sm inline-flex items-center gap-1.5"
-            hidden={agentOff !== null || !thinkingParts.length}
-          >
-            <span class="loading loading-spinner loading-xs" /> Агент {thinkingParts.join(' и ')}
-          </span>
+        {(Boolean(feedback) || !view) && (
+          <div class="ml-auto flex items-center gap-2 flex-wrap justify-end" hidden={!showThinking && !feedback}>
+            {!view && (
+              <span
+                id="thinking"
+                class="text-primary font-semibold text-sm inline-flex items-center gap-1.5"
+                hidden={!showThinking}
+              >
+                <span class="loading loading-spinner loading-xs" /> Агент {thinkingParts.join(' и ')}
+              </span>
+            )}
+            {feedback &&
+              (view ? (
+                <a
+                  class={`${TOOLBAR_BTN_CLS} gap-1.5`}
+                  data-a="feedback"
+                  href={feedback}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={FEEDBACK_TITLE}
+                >
+                  <GitHubIcon /> Фидбек
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  class={`${TOOLBAR_BTN_CLS} gap-1.5`}
+                  data-a="feedback"
+                  title={FEEDBACK_TITLE}
+                  onClick={e => onFeedback(e.currentTarget)}
+                >
+                  <GitHubIcon /> Фидбек
+                </button>
+              ))}
+          </div>
         )}
-        {feedback &&
-          (view ? (
-            <a
-              class={`${TOOLBAR_BTN_CLS} gap-1.5`}
-              data-a="feedback"
-              href={feedback}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={FEEDBACK_TITLE}
-            >
-              <GitHubIcon /> Фидбек
-            </a>
-          ) : (
-            <button
-              type="button"
-              class={`${TOOLBAR_BTN_CLS} gap-1.5`}
-              data-a="feedback"
-              title={FEEDBACK_TITLE}
-              onClick={e => onFeedback(e.currentTarget)}
-            >
-              <GitHubIcon /> Фидбек
-            </button>
-          ))}
       </div>
     </div>
   );

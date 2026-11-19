@@ -10,7 +10,8 @@ export interface ToastItem {
   onClick?: () => void;
 }
 
-const ALERT_CLS = 'alert bg-base-200 border border-base-content/20 shadow-lg text-sm py-2 px-3 max-w-[min(420px,90vw)]';
+const ALERT_CLS =
+  'alert bg-[var(--cmt)] border border-[var(--cmt-edge)] shadow-lg text-sm py-2 px-3 max-w-[min(420px,90vw)]';
 
 export function Toast({items}: {items: ToastItem[]}) {
   const listRef = useRef<HTMLDivElement>(null);

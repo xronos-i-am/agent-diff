@@ -1034,14 +1034,26 @@ export function App({initialData, categories}: AppProps) {
     [talk, threadScope, handleOpenDiscussion],
   );
 
-  // В решённом треде сообщения свёрнуты: ответа агента в разметке нет, и тред раскрывается перед переходом
-  const openUnreadMessage = useCallback(
-    (item: UnreadMessage) => {
-      if (talk.thread(item.thread)?.resolved) void changeStatus(item.thread, 'open');
-      handleOpenMessage(item.thread, item.index);
+  // Переход к сообщению: в решённом треде сообщения свёрнуты, поэтому тред сначала раскрывается
+  const openMessage = useCallback(
+    (threadKey: number, index: number) => {
+      if (talk.thread(threadKey)?.resolved) void changeStatus(threadKey, 'open');
+      handleOpenMessage(threadKey, index);
     },
     [talk, changeStatus, handleOpenMessage],
   );
+
+  // Номер сообщения в строке «Агент думает над #N» ведёт к нему так же, как ссылка из панели: тред и место
+  // среди items ищет Переписка
+  const handleOpenThinking = useCallback(
+    (message: number) => {
+      const at = talk.messagePlace(message);
+      if (at) openMessage(at.thread, at.index);
+    },
+    [talk, openMessage],
+  );
+
+  const openUnreadMessage = useCallback((item: UnreadMessage) => openMessage(item.thread, item.index), [openMessage]);
 
   // Счётчик тулбара: первый непрочитанный, повторный клик — следующий. Порядок — порядок прихода сообщений
   const handleNextUnread = useCallback(() => {
@@ -1134,6 +1146,7 @@ export function App({initialData, categories}: AppProps) {
         onReanalyze={() => void handleReanalyze()}
         onSaveHtml={() => void handleSaveHtml()}
         onFeedback={handleFeedback}
+        onOpenThinking={handleOpenThinking}
       />
       <div id="layout" class="flex items-start">
         <Panel

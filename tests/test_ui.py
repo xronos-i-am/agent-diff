@@ -520,6 +520,92 @@ class PageUiTest(unittest.TestCase):
             page.close()
             self.assertEqual(errors, [])
 
+    def test_thinking_toolbar_numbers_lead_to_messages(self):
+        # Сообщения дошли до агента, ответа ещё нет: тулбар называет их номерами, и каждый номер — ссылка
+        with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:
+            f.writelines(
+                json.dumps(message, ensure_ascii=False) + "\n"
+                for message in (
+                    {"id": 1, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "первый вопрос"},
+                    {"id": 5, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "второй", "thread": 1},
+                )
+            )
+        with self.serve() as url:
+            page = self._browser.new_page(viewport={"width": 1280, "height": 800})
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 5}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+
+            thinking = page.locator("#thinking")
+            thinking.wait_for()
+            self.assertIn("думает над", thinking.text_content())
+            links = thinking.locator("[data-thinking-id]")
+            self.assertEqual([text.strip() for text in links.all_text_contents()], ["#1", "#5"])
+
+            # Ссылка ведёт к месту сообщения в треде, а не к номеру: у #5 место 2 (sent, wait, sent)
+            # Страница в тесте короткая, поэтому удлиняем её: иначе прокрутить сообщение к верху некуда
+            page.evaluate(
+                "() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.body.append(pad); }"
+            )
+            links.nth(1).click()
+            target = page.locator('[data-message-index="2"]').first
+            target.wait_for()
+            page.wait_for_function(
+                "(el) => el.hasAttribute('data-jump') && el.getBoundingClientRect().top < 120",
+                arg=target.element_handle(),
+            )
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_thinking_toolbar_link_reopens_resolved_thread(self):
+        # Тред решён, а ответа агента на сообщение ещё нет: сообщения в нём свёрнуты, и ссылка сначала раскрывает тред
+        with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:
+            f.writelines(
+                json.dumps(message, ensure_ascii=False) + "\n"
+                for message in (
+                    {"id": 1, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "первый вопрос"},
+                    {"id": 5, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "второй", "thread": 1},
+                )
+            )
+        with open(os.path.join(self.review, "resolved.json"), "w") as f:
+            json.dump({"h:1": "resolved"}, f)
+        with self.serve() as url:
+            page = self._browser.new_page(viewport={"width": 1280, "height": 800})
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 5}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+
+            thinking = page.locator("#thinking")
+            thinking.wait_for()
+            thread = page.locator("[data-sent-file]").filter(has_text="✓ решено")
+            self.assertGreaterEqual(thread.count(), 1)
+            page.evaluate(
+                "() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.body.append(pad); }"
+            )
+            thinking.locator("[data-thinking-id]", has_text="#5").click()
+            target = page.locator('[data-message-index="2"]').first
+            target.wait_for()
+            page.wait_for_function(
+                "(el) => el.hasAttribute('data-jump') && el.getBoundingClientRect().top < 120",
+                arg=target.element_handle(),
+            )
+            page.close()
+            self.assertEqual(errors, [])
+
     def test_unread_agent_reply_toast_counter_and_panel(self):
         # Вопрос человека уже на странице; ответ агента приходит при открытой странице, когда тред вне кадра
         with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:

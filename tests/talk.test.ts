@@ -118,6 +118,9 @@ test('тред и ответ агента раньше номера сообще
 
   assert.equal(talk.sent(root.key, {id: 1, delivered: true}), root.rootKey);
   assert.deepEqual(talk.thinking(), []);
+  // Номер сообщения в тулбаре ведёт к его месту в треде
+  assert.deepEqual(talk.messagePlace(1), {thread: root.rootKey, index: 0});
+  assert.equal(talk.messagePlace(99), null);
   assert.equal(talk.thread(root.rootKey)?.canReply, true);
   assert.deepEqual(talk.thread(root.rootKey)?.items, [
     {type: 'sent', state: 'ok', id: 1, text: 'первый', err: undefined},

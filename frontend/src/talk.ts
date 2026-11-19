@@ -139,6 +139,8 @@ export interface TalkApi {
   listing(order: number[]): ListingGroup[];
   counts(): {total: number; waiting: number};
   thinking(): number[];
+  // Где стоит сообщение человека по его номеру: тред и место среди items, по ним ведёт ссылка из тулбара
+  messagePlace(message: number): {thread: number; index: number} | null;
   // Тексты агента, пришедшие при открытой странице и ещё не попавшие началом в кадр
   unread(): UnreadMessage[];
   // Сообщение попало в кадр: с него снимается отметка непрочитанного
@@ -242,17 +244,22 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   const noteUnread = (slot: string) => {
     if (!unreadSlots.includes(slot)) unreadSlots.push(slot);
   };
-  // Где сейчас стоит сообщение: тред и место среди items, по ним страница ведёт экран
-  const slotAt = (slot: string): {thread: number; index: number; text: string} | null => {
+  // Где сейчас стоит сообщение: тред и место среди items, по ним страница ведёт экран. Ищется одним обходом
+  // по предикату: им пользуются ответ агента по слоту и сообщение человека по номеру
+  const findItem = (match: (item: ThreadItem) => boolean): {thread: number; index: number; item: ThreadItem} | null => {
     for (const disc of discs) {
       const t = thread(disc.key);
       if (!t) continue;
-      const index = t.items.findIndex(item => item.type === 'agent' && item.slot === slot);
+      const index = t.items.findIndex(match);
       if (index < 0) continue;
-      const item = t.items[index];
-      if (item.type === 'agent') return {thread: disc.key, index, text: item.text};
+      return {thread: disc.key, index, item: t.items[index]};
     }
     return null;
+  };
+  const slotAt = (slot: string): {thread: number; index: number; text: string} | null => {
+    const found = findItem(item => item.type === 'agent' && item.slot === slot);
+    if (found?.item.type !== 'agent') return null;
+    return {thread: found.thread, index: found.index, text: found.item.text};
   };
 
   function thread(key: number): Thread | null {
@@ -559,6 +566,10 @@ export function createTalk(initial?: TalkInitial): TalkApi {
           entry.message !== undefined && entry.state === 'ok' && !answers[entry.message],
       )
       .map(entry => entry.message);
+  const messagePlace = (message: number): {thread: number; index: number} | null => {
+    const found = findItem(item => item.type === 'sent' && item.id === message);
+    return found ? {thread: found.thread, index: found.index} : null;
+  };
   const hasLate = () => discs.some(disc => disc.entries.some(entry => entry.state === 'late'));
   const cursor = () => cur;
 
@@ -669,6 +680,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     listing,
     counts,
     thinking,
+    messagePlace,
     unread,
     markRead,
     hasLate,

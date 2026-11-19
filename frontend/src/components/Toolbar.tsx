@@ -1,4 +1,5 @@
 // Верхняя закреплённая панель управления: счётчик тредов, массовое сворачивание, повторный анализ и экспорт.
+import {Fragment} from 'preact';
 import {useEffect, useRef} from 'preact/hooks';
 import type {ReplyState} from '../types.ts';
 import {StatusEntry} from './ThreadView.tsx';
@@ -35,6 +36,8 @@ export interface ToolbarProps {
   onReanalyze: () => void;
   onSaveHtml: () => void;
   onFeedback: (anchorEl: HTMLElement) => void;
+  // Клик по номеру в строке «Агент думает над #N» ведёт к сообщению, как ссылка из панели тредов
+  onOpenThinking: (message: number) => void;
 }
 
 const TOOLBAR_BTN_CLS = 'btn btn-sm text-base';
@@ -67,6 +70,7 @@ export function Toolbar({
   onReanalyze,
   onSaveHtml,
   onFeedback,
+  onOpenThinking,
 }: ToolbarProps) {
   const barRef = useRef<HTMLDivElement>(null);
 
@@ -80,10 +84,9 @@ export function Toolbar({
     return () => ro.disconnect();
   }, []);
 
-  const thinkingParts: string[] = [];
-  if (thinkingIds.length) thinkingParts.push(`думает над ${thinkingIds.map(id => `#${id}`).join(', ')}`);
-  if (reask && reask.state === 'ok') thinkingParts.push('разбирает заново');
-  const showThinking = !view && agentOff === null && thinkingParts.length > 0;
+  const reasking = Boolean(reask && reask.state === 'ok');
+  const hasThinking = thinkingIds.length > 0;
+  const showThinking = !view && agentOff === null && (hasThinking || reasking);
 
   return (
     <div id="barhost" class="sticky top-0 z-20">
@@ -175,7 +178,28 @@ export function Toolbar({
                 class="text-primary font-semibold text-sm inline-flex items-center gap-1.5"
                 hidden={!showThinking}
               >
-                <span class="loading loading-spinner loading-xs" /> Агент {thinkingParts.join(' и ')}
+                <span class="loading loading-spinner loading-xs" /> Агент{' '}
+                {hasThinking && (
+                  <>
+                    думает над{' '}
+                    {thinkingIds.map((id, at) => (
+                      <Fragment key={id}>
+                        {at > 0 ? ', ' : null}
+                        <button
+                          type="button"
+                          class="link font-mono border-0 bg-transparent p-0"
+                          data-thinking-id={id}
+                          title={`перейти к сообщению #${id}`}
+                          onClick={() => onOpenThinking(id)}
+                        >
+                          #{id}
+                        </button>
+                      </Fragment>
+                    ))}
+                  </>
+                )}
+                {hasThinking && reasking ? ' и ' : null}
+                {reasking ? 'разбирает заново' : null}
               </span>
             )}
             {feedback &&

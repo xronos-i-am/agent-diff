@@ -135,7 +135,7 @@ const submitHotkey = {
 
 // Отправка в мягкой primary-заливке: голубой текст держит цвет кнопки, а в тёмной теме светлеет ради контраста
 const SEND_BTN_CLS =
-  'btn btn-sm btn-soft btn-primary bg-primary/20 text-primary dark:text-[color-mix(in_oklab,var(--color-primary)_60%,white)] hover:bg-primary/30 disabled:bg-base-content/10 disabled:text-base-content/20 text-base';
+  'btn btn-sm btn-soft btn-primary bg-primary/20 text-primary dark:text-[color-mix(in_oklab,var(--color-primary)_60%,white)] hover:bg-primary/30 hover:shadow-none disabled:bg-base-content/10 disabled:text-base-content/20 text-base';
 
 export interface AskPopoverProps {
   buttonVisible: boolean;

@@ -221,8 +221,14 @@ td.__ad-expand button:hover {
 [data-doc-view] .d2h-code-line-prefix {
   display: none;
 }
+/* Номера старой стороны не нужны, но и `display: none` их не убирает: при `table-layout: fixed` столбец остаётся
+   в сетке и забирает половину панели, а markdown ютится во второй половине. Поэтому столбец остаётся, но нулевой */
 [data-doc-view] [data-diff-pane="old"] td.d2h-code-side-linenumber {
-  display: none;
+  display: table-cell;
+  width: 0;
+  padding: 0;
+  border-width: 0;
+  overflow: hidden;
 }
 [data-doc-view] [data-diff-pane="old"] .d2h-code-side-emptyplaceholder,
 [data-doc-view] [data-diff-pane="old"] .d2h-emptyplaceholder {

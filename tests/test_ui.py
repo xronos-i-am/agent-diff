@@ -597,19 +597,27 @@ class PageUiTest(unittest.TestCase):
             const prefix = getComputedStyle(newPane.querySelector('.d2h-code-line-prefix'));
             const hunk = newPane.querySelector('tbody tr:has(> td.d2h-info)');
             const newNum = getComputedStyle(newPane.querySelector('.d2h-code-side-linenumber'));
+            const docCell = card.querySelector('[data-doc-cell]');
             return {
                 oldNum: oldNum.display,
+                oldNumWidth: oldNum.width,
                 newNum: newNum.display,
                 insBg: ins.backgroundColor,
                 insBorder: ins.borderColor,
                 prefix: prefix.display,
                 hunk: hunk ? getComputedStyle(hunk).display : 'absent',
+                cellWidth: docCell.getBoundingClientRect().width,
+                paneWidth: oldPane.getBoundingClientRect().width,
             };
         }""",
             doc_sel,
         )
-        self.assertEqual(styles["oldNum"], "none")
+        # Номера старой стороны скрыты нулевой шириной, а не display: none: при table-layout: fixed столбец
+        # с display: none остаётся в сетке и забирает половину панели, а markdown ютится в её второй половине
+        self.assertEqual(styles["oldNum"], "table-cell")
+        self.assertLess(float(styles["oldNumWidth"].removesuffix("px")), 1)
         self.assertNotEqual(styles["newNum"], "none")
+        self.assertGreater(styles["cellWidth"], styles["paneWidth"] * 0.9)
         self.assertEqual(styles["insBg"], "rgba(0, 0, 0, 0)")
         self.assertEqual(styles["insBorder"], "rgba(0, 0, 0, 0)")
         self.assertEqual(styles["prefix"], "none")

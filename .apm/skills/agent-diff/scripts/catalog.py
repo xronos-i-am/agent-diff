@@ -32,7 +32,21 @@ _LOG = "server.log"
 _SERVER_LOCK = "server.lock"
 _SERVER_STOP = "server.stop"
 
-_MESSAGE_FIELDS = ("kind", "path", "side", "start", "end", "code", "text", "thread", "snapshot", "client_id")
+_MESSAGE_FIELDS = (
+    "kind",
+    "path",
+    "side",
+    "start",
+    "end",
+    "start_col",
+    "end_col",
+    "code",
+    "fragment",
+    "text",
+    "thread",
+    "snapshot",
+    "client_id",
+)
 _ROLES = ("read", "same", "differs")
 _SIDES = ("old", "new")
 
@@ -371,6 +385,10 @@ class Journal:
             mid = self.next_id
             origin = "human_reply" if thread is not None else "human_question"
             fields = {k: message.get(k) for k in _MESSAGE_FIELDS if message.get(k) is not None}
+            # Ответ в треде своего фрагмента не имеет: он берёт якорь и выделение корневого сообщения
+            if thread is not None:
+                for key in ("start_col", "end_col", "fragment"):
+                    fields.pop(key, None)
             ev = {"type": "message", "id": mid, "author": "human", "origin": origin, **fields}
             self._commit([ev])
             return {k: v for k, v in ev.items() if k != "type"}

@@ -84,6 +84,32 @@ class Discussions(unittest.TestCase):
             ],
         )
 
+    def test_human_fragment_keeps_char_range_and_text(self):
+        self.j.add_human_message(
+            {
+                "path": "a.py",
+                "side": "new",
+                "start": 2,
+                "end": 2,
+                "start_col": 2,
+                "end_col": 3,
+                "code": "B",
+                "fragment": "B",
+                "text": "почему?",
+            }
+        )
+        found = self.discussions()
+        self.assertEqual([found[0]["start_col"], found[0]["end_col"], found[0]["fragment"]], [2, 3, "B"])
+
+    def test_reply_has_no_fragment_of_its_own(self):
+        fragment = {"path": "a.py", "side": "new", "start": 2, "end": 2, "start_col": 2, "end_col": 3, "fragment": "B"}
+        self.j.add_human_message({**fragment, "text": "почему?"})
+        self.j.add_human_message({**fragment, "text": "а тесты?", "thread": 1})
+        reply = catalog.load_journal(self.dir).messages[2]
+        self.assertNotIn("fragment", reply)
+        self.assertNotIn("start_col", reply)
+        self.assertNotIn("end_col", reply)
+
     def test_status_comes_from_resolved_json_by_numeric_id(self):
         self.j.apply_annotate(
             [{"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "о B"}], self.files, "h"

@@ -142,6 +142,63 @@ class PageUiTest(unittest.TestCase):
             proc.wait()
             proc.stdout.close()
 
+    def test_fragment_selection_across_lines(self):
+        with self.serve() as url:
+            page = self._context.new_page()
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 0}'
+                ),
+            )
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            app_sel = '[data-file-card][data-path="src/app.py"]'
+            page.evaluate(
+                """(sel) => {
+                const pane = document.querySelectorAll(sel + ' [data-diff-pane]')[1];
+                const rows = [...pane.querySelectorAll('[data-diff-row]')];
+                const row = (n) => rows.find((r) => (r.querySelector('.d2h-code-side-linenumber')?.textContent || '').trim() === n);
+                const at = (root, index) => {
+                    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+                    let n;
+                    while ((n = w.nextNode())) {
+                        if (index <= n.textContent.length) return [n, index];
+                        index -= n.textContent.length;
+                    }
+                    return [root, root.childNodes.length];
+                };
+                const range = document.createRange();
+                const [sn, so] = at(row('1').querySelector('.d2h-code-line-ctn'), 4);
+                const [en, eo] = at(row('2').querySelector('.d2h-code-line-ctn'), 10);
+                range.setStart(sn, so);
+                range.setEnd(en, eo);
+                const s = window.getSelection();
+                s.removeAllRanges();
+                s.addRange(range);
+                row('2').dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+            }""",
+                app_sel,
+            )
+            page.wait_for_selector("#ask-btn", state="visible")
+            page.click("#ask-btn")
+            page.wait_for_selector("#ask", state="visible")
+            # Конец на второй строке: выделенный текст — хвост первой строки и начало второй
+            self.assertEqual(page.locator("#ask pre").text_content(), "f():\n    return")
+            page.fill("#ask [data-ask-input]", "Две строки")
+            page.click('#ask [data-a="send"]')
+            page.wait_for_selector(f'{app_sel} [data-cmt-row][data-cmt-kind="sent"]:has-text("Две строки")')
+            self.assertEqual(
+                page.locator(f"{app_sel} [data-cmt-row]:not([data-ghost]) [data-fragment-quote]").first.text_content(),
+                "f():\n    return",
+            )
+            msg = next(m for m in catalog.Journal(self.review).messages.values() if m.get("text") == "Две строки")
+            self.assertEqual(
+                (msg["start"], msg["end"], msg["start_col"], msg["end_col"], msg["fragment"]),
+                (1, 2, 5, 10, "f():\n    return"),
+            )
+            page.close()
+
     def test_preact_ui_interactions_floating_and_export(self):
         with self.serve() as url:
             page = self._context.new_page()
@@ -209,13 +266,25 @@ class PageUiTest(unittest.TestCase):
             page.click('#barhost [data-a="open"]')
             self.assertTrue(page.eval_on_selector(app_sel, "el => el.hasAttribute('data-open')"))
 
-            # Выделение строки и позиционирование #ask-btn и #ask
+            # Выделение части строки: «return» из «    return 200» — в форму и тред идёт только фрагмент
             page.evaluate(
                 """(sel) => {
-                const tr = document.querySelectorAll(sel + ' [data-diff-pane]')[1].querySelectorAll('[data-diff-row]')[1];
+                const rows = [...document.querySelectorAll(sel + ' [data-diff-pane]')[1].querySelectorAll('[data-diff-row]')];
+                const tr = rows.find((r) => (r.querySelector('.d2h-code-side-linenumber')?.textContent || '').trim() === '2');
                 const ctn = tr.querySelector('.d2h-code-line-ctn');
+                const at = (index) => {
+                    const w = document.createTreeWalker(ctn, NodeFilter.SHOW_TEXT);
+                    let n;
+                    while ((n = w.nextNode())) {
+                        if (index <= n.textContent.length) return [n, index];
+                        index -= n.textContent.length;
+                    }
+                    return [ctn, ctn.childNodes.length];
+                };
                 const range = document.createRange();
-                range.selectNodeContents(ctn);
+                const [sn, so] = at(4), [en, eo] = at(10);
+                range.setStart(sn, so);
+                range.setEnd(en, eo);
                 const s = window.getSelection();
                 s.removeAllRanges();
                 s.addRange(range);
@@ -226,6 +295,7 @@ class PageUiTest(unittest.TestCase):
             page.wait_for_selector("#ask-btn", state="visible")
             page.click("#ask-btn")
             page.wait_for_selector("#ask", state="visible")
+            self.assertEqual(page.locator("#ask pre").inner_text(), "return")
             ask_box = page.locator("#ask").bounding_box()
             self.assertIsNotNone(ask_box)
             self.assertGreaterEqual(ask_box["x"], 0)
@@ -237,6 +307,12 @@ class PageUiTest(unittest.TestCase):
             page.fill("#ask [data-ask-input]", "Вопрос по строке")
             page.click('#ask [data-a="send"]')
             page.wait_for_selector(f'{app_sel} [data-cmt-row][data-cmt-kind="sent"]:has-text("Вопрос по строке")')
+            self.assertEqual(
+                page.locator(f"{app_sel} [data-cmt-row]:not([data-ghost]) [data-fragment-quote]").first.inner_text(),
+                "return",
+            )
+            msg = next(m for m in catalog.Journal(self.review).messages.values() if m.get("text") == "Вопрос по строке")
+            self.assertEqual((msg["start_col"], msg["end_col"], msg["fragment"]), (5, 10, "return"))
             # Отправка комментария панель не открывает: человек остаётся на странице
             self.assertTrue(page.locator("#panel").is_hidden())
             # У сообщения человека #4 номер тоже показывается ссылкой

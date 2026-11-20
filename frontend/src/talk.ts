@@ -16,7 +16,20 @@ export interface Selection {
   start: number | null | undefined;
   end: number | null | undefined;
   code: string | undefined;
+  // Границы выделения в строках code: номер первого символа в первой строке и последнего — в последней
+  // (1-based, конец включительно)
+  start_col?: number | null;
+  end_col?: number | null;
+  // Выделенный текст: в треде и агенту вместо целых строк
+  fragment?: string;
 }
+
+// Выделенный текст внутри строк code: начало — в первой строке, конец — в последней, конец включительный
+export const fragmentOf = (code: string, startCol: number, endCol: number): string => {
+  const lines = code.split('\n');
+  if (lines.length === 1) return lines[0].slice(startCol - 1, endCol);
+  return [lines[0].slice(startCol - 1), ...lines.slice(1, -1), lines[lines.length - 1].slice(0, endCol)].join('\n');
+};
 
 export interface SelectInput {
   file?: number;
@@ -25,6 +38,9 @@ export interface SelectInput {
   start?: number | null;
   end?: number | null;
   code?: string;
+  start_col?: number | null;
+  end_col?: number | null;
+  fragment?: string;
 }
 
 export interface SelectedSpan extends Selection {
@@ -37,6 +53,9 @@ export interface SendInput {
   start?: number | null;
   end?: number | null;
   code?: string;
+  start_col?: number | null;
+  end_col?: number | null;
+  fragment?: string;
   text: string;
   thread?: number | null;
   // Вид обращения: «feedback» — претензия или пожелание владельцу скилла, а не замечание к диффу
@@ -85,6 +104,9 @@ export interface Thread {
   start: number | null | undefined;
   end: number | null | undefined;
   code: string | undefined;
+  start_col?: number | null;
+  end_col?: number | null;
+  fragment?: string;
   lost: boolean;
   line: number | null | undefined;
   canReply: boolean;
@@ -177,6 +199,9 @@ interface InternalDiscussion {
   end: number | null;
   lost: boolean;
   code: string | undefined;
+  start_col: number | null;
+  end_col: number | null;
+  fragment: string | undefined;
   status: DiscussionStatus;
   entries: InternalEntry[];
 }
@@ -184,13 +209,17 @@ interface InternalDiscussion {
 export const pathOf = (f: Pick<AnalysisFile, 'old' | 'new'>, side: Side | null | undefined): string =>
   (side === 'old' ? f.old || f.new : f.new || f.old) || '';
 
-// Выделение фрагмента: где он стоит и какой код захвачен; остальное (текст, тред, состояние) к выделению не относится
+// Выделение фрагмента: где он стоит, какой код захвачен и что именно выделено; остальное (текст, тред,
+// состояние) к выделению не относится
 export const selectionOf = (src: Partial<Selection>): Selection => ({
   path: src.path ?? null,
   side: src.side,
   start: src.start,
   end: src.end,
   code: src.code,
+  ...(src.start_col !== undefined && src.start_col !== null ? {start_col: src.start_col} : {}),
+  ...(src.end_col !== undefined && src.end_col !== null ? {end_col: src.end_col} : {}),
+  ...(src.fragment !== undefined ? {fragment: src.fragment} : {}),
 });
 
 // Состояния сообщения, при которых человек ждёт ответа: fail ответа не ждёт
@@ -337,6 +366,9 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         start: orNull(message.start),
         end: orNull(message.end),
         code: message.code,
+        start_col: orNull(message.start_col),
+        end_col: orNull(message.end_col),
+        fragment: message.fragment,
         status: 'open',
         lost: false,
         entries: [],
@@ -457,6 +489,9 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         end: null,
         lost: false,
         code: undefined,
+        start_col: null,
+        end_col: null,
+        fragment: undefined,
         status: 'open',
         entries: [],
       };
@@ -474,6 +509,9 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         lost: Boolean(anchor?.lost),
       });
       if (inc.code !== undefined) disc.code = inc.code;
+      if (inc.start_col !== undefined) disc.start_col = inc.start_col;
+      if (inc.end_col !== undefined) disc.end_col = inc.end_col;
+      if (inc.fragment !== undefined) disc.fragment = inc.fragment;
       if ((disc.status || 'open') !== (inc.status || 'open')) statusChanged.push(disc.key);
       disc.status = inc.status || 'open';
 
@@ -634,6 +672,9 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         replies,
       };
       if (disc.kind) item.kind = disc.kind;
+      if (disc.start_col !== null && disc.start_col !== undefined) item.start_col = disc.start_col;
+      if (disc.end_col !== null && disc.end_col !== undefined) item.end_col = disc.end_col;
+      if (disc.fragment !== undefined) item.fragment = disc.fragment;
       return item;
     });
   }

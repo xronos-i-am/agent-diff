@@ -16,6 +16,24 @@ export interface EntryStatusProps {
 const STATUS_MARK_CLS = 'inline-block w-4 text-center font-bold';
 const ICON_COL_CLS = 'inline-block w-6 text-center';
 const THREAD_BTN_CLS = 'btn btn-xs h-7 text-[15px]';
+// Сколько строк выделения видно в треде: длинный фрагмент не должен закрывать страницу
+const FRAGMENT_THREAD_LINES = 12;
+
+// Цитата выделенного фрагмента: видно место в строке, к которому написан комментарий
+function FragmentQuote({text}: {text: string}) {
+  const lines = text.split('\n');
+  const shown = lines.slice(0, FRAGMENT_THREAD_LINES);
+  return (
+    <div class="my-1" data-fragment-quote="1">
+      <pre class="m-0 px-1.5 py-1 font-mono text-xs leading-snug whitespace-pre-wrap break-all bg-base-200 border border-base-content/15 rounded-md">
+        {shown.join('\n')}
+      </pre>
+      {lines.length > shown.length && (
+        <div class="mt-0.5 text-xs text-base-content/60">… ещё строк: {lines.length - shown.length}</div>
+      )}
+    </div>
+  );
+}
 
 function MessageNumLink({id}: {id: number}) {
   return (
@@ -182,6 +200,7 @@ export function ThreadItemContent({
 
   return (
     <>
+      {slice.isFirst && thread.fragment ? <FragmentQuote text={thread.fragment} /> : null}
       {item.type === 'sent' ? (
         <StatusEntry
           state={item.state}

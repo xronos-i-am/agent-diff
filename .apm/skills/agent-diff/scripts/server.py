@@ -774,7 +774,13 @@ _AGENT_ORIGIN_LABELS = {
 def message_block(path, r, journal, wait=None):
     """Блок `◆ agent-diff #N` сообщения r для агента; journal — состояние журнала, для тредов;
     wait — --wait, с которым ждёт команда ответа."""
-    lines = (r.get("code") or "").split("\n")
+    # Выделенный фрагмент точнее строк: он и печатается, когда он есть
+    if r.get("fragment") is not None:
+        lines = r["fragment"].split("\n")
+    elif r.get("code") is not None:
+        lines = (r["code"] or "").split("\n")
+    else:
+        lines = None
     # Тред без якоря — без стороны и строк: слова None в заголовке нет
     where = "" if r.get("side") is None else str(r["side"])
     # У сообщения без строк — файл удалён между снимками — только сторона, как where на странице
@@ -815,7 +821,7 @@ def message_block(path, r, journal, wait=None):
     else:
         anchor = " ".join(x for x in (r.get("path"), where) if x)
         out_ = [f"◆ agent-diff #{r['id']}" + (f" · {anchor}" if anchor else "")]
-        if r.get("code") is not None:
+        if lines is not None:
             out_ += [f"  │ {line}" for line in lines[:MESSAGE_CODE_LINES]]
             if len(lines) > MESSAGE_CODE_LINES:
                 out_.append(f"  │ … ещё {len(lines) - MESSAGE_CODE_LINES} строк — #{r['id']} в {source}")
@@ -851,7 +857,7 @@ def message(path, r, journal, wait=None):
     kind = r.get("kind") or (discussions.FEEDBACK if discussions.feedback_root(r, journal.messages) else None)
     if kind is not None:
         item["kind"] = kind
-    for key in ("thread", "snapshot"):
+    for key in ("start_col", "end_col", "fragment", "thread", "snapshot"):
         if r.get(key) is not None:
             item[key] = r[key]
     if wants_reply(r):

@@ -47,9 +47,17 @@ function atTopInFrame(id: number): boolean {
   return startInFrame(el.getBoundingClientRect().top);
 }
 
-// Выделение для сообщения в существующем треде: код автора треда не шлётся — его контекст и так в треде
+// Выделение для сообщения в существующем треде: код автора треда не шлётся — его контекст и так в треде,
+// а своего фрагмента у ответа нет: он берёт выделение корня
 function threadPicked(talk: TalkApi, t: Thread): PickedSelection {
-  const picked: PickedSelection = {...talk.select(t), thread: t.id, rows: []};
+  const picked: PickedSelection = {
+    ...talk.select(t),
+    start_col: undefined,
+    end_col: undefined,
+    fragment: undefined,
+    thread: t.id,
+    rows: [],
+  };
   if (t.author === 'agent') {
     picked.code = undefined;
     picked.context = t.text;
@@ -470,7 +478,7 @@ export function App({initialData, categories}: AppProps) {
           buttonVisible: true,
           open: false,
           title: where(p),
-          code: p.context !== undefined ? p.context : p.code || '',
+          code: p.context !== undefined ? p.context : (p.fragment ?? p.code) || '',
           picked: p,
           reference: selectionReference(p),
           edit: null,

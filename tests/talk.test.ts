@@ -2,7 +2,7 @@
 // выход из диффа, переименование и гонка отправки со свежим снимком.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createTalk, pathOf, selectionOf} from '../frontend/src/talk.ts';
+import {createTalk, fragmentOf, pathOf, selectionOf} from '../frontend/src/talk.ts';
 import type {ServerDiscussion} from '../frontend/src/types.ts';
 
 const FILES = [
@@ -533,7 +533,7 @@ test('решённое не меняет счётчик и порядок спи
   );
 });
 
-test('selectionOf берёт только выделение: путь, сторону, диапазон и код', () => {
+test('selectionOf берёт только выделение: путь, сторону, диапазон, фрагмент и код', () => {
   assert.deepEqual(selectionOf({path: 'a.py', side: 'new', start: 1, end: 2, code: 'x'}), {
     path: 'a.py',
     side: 'new',
@@ -541,6 +541,16 @@ test('selectionOf берёт только выделение: путь, стор
     end: 2,
     code: 'x',
   });
+  assert.deepEqual(
+    selectionOf({path: 'a.py', side: 'new', start: 1, end: 1, code: 'x', start_col: 3, end_col: 4, fragment: 'y'}),
+    {path: 'a.py', side: 'new', start: 1, end: 1, code: 'x', start_col: 3, end_col: 4, fragment: 'y'},
+  );
+});
+
+test('fragmentOf: конец включительный, у многострочного границы на первой и последней строке', () => {
+  assert.equal(fragmentOf('    return 200', 5, 10), 'return');
+  assert.equal(fragmentOf('x', 1, 1), 'x');
+  assert.equal(fragmentOf('a = 1\nb = 2\nc = 3', 3, 2), '= 1\nb = 2\nc ');
 });
 
 test('select: из индекса файла и стороны выводит путь, из треда берёт готовый', () => {
@@ -576,6 +586,33 @@ test('send отдаёт payload для сервера: выделение, те�
     thread: null,
     client_id,
   });
+});
+
+test('фрагмент с колонками: payload, тред и снимок сохраняют границы и текст', () => {
+  const talk = createTalk({files: FILES});
+  const span = {
+    path: 'a.py',
+    side: 'new' as const,
+    start: 2,
+    end: 3,
+    code: 'x = 1\ny = 2',
+    start_col: 3,
+    end_col: 2,
+    fragment: '= 1\ny ',
+  };
+  const {payload, rootKey} = talk.send({...span, text: 'тут'});
+  assert.deepEqual(payload, {...span, text: 'тут', thread: null, client_id: payload.client_id});
+  const t = talk.thread(rootKey);
+  assert.ok(t);
+  assert.deepEqual([t.start_col, t.end_col, t.fragment], [3, 2, '= 1\ny ']);
+  const snap = JSON.parse(JSON.stringify(talk.snapshot()));
+  assert.deepEqual([snap[0].start_col, snap[0].end_col, snap[0].fragment], [3, 2, '= 1\ny ']);
+  const back = createTalk({files: FILES, delivered: 1, discussions: snap});
+  const [restored] = back.listing([0])[0].threads;
+  assert.deepEqual(
+    [restored.start, restored.end, restored.start_col, restored.end_col, restored.fragment],
+    [2, 3, 3, 2, '= 1\ny '],
+  );
 });
 
 test('вопрос агента: общий, ждёт ответа человека, числовой id', () => {

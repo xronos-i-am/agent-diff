@@ -11,7 +11,7 @@ import {
 import type {RefObject} from 'preact';
 import {useLayoutEffect, useRef} from 'preact/hooks';
 import {fileCardIndex, lineNum, rowCodeText} from '../diffDom.ts';
-import type {SelectedSpan, TalkApi} from '../talk.ts';
+import {fragmentOf, type SelectedSpan, type TalkApi} from '../talk.ts';
 import type {Side} from '../types.ts';
 
 export interface PickedSelection extends SelectedSpan {
@@ -22,12 +22,64 @@ export interface PickedSelection extends SelectedSpan {
   fallbackRect?: DOMRect;
 }
 
+// Смещение точки выделения от начала текста строки кода; null — точки в строке кода нет
+function pointOffset(tr: Element, node: Node, offset: number): number | null {
+  const ctn = tr.querySelector('.d2h-code-line-ctn');
+  if (!ctn) return null;
+  const length = (ctn.textContent || '').length;
+  if (!ctn.contains(node)) {
+    // Точка в номере строки или в поле +/−: до текста кода — его начало, после — конец
+    const pos = ctn.compareDocumentPosition(node);
+    if (pos & Node.DOCUMENT_POSITION_PRECEDING) return 0;
+    if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return length;
+    return null;
+  }
+  const r = document.createRange();
+  r.setStart(ctn, 0);
+  r.setEnd(node, offset);
+  return r.toString().length;
+}
+
+// Колонки и фрагмент для граничных строк выделения. Строка, где выделение началось в самом её конце или
+// кончилось в самом начале, ничего не захватывает и выпадает: её место занимает край соседней.
+function selectedFragment(
+  range: Range,
+  rows: HTMLTableRowElement[],
+): {rows: HTMLTableRowElement[]; start_col: number; end_col: number; fragment: string} | null {
+  let kept = [...rows];
+  let s = pointOffset(kept[0], range.startContainer, range.startOffset);
+  let e = pointOffset(kept[kept.length - 1], range.endContainer, range.endOffset);
+  if (s === null || e === null) return null;
+  if (e === 0 && kept.length > 1) {
+    kept = kept.slice(0, -1);
+    e = rowCodeText(kept[kept.length - 1]).length;
+  }
+  if (s === rowCodeText(kept[0]).length && kept.length > 1) {
+    kept = kept.slice(1);
+    s = 0;
+  }
+  const first = rowCodeText(kept[0]);
+  const last = rowCodeText(kept[kept.length - 1]);
+  const startCol = s + 1;
+  const endCol = e;
+  if (startCol < 1 || startCol > first.length) return null;
+  if (endCol > last.length || startCol > endCol) return null;
+  return {
+    rows: kept,
+    start_col: startCol,
+    end_col: endCol,
+    fragment: fragmentOf(kept.map(rowCodeText).join('\n'), startCol, endCol),
+  };
+}
+
 export function pickSelection(talk: TalkApi): PickedSelection | null {
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || !sel.anchorNode || !sel.focusNode) return null;
   const el = (n: Node) => (n.nodeType === 1 ? (n as Element) : n.parentElement);
-  const a = el(sel.anchorNode)?.closest('[data-diff-row]');
-  const b = el(sel.focusNode)?.closest('[data-diff-row]');
+  const range = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : undefined;
+  // Начало и конец Range идут в порядке документа, даже когда выделение тянули назад
+  const a = el(range ? range.startContainer : sel.anchorNode)?.closest('[data-diff-row]');
+  const b = el(range ? range.endContainer : sel.focusNode)?.closest('[data-diff-row]');
   const pane = a?.closest('[data-diff-pane]');
   if (!pane || !a || !b || b.closest('[data-diff-pane]') !== pane) return null;
   const block = pane.closest('[data-file-card]') as HTMLElement | null;
@@ -36,10 +88,10 @@ export function pickSelection(talk: TalkApi): PickedSelection | null {
   const sideIdx = panes.indexOf(pane);
   const all = [...pane.querySelectorAll('[data-diff-row]')] as HTMLTableRowElement[];
   const [i1, i2] = [all.indexOf(a as HTMLTableRowElement), all.indexOf(b as HTMLTableRowElement)].sort((x, y) => x - y);
-  const range = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : undefined;
   const fallbackRect = range?.getBoundingClientRect();
 
-  // Выделение в рендере вычитки — это строки исходника тех блоков, которых оно коснулось
+  // Выделение в рендере вычитки — это строки исходника тех блоков, которых оно коснулось. Колонок нет:
+  // символы markdown-рендера не соответствуют строке исходника
   if (sideIdx === 0 && block.querySelector('[data-doc-row]')) {
     const hit = all.slice(i1, i2 + 1).filter(tr => tr.dataset.from);
     if (!hit.length) return null;
@@ -67,17 +119,22 @@ export function pickSelection(talk: TalkApi): PickedSelection | null {
 
   const rows = all.slice(i1, i2 + 1).filter(tr => lineNum(tr) !== null);
   if (!rows.length) return null;
+  // Границы по символам есть, только когда граница выделения пришлась на строку кода: служебная строка
+  // (ханк, пустое место) их не даёт, и фрагмент остаётся строками целиком
+  const picked = range && a === rows[0] && b === rows[rows.length - 1] ? selectedFragment(range, rows) : null;
+  const kept = picked?.rows ?? rows;
   const file = fileCardIndex(block);
   const side: Side = sideIdx === 0 ? 'old' : 'new';
   return {
     ...talk.select({
       file,
       side,
-      start: lineNum(rows[0]),
-      end: lineNum(rows[rows.length - 1]),
-      code: rows.map(rowCodeText).join('\n'),
+      start: lineNum(kept[0]),
+      end: lineNum(kept[kept.length - 1]),
+      code: kept.map(rowCodeText).join('\n'),
+      ...(picked ? {start_col: picked.start_col, end_col: picked.end_col, fragment: picked.fragment} : {}),
     }),
-    rows,
+    rows: kept,
     range,
     fallbackRect,
   };

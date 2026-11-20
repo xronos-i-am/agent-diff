@@ -85,10 +85,10 @@ class LiveTest(unittest.TestCase):
             )
         j.apply_annotate(ops, m["files"], m.get("head"))
 
-    def message(self, snapshot, path, start, end):
+    def message(self, snapshot, path, start, end, **extra):
         j = catalog.Journal(self.dir)
         j.add_human_message(
-            {"path": path, "side": "new", "start": start, "end": end, "text": "?", "snapshot": snapshot}
+            {"path": path, "side": "new", "start": start, "end": end, "text": "?", "snapshot": snapshot, **extra}
         )
 
     def lines(self, text):
@@ -189,6 +189,17 @@ class LiveTest(unittest.TestCase):
         # В journal.jsonl сообщение остаётся на своём снимке: агент читает код этого снимка
         with open(os.path.join(self.dir, "journal.jsonl")) as f:
             self.assertEqual(json.loads(f.readline())["start"], 3)
+
+    def test_message_fragment_follows_current_snapshot(self):
+        self.write("a.py", self.lines("line1 FIX line3"))
+        self.message(self.prepare()["head"], "a.py", 3, 3, start_col=2, end_col=3, code="FIX", fragment="IX")
+        self.write("a.py", self.lines("NEW line1 FIX line3"))
+        live.refresh(self.dir)
+        d = page_data(self.dir)["discussions"][0]
+        self.assertEqual(
+            (d["anchor"]["start"], d["start_col"], d["end_col"], d["fragment"], d["code"]),
+            (4, 2, 3, "IX", "FIX"),
+        )
 
     def test_message_follows_renamed_file(self):
         body = "".join(f"line{n}\n" for n in range(1, 11))

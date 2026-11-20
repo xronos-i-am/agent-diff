@@ -97,7 +97,7 @@ def collect(journal, ann_groups, resolved=None, carried=None):
             "origin": origin,
             "anchor": _anchor(n.get("path"), n.get("side"), n.get("start"), n.get("end"), n.get("lost", False)),
             "text": msg.get("text", ""),
-            **_extra(n, "code", "client_id"),
+            **_extra(n, "start_col", "end_col", "code", "fragment", "client_id"),
             "replies": format_replies(mid),
             "status": resolved.get(mid, "open"),
         }

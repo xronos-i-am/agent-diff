@@ -283,6 +283,21 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(payload["next_cmd"], f"{TOOL} --next {self.dir}")
         self.assertEqual(self.post("alive", {"tab": "t1"}), {"listening": True, "delivered": 1})
 
+    def test_fragment_replaces_code_in_block_and_comes_in_json(self):
+        nxt = self.next_()
+        self.post("message", {**self.MESSAGE, "start_col": 5, "end_col": 9, "fragment": "= 1"})
+        out, _ = nxt.communicate(timeout=5)
+        self.assertEqual(nxt.returncode, 0)
+        payload = json.loads(out)
+        self.assertEqual(
+            payload["display"].split("\n")[:3],
+            ["◆ agent-diff #1 · a.py new:3", "  │ = 1", "  комментарий: зачем?"],
+        )
+        self.assertEqual(
+            {k: payload["messages"][0][k] for k in ("start_col", "end_col", "fragment", "code")},
+            {"start_col": 5, "end_col": 9, "fragment": "= 1", "code": "x = 1"},
+        )
+
     def test_queued_messages_come_in_one_batch(self):
         self.queue(self.MESSAGE, {**self.MESSAGE, "start": 7, "end": 9, "text": "а тут?"})
         payload = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])

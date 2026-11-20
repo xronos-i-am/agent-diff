@@ -90,6 +90,12 @@ export interface ServerDiscussion {
   group?: number;
   anchor?: Anchor;
   code?: string;
+  // Границы выделения в строках code: номер первого символа в первой строке и последнего — в последней
+  // (1-based, конец включительно)
+  start_col?: number | null;
+  end_col?: number | null;
+  // Выделенный текст фрагмента: в треде и агенту вместо целых строк
+  fragment?: string;
   text?: string;
   client_id?: string;
   state?: ReplyState;

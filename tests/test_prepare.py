@@ -457,7 +457,7 @@ class ReviewMode(RepoCase):
 class DefaultPrepareDir(RepoCase):
     """Каталог --prepare без DIR: каждый новый разбор изолируется, а переданный DIR переиспользуется."""
 
-    STATE_FILES = ("feedback.jsonl", "replies.jsonl", "resolved.json")
+    STATE_FILES = ("journal.jsonl", "resolved.json")
 
     def setUp(self):
         super().setUp()

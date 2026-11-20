@@ -186,7 +186,6 @@ class PageUiTest(unittest.TestCase):
             page.wait_for_selector("#panel:not([hidden])")
             self.assertGreater(page.locator("#panel [data-panel-item]").count(), 0)
             self.assertEqual(page.get_attribute('#panel [data-tab="talk"]', "title"), "Треды")
-            self.assertEqual(page.locator("#panel [data-thread-num]").count(), 0)
             comment_item = page.locator("#panel [data-panel-item][data-key]", has_text="Комментарий агента")
             self.assertEqual(comment_item.count(), 1)
             self.assertEqual(comment_item.text_content(), "🤖Комментарий агента")
@@ -339,7 +338,7 @@ class PageUiTest(unittest.TestCase):
             current = page.locator("#panel [data-panel-item]", has_text="кнопка не работает")
             self.assertEqual(current.count(), 1)
             self.assertEqual(branch.locator('[data-msg-num="4"]').text_content(), "#4")
-            self.assertEqual(current.locator("[data-thread-num]").count(), 0)
+            self.assertNotIn("#4", current.text_content())
             # «Создать issue» — только у ответа агента: до черновика публиковать нечего
             self.assertEqual(
                 page.locator('#general [data-sent-file] [data-a="to-issue"]').count(),

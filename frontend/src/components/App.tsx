@@ -1015,8 +1015,8 @@ export function App({initialData, categories}: AppProps) {
     [talk, threadScope],
   );
 
-  // Сообщение треда: строка диффа под якорем или блок сообщения в треде. Номер сообщения сквозной только внутри
-  // треда, поэтому ищем его вместе с ключом треда
+  // Сообщение треда: строка диффа под якорем или блок сообщения в треде. Место сообщения — позиция в треде,
+  // поэтому ищем его вместе с ключом треда
   const handleOpenMessage = useCallback(
     (threadKey: number, index: number) => {
       const t = talk.thread(threadKey);

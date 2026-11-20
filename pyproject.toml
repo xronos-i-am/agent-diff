@@ -15,9 +15,9 @@ requires-python = ">=3.9"
 [project.scripts]
 agent-diff = "agent_diff:main"
 
-# make bench: браузер для замера страницы; make test: jsonschema, с которым tests/test_schema.py сверяет свой валидатор
+# make bench: браузер для замера страницы
 [dependency-groups]
-dev = ["playwright>=1.49", "jsonschema>=4"]
+dev = ["playwright>=1.49"]
 
 # Версия одна — в apm.yml: её поднимает make release
 [tool.hatch.version]
@@ -46,6 +46,6 @@ line-length = 120
 extend-include = [".apm/skills/agent-diff/scripts/agent-diff"]
 
 [tool.ruff.lint]
-# Набор по умолчанию. Не та форма annotations.json и map.json — ValueError: по нему вызывающие
+# Набор по умолчанию. Не та форма map.json и journal.jsonl — ValueError: по нему вызывающие
 # отличают битые данные от сбоя
 ignore = ["TRY004"]

@@ -17,6 +17,7 @@ SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent
 sys.path.insert(0, SCRIPTS)
 # Паузы опроса сервера — ожидание без проверки: в тестах их нет, и подпроцессы наследуют переменную
 os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
+import catalog
 import live
 import rules
 from page import page_data
@@ -67,31 +68,40 @@ class LiveTest(unittest.TestCase):
         with open(os.path.join(self.dir, "map.json")) as f:
             return json.load(f)
 
-    def annotate(self, comments):
-        with open(os.path.join(self.dir, "annotations.json"), "w") as f:
-            json.dump(
+    def annotate(self, comments, files=None):
+        m = catalog.read_analysis(self.dir)
+        j = catalog.Journal(self.dir)
+        paths = files or [f["new"] or f["old"] for f in m["files"] if f.get("category") == "read"]
+        ops = [{"op": "groups", "groups": [{"title": "g", "files": [{"path": p, "role": "read"} for p in paths]}]}]
+        for c in comments:
+            ops.append(
                 {
-                    "summary": "",
-                    "groups": [{"title": "g", "files": [{"path": "a.py", "role": "read"}]}],
-                    "comments": comments,
-                },
-                f,
+                    "op": "comment",
+                    "path": c["path"],
+                    "side": c.get("side", "new"),
+                    "line": c["line"],
+                    "text": c["text"],
+                }
             )
+        j.apply_annotate(ops, m["files"], m.get("head"))
+
+    def message(self, snapshot, path, start, end):
+        j = catalog.Journal(self.dir)
+        j.add_human_message(
+            {"path": path, "side": "new", "start": start, "end": end, "text": "?", "snapshot": snapshot}
+        )
 
     def lines(self, text):
         return "".join(f"{t}\n" for t in text.split())
 
     def test_head_commit_review_keeps_its_base_when_edits_come(self):
-        # Без незакоммиченного разобран последний коммит: правка после разбора встаёт поверх него,
-        # а не заменяет коммит — база остаётся его родителем
         self.write("a.py", self.lines("line1 FIX line2 line3 line4 line5 line6 line7 line8 line9 line10"))
         sh("git", "commit", "-qam", "b", cwd=self.repo)
         analyzed = self.prepare()
         self.assertTrue(analyzed["range"].startswith("коммит "))
         self.write("a.py", self.lines("line1 FIX EDIT line2 line3 line4 line5 line6 line7 line8 line9 line10"))
         self.assertTrue(live.refresh(self.dir))
-        data, warnings = page_data(self.dir)
-        self.assertEqual(warnings, [])
+        data = page_data(self.dir)
         self.assertEqual(data["range"], analyzed["range"])
         self.assertEqual(data["old"], analyzed["old"])
         self.assertIn("+FIX", data["files"][0]["patch"])
@@ -107,14 +117,16 @@ class LiveTest(unittest.TestCase):
         self.write("a.py", self.lines("line1 NEW1 NEW2 line2 line3 line4 FIX2 line6 line7 line8 line9 line10"))
         self.assertTrue(live.refresh(self.dir))
         self.assertFalse(live.refresh(self.dir))
-        data, warnings = page_data(self.dir)
-        self.assertEqual(warnings, [])
+        data = page_data(self.dir)
         self.assertNotEqual(data["head"], analyzed)
         self.assertEqual(data["analyzed"], analyzed)
         (f,) = data["files"]
         self.assertIn("+FIX2", f["patch"])
         self.assertEqual(f["fresh"], [2, 3, 7])
-        self.assertEqual([(c["file"], c["side"], c["line"]) for c in data["ann"]["comments"]], [(0, "new", 7)])
+        self.assertEqual(
+            [(d["anchor"]["path"], d["anchor"]["side"], d["anchor"]["start"]) for d in data["discussions"]],
+            [("a.py", "new", 7)],
+        )
 
     def test_live_file_is_written_with_fresh_lines_and_keys(self):
         self.write("a.py", self.lines("line1 FIX"))
@@ -128,21 +140,19 @@ class LiveTest(unittest.TestCase):
         self.assertNotEqual(file["key"], analyzed["files"][0]["key"])
 
     def test_page_names_rules_of_analysis_not_of_live_snapshot(self):
-        # Человеку страница показывает путь с домашним каталогом, заменённым на `~`
         sample = rules.display(os.path.realpath(rules.CHANGES.sample))
         self.write("a.py", self.lines("line1 FIX"))
         self.prepare()
         self.annotate([])
-        self.assertEqual(page_data(self.dir)[0]["rules"], sample)
+        self.assertEqual(page_data(self.dir)["rules"], sample)
 
-        # Правила, заведённые после разбора, действуют только со следующего
         self.write(rules.CHANGES.project, "- Миграции — первой группой.\n")
         self.assertTrue(live.refresh(self.dir))
-        self.assertEqual(page_data(self.dir)[0]["rules"], sample)
+        self.assertEqual(page_data(self.dir)["rules"], sample)
         self.prepare()
         self.annotate([])
         project = os.path.join(os.path.realpath(self.repo), rules.CHANGES.project)
-        self.assertEqual(page_data(self.dir)[0]["rules"], rules.display(project))
+        self.assertEqual(page_data(self.dir)["rules"], rules.display(project))
 
     def test_reverted_edit_brings_back_analyzed_snapshot(self):
         self.write("a.py", self.lines("line1 FIX"))
@@ -152,7 +162,7 @@ class LiveTest(unittest.TestCase):
         self.write("a.py", self.lines("line1 FIX"))
         self.assertTrue(live.refresh(self.dir))
         self.assertFalse(os.path.exists(os.path.join(self.dir, "live.json")))
-        data, _ = page_data(self.dir)
+        data = page_data(self.dir)
         self.assertEqual(data["head"], analyzed)
         self.assertEqual(data["files"][0]["fresh"], [])
 
@@ -162,7 +172,7 @@ class LiveTest(unittest.TestCase):
         self.annotate([])
         self.write("b.py", self.lines("b1 b2"))
         self.assertTrue(live.refresh(self.dir))
-        data, _ = page_data(self.dir)
+        data = page_data(self.dir)
         paths = [f["new"] for f in data["files"]]
         b = paths.index("b.py")
         self.assertEqual(data["files"][b]["fresh"], [1, 2])
@@ -174,28 +184,11 @@ class LiveTest(unittest.TestCase):
         self.message(self.prepare()["head"], "a.py", 3, 3)
         self.write("a.py", self.lines("NEW line1 FIX line3"))
         live.refresh(self.dir)
-        data, _ = page_data(self.dir)
-        self.assertEqual([(n["start"], n["end"]) for n in data["messages"]], [(4, 4)])
-        # В feedback.jsonl сообщение остаётся на своём снимке: агент читает код этого снимка
-        with open(os.path.join(self.dir, "feedback.jsonl")) as f:
+        data = page_data(self.dir)
+        self.assertEqual([(d["anchor"]["start"], d["anchor"]["end"]) for d in data["discussions"]], [(4, 4)])
+        # В journal.jsonl сообщение остаётся на своём снимке: агент читает код этого снимка
+        with open(os.path.join(self.dir, "journal.jsonl")) as f:
             self.assertEqual(json.loads(f.readline())["start"], 3)
-
-    def message(self, snapshot, path, start, end):
-        with open(os.path.join(self.dir, "feedback.jsonl"), "w") as f:
-            f.write(
-                json.dumps(
-                    {
-                        "id": 1,
-                        "path": path,
-                        "side": "new",
-                        "start": start,
-                        "end": end,
-                        "text": "?",
-                        "snapshot": snapshot,
-                    }
-                )
-                + "\n"
-            )
 
     def test_message_follows_renamed_file(self):
         body = "".join(f"line{n}\n" for n in range(1, 11))
@@ -204,16 +197,22 @@ class LiveTest(unittest.TestCase):
         os.remove(os.path.join(self.repo, "a.py"))
         self.write("b.py", "NEW1\nNEW2\n" + body + "FIX\n")
         live.refresh(self.dir)
-        data, _ = page_data(self.dir)
-        self.assertEqual([(n["path"], n["start"], n["end"]) for n in data["messages"]], [("b.py", 12, 12)])
+        data = page_data(self.dir)
+        self.assertEqual(
+            [(d["anchor"]["path"], d["anchor"]["start"], d["anchor"]["end"]) for d in data["discussions"]],
+            [("b.py", 12, 12)],
+        )
 
     def test_message_of_deleted_file_keeps_path_and_loses_lines(self):
         self.write("a.py", self.lines("line1 FIX"))
         self.message(self.prepare()["head"], "a.py", 2, 2)
         os.remove(os.path.join(self.repo, "a.py"))
         live.refresh(self.dir)
-        data, _ = page_data(self.dir)
-        self.assertEqual([(n["path"], n["start"], n["end"]) for n in data["messages"]], [("a.py", None, None)])
+        data = page_data(self.dir)
+        self.assertEqual(
+            [(d["anchor"]["path"], d["anchor"]["start"], d["anchor"]["end"]) for d in data["discussions"]],
+            [("a.py", None, None)],
+        )
         self.assertTrue(data["discussions"][0]["anchor"]["lost"])
 
     def test_message_of_missing_snapshot_stays_in_place(self):
@@ -222,32 +221,27 @@ class LiveTest(unittest.TestCase):
         self.message("0" * 40, "a.py", 3, 3)
         self.write("a.py", self.lines("NEW line1 FIX line3"))
         live.refresh(self.dir)
-        data, _ = page_data(self.dir)
-        self.assertEqual([(n["path"], n["start"], n["end"]) for n in data["messages"]], [("a.py", 3, 3)])
+        data = page_data(self.dir)
+        self.assertEqual(
+            [(d["anchor"]["path"], d["anchor"]["start"], d["anchor"]["end"]) for d in data["discussions"]],
+            [("a.py", 3, 3)],
+        )
 
     def test_comment_and_group_follow_renamed_new_file(self):
         body = "".join(f"new{n}\n" for n in range(1, 11))
         self.write("a.py", self.lines("line1 FIX"))
         self.write("n.py", body)
         self.prepare()
-        with open(os.path.join(self.dir, "annotations.json"), "w") as f:
-            json.dump(
-                {
-                    "summary": "",
-                    "groups": [
-                        {"title": "g", "files": [{"path": "a.py", "role": "read"}, {"path": "n.py", "role": "read"}]}
-                    ],
-                    "comments": [{"path": "n.py", "side": "new", "line": 4, "text": "о новом файле"}],
-                },
-                f,
-            )
+        self.annotate([{"path": "n.py", "side": "new", "line": 4, "text": "о новом файле"}], files=("a.py", "n.py"))
         os.remove(os.path.join(self.repo, "n.py"))
         self.write("m.py", "TOP\n" + body)
         self.assertTrue(live.refresh(self.dir))
-        data, warnings = page_data(self.dir)
-        self.assertEqual(warnings, [])
+        data = page_data(self.dir)
         m = [f["new"] for f in data["files"]].index("m.py")
-        self.assertEqual([(c["file"], c["line"]) for c in data["ann"]["comments"]], [(m, 5)])
+        self.assertEqual(
+            [(d["anchor"]["path"], d["anchor"]["start"]) for d in data["discussions"]],
+            [("m.py", 5)],
+        )
         self.assertEqual([g["title"] for g in data["ann"]["groups"]], ["g"])
         self.assertIn(m, [x["file"] for x in data["ann"]["groups"][0]["files"]])
 
@@ -257,14 +251,14 @@ class LiveTest(unittest.TestCase):
         self.annotate(
             [
                 {"path": "a.py", "side": "new", "line": 2, "text": "о FIX"},
-                {"id": "fix2", "path": "a.py", "side": "new", "line": 4, "text": "о FIX2"},
+                {"path": "a.py", "side": "new", "line": 4, "text": "о FIX2"},
             ]
         )
-        before = [d["id"] for d in page_data(self.dir)[0]["discussions"]]
+        before = [d["id"] for d in page_data(self.dir)["discussions"]]
         # Строку FIX2 удалили, а выше вставили строку: FIX и сообщение едут вниз, у FIX2 строки больше нет
         self.write("a.py", self.lines("NEW line1 FIX line3"))
         self.assertTrue(live.refresh(self.dir))
-        found = page_data(self.dir)[0]["discussions"]
+        found = page_data(self.dir)["discussions"]
         self.assertEqual([d["id"] for d in found], before)
         self.assertEqual(
             [(d["anchor"]["start"], d["anchor"]["lost"]) for d in found], [(3, False), (None, True), (4, False)]
@@ -276,9 +270,12 @@ class LiveTest(unittest.TestCase):
         self.annotate([{"path": "a.py", "side": "new", "line": 2, "text": "о FIX"}])
         os.remove(os.path.join(self.repo, "a.py"))
         self.assertTrue(live.refresh(self.dir))
-        data, _ = page_data(self.dir)
+        data = page_data(self.dir)
         self.assertEqual([(f["old"], f["new"]) for f in data["files"]], [("a.py", None)])
-        self.assertEqual([(c["file"], c["line"]) for c in data["ann"]["comments"]], [(0, None)])
+        self.assertEqual(
+            [(d["anchor"]["path"], d["anchor"]["start"], d["anchor"]["lost"]) for d in data["discussions"]],
+            [("a.py", None, True)],
+        )
         self.assertEqual([x["file"] for x in data["ann"]["groups"][0]["files"]], [0])
 
     def test_waiting_page_gets_edit_after_review(self):
@@ -291,19 +288,16 @@ class LiveTest(unittest.TestCase):
         )
         try:
             url = json.loads(server.stdout.readline())["url"]
-            data, _ = page_data(self.dir)
+            data = page_data(self.dir)
             self.write("a.py", self.lines("line1 FIX2"))
             req = urllib.request.Request(
                 url + "events",
-                json.dumps(
-                    {"cursor": 0, "version": data["version"], "keys": [f["key"] for f in data["files"]]}
-                ).encode(),
+                json.dumps({"version": data["version"], "keys": [f["key"] for f in data["files"]]}).encode(),
                 {"Content-Type": "application/json"},
             )
             with urllib.request.urlopen(req, timeout=EVENTS_WAIT + 5) as r:
                 ev = json.load(r)
         finally:
-            # Фоновый --serve выходит сам, а сервер живёт потомком: kill бьёт по родителю, гасит --stop
             stopped = subprocess.run(
                 [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--stop", self.dir],
                 capture_output=True,
@@ -317,17 +311,6 @@ class LiveTest(unittest.TestCase):
         self.assertNotEqual(ev["data"]["head"], analyzed)
         (f,) = ev["data"]["files"]
         self.assertIn("+FIX2", f["patch"])
-
-    def test_annotation_of_previous_review_is_not_shown(self):
-        # Повторный анализ: --prepare уже переписал map.json, а агент ещё пишет новую аннотацию
-        self.write("a.py", self.lines("line1 FIX"))
-        self.prepare()
-        self.annotate([{"path": "a.py", "side": "new", "line": 2, "text": "о FIX"}])
-        self.write("a.py", self.lines("NEW line1 FIX"))
-        self.prepare()
-        data, warnings = page_data(self.dir)
-        self.assertEqual(data["ann"]["comments"], [])
-        self.assertEqual(warnings, ["annotations.json: от прошлого разбора — запиши аннотацию заново"])
 
     def run_prepare(self, *args, out_dir=None):
         """Запускает --prepare с заданными аргументами и возвращает ответ команды."""
@@ -344,7 +327,6 @@ class LiveTest(unittest.TestCase):
         )
 
     def test_target_away_from_head_stays_snapshot(self):
-        # Цель, с головой не на HEAD: диапазон не до HEAD и коммит из другой ветки
         for n in (1, 2, 3):
             self.write(f"c{n}.py", self.lines(f"c{n}"))
             sh("git", "add", f"c{n}.py", cwd=self.repo)
@@ -367,7 +349,6 @@ class LiveTest(unittest.TestCase):
                 self.assertFalse(live.refresh(out_dir))
 
     def test_targets_on_head_are_live(self):
-        # Хеш HEAD, диапазон до HEAD, тег и выкачанная ветка на HEAD видят правку рабочего дерева
         sh("git", "checkout", "-q", "-b", "feature", cwd=self.repo)
         self.write("a.py", self.lines("line1 FIX"))
         sh("git", "commit", "-qam", "fix", cwd=self.repo)
@@ -392,8 +373,7 @@ class LiveTest(unittest.TestCase):
                     "a.py", self.lines("line1 FIX line3 line4 line5 line6 line7 line8 line9 line10") + f"EXTRA{i}\n"
                 )
                 self.assertTrue(live.refresh(out_dir))
-                data, warnings = page_data(out_dir)
-                self.assertEqual(warnings, [])
+                data = page_data(out_dir)
                 self.assertEqual(data["analyzed"], out["revision"])
                 self.assertNotEqual(data["head"], out["revision"])
                 self.assertIn(f"+EXTRA{i}", data["files"][0]["patch"])
@@ -405,7 +385,6 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(out["mode"], "live")
         self.write("a.py", self.lines("line1 FIX2"))
         self.assertTrue(live.refresh(self.dir))
-        # Новый коммит сдвигает базу диапазона от HEAD: разбор уже не тот, живой режим замирает
         sh("git", "commit", "-qam", "next", cwd=self.repo)
         self.assertFalse(live.refresh(self.dir))
 
@@ -413,7 +392,6 @@ class LiveTest(unittest.TestCase):
         sh("git", "checkout", "-q", "-b", "feature", cwd=self.repo)
         self.write("a.py", self.lines("line1 FIX"))
         sh("git", "commit", "-qam", "fix", cwd=self.repo)
-        # Имя текущей ветки оставляет live-режим
         out = self.run_prepare("feature")
         self.assertEqual(out["mode"], "live")
         with open(os.path.join(self.dir, "map.json")) as f:
@@ -421,7 +399,6 @@ class LiveTest(unittest.TestCase):
         self.write("a.py", self.lines("line1 FIX2"))
         self.assertTrue(live.refresh(self.dir))
 
-        # PR с головой на текущем коммите ветки тоже оставляет live-режим
         sh("git", "checkout", "-q", "feature", "--", "a.py", cwd=self.repo)
         remote = os.path.join(self.tmp, "remote.git")
         sh("git", "clone", "-q", "--bare", self.repo, remote)
@@ -436,7 +413,6 @@ class LiveTest(unittest.TestCase):
         self.assertTrue(live.refresh(pr_dir))
 
     def test_refresh_does_not_touch_process_directory(self):
-        # Каталог общий у всех потоков сервера
         self.write("a.py", self.lines("line1 FIX"))
         self.prepare()
         self.write("a.py", self.lines("line1 FIX2"))
@@ -447,10 +423,10 @@ class LiveTest(unittest.TestCase):
         self.write("a.py", self.lines("line1 FIX"))
         self.write("b.py", self.lines("b1"))
         self.prepare()
-        before = {f["new"]: f["key"] for f in page_data(self.dir)[0]["files"]}
+        before = {f["new"]: f["key"] for f in page_data(self.dir)["files"]}
         self.write("b.py", self.lines("b2"))
         live.refresh(self.dir)
-        after = {f["new"]: f["key"] for f in page_data(self.dir)[0]["files"]}
+        after = {f["new"]: f["key"] for f in page_data(self.dir)["files"]}
         self.assertEqual(before["a.py"], after["a.py"])
         self.assertNotEqual(before["b.py"], after["b.py"])
 

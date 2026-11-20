@@ -1,8 +1,5 @@
-"""Вопросы агента человеку: --ask кладёт вопрос в questions.jsonl, --withdraw снимает его. Вопрос — тред
-`q:<n>`: ответ человека идёт обычным сообщением с thread `q:<n>`."""
+"""Вопросы агента человеку: вычисление якоря на показанном снимке для --ask."""
 
-import catalog
-import discussions
 import live
 from patch import side_lines
 
@@ -36,22 +33,3 @@ def anchor(path, m, file, side, line):
             f"{file}:{line} ({side_}) нет в диффе показанного снимка; укажите строку из диффа и сторону в --side"
         )
     return {"path": _name(f, side_), "side": side_, "start": line, "end": line, "snapshot": shown["head"]}
-
-
-def ask(path, text, file=None, side=None, line=None):
-    """Записывает вопрос и возвращает его id `q:<n>`; нет файла или строки в диффе — ValueError, и вопроса нет."""
-    # Каталога без разбора вопрос не нужен: страницы, где он появился бы, нет
-    m = catalog.read_analysis(path)
-    place = None if file is None else anchor(path, m, file, side, line)
-    return discussions.question_id(catalog.add_question(path, text, place)["id"])
-
-
-def withdraw(path, question):
-    """Снимает вопрос `q:<n>`, как кнопка «✓ решено»; такого вопроса нет — ValueError."""
-    known = {discussions.question_id(q["id"]) for q in catalog.read_questions(path)}
-    if question not in known:
-        raise ValueError(
-            f"нет вопроса {question} в {catalog.questions_file(path)}; номер — в выводе --ask"
-            + (f", есть: {', '.join(sorted(known))}" if known else "")
-        )
-    catalog.set_status(path, question, "resolved")

@@ -1,5 +1,5 @@
-"""Обмен со страницей: сервер принимает сообщения со страницы, next доставляет их агенту,
-а ответы агента и правки аннотации сервер отдаёт странице."""
+"""Обмен со страницей: HTTP-сервер — единственная точка записи в journal.jsonl, отдаёт страницу и
+мгновенно уведомляет long-poll /events; CLI-команды будят сервер при необходимости."""
 
 import contextlib
 import errno
@@ -18,13 +18,14 @@ import time
 import urllib.error
 import urllib.request
 
+import ask as ask_mod
 import catalog
 import discussions
 import feedback
 import live
 from gitcmd import DATA, ENV, NOTHING, OK, USAGE
 from output import emit
-from page import LAUNCHERS, build_page, open_window, page_data, violations, window_cmd
+from page import LAUNCHERS, build_page, open_window, page_data, window_cmd
 
 SERVER_GONE = "сервер страницы погас"
 
@@ -46,24 +47,22 @@ TAB_TTL = 180
 LISTEN_TTL = 5 * 60
 # Сколько POST message ждёт, пока next напечатает сообщение агенту: агент, который ждёт, получает его сразу,
 # а занятый ответом — следующим вызовом, и страница ставит сообщение в очередь
-DELIVER_WAIT = 10
+DELIVER_WAIT = 10 if POLL_SCALE else 0.3
 # Без вкладок и без агента сервер ждёт меньше: комментарии со страницы всё равно некому получить
 NO_AGENT_IDLE = 5 * 60
 # Окно, которое открыл сервер, закрыто: заново его открывает --open, а не ссылка из чата, так что ждать
 # полчаса незачем; минуты хватает на перезагрузку и на --open вслед за случайным закрытием
 WINDOW_IDLE = 60
-# Сколько POST events ждёт ответа агента или правки аннотации, прежде чем ответить пусто:
+# Сколько POST events ждёт изменений, прежде чем ответить пусто:
 # висящий запрос держит поток сервера, а страница переподключается сразу, так что ждать дольше незачем
 EVENTS_WAIT = 25
-# Как часто POST events проверяет файлы: ответ агента появляется на странице с такой задержкой
+# Как часто POST events просыпается для проверки живых правок рабочего дерева (записи через сервер будят сразу)
 EVENTS_POLL = 0.3 * POLL_SCALE
 # Сколько ждём сразу после запуска окна браузера: падение из-за прав, отсутствия дисплея или битого профиля
 # случается за доли секунды, а живое окно остаётся висеть; при POLL_SCALE=0 ждём немного на быстрый выход
 WINDOW_LAUNCH_WAIT = 1.0 if POLL_SCALE else 0.2
 # next трогает agent.alive раз в 0,5 с: чаще проверять незачем
 LISTEN_POLL = 0.5 * POLL_SCALE
-# Сколько раз GET пробует собрать страницу, пока агент дописывает annotations.json: около трёх секунд
-GET_RETRIES = 10
 # Как часто сервер снимает рабочее дерево, пока страница ждёт событий: снимок стоит сотые доли секунды,
 # а правка агента появляется на странице с такой задержкой
 REFRESH_EVERY = 1.5
@@ -72,8 +71,6 @@ REFRESH_EVERY = 1.5
 REFRESH_DUTY = 20
 # Потолок паузы: один долгий снимок на холодном кэше не прячет правки рабочего дерева на минуты
 REFRESH_MAX = 15
-# Как часто POST message смотрит, напечатал ли next сообщение
-DELIVER_POLL = 0.2 * POLL_SCALE
 # Как часто stop смотрит, убрал ли сервер server.url
 STOP_POLL = 0.1 * POLL_SCALE
 # Как часто serve_forever смотрит, не просят ли его погаснуть: столько ждёт shutdown после --stop
@@ -88,22 +85,16 @@ START_WAIT = 60
 TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-diff")
 
 
-def pending_events(path, cursor, version, keys=()):
-    """Что страница ещё не видела: ответы после первых cursor и данные страницы, если их версия не version.
-
-    Файл с ключом из keys у страницы уже есть: вместо него — только ключ. Пустой словарь — нового нет;
-    аннотация, которая не разбирается как JSON, ещё дописывается."""
-    events = {}
-    replies = catalog.read_replies(path)[cursor:]
-    if replies:
-        events.update(replies=replies, cursor=cursor + len(replies))
-    if catalog.data_version(path) != version:
-        with contextlib.suppress(ValueError):
-            data, _ = page_data(path)
-            known = set(keys)
-            data["files"] = [{"key": f["key"]} if f["key"] in known else f for f in data["files"]]
-            events.update(data=data)
-    return events
+def pending_events(path, version, keys=(), journal=None):
+    """Новые данные страницы, если её версия ушла от version; файл с ключом из keys идёт одним ключом."""
+    if catalog.data_version(path) == version:
+        return {}
+    with contextlib.suppress(ValueError):
+        data = page_data(path, journal=journal)
+        known = set(keys)
+        data["files"] = [{"key": f["key"]} if f["key"] in known else f for f in data["files"]]
+        return {"data": data}
+    return {}
 
 
 def wait_agent(path, since, timeout):
@@ -140,12 +131,13 @@ def should_stop(now, started, tabs, bye_at, agent, idle_limit, window_closed=Fal
 
 
 def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
-    """Отдаёт страницу и принимает сообщения с комментарием в feedback.jsonl; гаснет, когда вкладок нет.
+    """Отдаёт страницу и принимает все записи в journal.jsonl; гаснет, когда вкладок нет.
 
     ready_fd — канал готовности от start: в него идёт вывод старта, а когда порт слушается — READY и закрытие."""
     # Любой сайт в браузере может слать запросы на 127.0.0.1: без токена в адресе сервер не отвечает
     token = secrets.token_urlsafe(16)
     lock = threading.Lock()
+    cond = threading.Condition()
     tabs = {}
     # Процессы окон, которые открыл сервер: закрыты все — страницу закрыли, а не ушли в другую вкладку
     windows = []
@@ -158,6 +150,11 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
         "refresh_cost": 0.0,
     }
     refreshing = threading.Lock()
+    journal = catalog.Journal(path)
+
+    def notify():
+        with cond:
+            cond.notify_all()
 
     def refresh(force=False):
         """Снимает рабочее дерево, если с прошлого раза прошло REFRESH_EVERY: новый снимок — новые данные страницы."""
@@ -169,8 +166,10 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
             return
         began = time.time()
         try:
-            live.refresh(path)
+            changed = live.refresh(path)
             state["refresh_error"] = None
+            if changed:
+                notify()
         except Exception as e:  # noqa: BLE001 — любой сбой обновления агент видит текстом, а сервер живёт дальше
             # Ошибка повторяется на каждом снимке: агенту хватает её первого раза
             if str(e) != state["refresh_error"]:
@@ -204,10 +203,11 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 self.end_headers()
                 self.wfile.write(data)
 
-        def reply_error(self, code, error, hint=None):
-            self.reply(
-                code, json.dumps({"error": error, "hint": hint}, ensure_ascii=False), "application/json; charset=utf-8"
-            )
+        def reply_json(self, code, payload):
+            self.reply(code, json.dumps(payload, ensure_ascii=False), "application/json; charset=utf-8")
+
+        def reply_error(self, code, error, hint=None, **extra):
+            self.reply_json(code, {"error": error, "hint": hint, **extra})
 
         def do_GET(self):
             if self.path != f"/{token}/":
@@ -216,27 +216,33 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 )
             # Страница собирается заново на каждый запрос: в ней последний снимок, аннотация и вся переписка
             refresh(force=True)
-            last_err = None
-            for _ in range(GET_RETRIES):
-                try:
-                    page_html, _ = build_page(path)
-                    return self.reply(200, page_html, "text/html; charset=utf-8")
-                except ValueError as e:
-                    last_err = str(e)
-                time.sleep(EVENTS_POLL)
-            self.reply_error(
-                503,
-                last_err or "не удалось собрать страницу",
-                "агент дописывает или исправляет annotations.json — обновите страницу через пару секунд",
-            )
+            try:
+                page_html = build_page(path, journal=journal)
+                return self.reply(200, page_html, "text/html; charset=utf-8")
+            except ValueError as e:
+                self.reply_error(503, str(e), "запустите --prepare заново и обновите страницу")
 
         def do_POST(self):
             # application/json с чужого сайта браузер шлёт только после preflight, а на него сервер не отвечает
             action = self.path.removeprefix(f"/{token}/")
-            if (
-                action not in ("message", "cancel", "edit", "alive", "bye", "events", "open", "stop", "resolve")
-                or self.headers.get("Content-Type", "").split(";")[0] != "application/json"
-            ):
+            allowed = (
+                "message",
+                "cancel",
+                "edit",
+                "alive",
+                "bye",
+                "events",
+                "open",
+                "stop",
+                "resolve",
+                "annotate",
+                "delete",
+                "ask",
+                "withdraw",
+                "reply",
+                "deliver",
+            )
+            if action not in allowed or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self.reply_error(
                     404, "нет такого адреса", "обновите страницу или откройте её заново через --open"
                 )
@@ -252,95 +258,164 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
         def post_alive(self, body):
             with lock:
                 tabs[str(body.get("tab"))] = time.time()
-            self.reply(
-                200,
-                json.dumps({"listening": agent_listening(), "delivered": catalog.read_delivered(path)}),
-                "application/json",
-            )
+            self.reply_json(200, {"listening": agent_listening(), "delivered": journal.delivered})
 
         def post_events(self, body):
-            # Long-poll: запрос висит, пока не появится новое, и страница получает ответ агента сразу
+            # Long-poll: запись через сервер будит через Condition мгновенно; периодически проверяет живое дерево
+            version = str(body.get("version"))
+            keys = body.get("keys") or ()
             deadline = time.time() + EVENTS_WAIT
             while True:
                 refresh()
-                events = pending_events(
-                    path, int(body.get("cursor") or 0), str(body.get("version")), body.get("keys") or ()
-                )
+                events = pending_events(path, version, keys, journal=journal)
                 if events or time.time() >= deadline:
                     break
-                time.sleep(EVENTS_POLL)
-            self.reply(200, json.dumps(events, ensure_ascii=False), "application/json")
+                wait_for = min(max(0.05, EVENTS_POLL), max(0.0, deadline - time.time()))
+                with cond:
+                    if catalog.data_version(path) == version:
+                        cond.wait(timeout=wait_for)
+            self.reply_json(200, events)
 
         def post_bye(self, body):
             with lock:
                 tabs.pop(str(body.get("tab")), None)
                 state["bye_at"] = time.time()
-            self.reply(200, "{}", "application/json")
+            self.reply_json(200, {})
 
         def post_stop(self, body):
             print("сервер остановлен: --stop", flush=True)
-            self.reply(200, "{}", "application/json")
+            self.reply_json(200, {})
             # shutdown ждёт выхода serve_forever: из потока обработчика — только отдельным потоком
             threading.Thread(target=srv.shutdown).start()
 
         def post_open(self, body):
             cmd = window_cmd(url)
             if not cmd:
-                return self.reply(200, json.dumps({"opened": False}), "application/json")
+                return self.reply_json(200, {"opened": False})
             ok, err = open_page_window(cmd)
             payload = {"opened": ok} if ok else {"opened": False, "error": err, "log": catalog.log_file(path)}
-            self.reply(200, json.dumps(payload, ensure_ascii=False), "application/json")
+            self.reply_json(200, payload)
 
-        def post_resolve(self, body):
-            try:
-                catalog.set_status(path, body.get("id"), body.get("status"))
-            except ValueError as e:
-                return self.reply_error(400, str(e), "обновите страницу")
-            self.reply(200, "{}", "application/json")
-
-        def post_message(self, message):
-            record = catalog.add_message(path, message)
-            # Ответ ждёт next: страница сразу видит, получил ли агент сообщение
-            deadline = time.time() + DELIVER_WAIT
-            while catalog.read_delivered(path) < record["id"] and time.time() < deadline:
-                time.sleep(DELIVER_POLL)
-            self.reply(
-                200,
-                json.dumps({"id": record["id"], "delivered": catalog.read_delivered(path) >= record["id"]}),
-                "application/json",
-            )
-
-        def message_number(self, body):
-            """Номер сообщения из запроса страницы: положительное целое; иначе ValueError с ответом 400."""
-            message_id = body.get("id")
+        def message_number(self, body, key="id"):
+            """Положительное целое из запроса; иначе ValueError с ответом 400."""
+            message_id = body.get(key)
             if not isinstance(message_id, int) or isinstance(message_id, bool) or message_id < 1:
                 raise ValueError("нет номера сообщения")
             return message_id
 
-        def post_cancel(self, body):
-            # Отмена и правка доходят только до сообщения, которое --next ещё не напечатал
+        def post_resolve(self, body):
             try:
-                catalog.cancel_message(path, self.message_number(body))
+                catalog.set_status(path, self.message_number(body), body.get("status"))
             except ValueError as e:
                 return self.reply_error(400, str(e), "обновите страницу")
-            self.reply(200, "{}", "application/json")
+            notify()
+            self.reply_json(200, {})
+
+        def post_message(self, message):
+            try:
+                record = journal.add_human_message(message)
+            except ValueError as e:
+                return self.reply_error(400, str(e), "обновите страницу")
+            notify()
+            # Ответ ждёт next: страница сразу видит, получил ли агент сообщение
+            deadline = time.time() + DELIVER_WAIT
+            with cond:
+                while journal.delivered < record["id"]:
+                    left = deadline - time.time()
+                    if left <= 0:
+                        break
+                    cond.wait(timeout=left)
+            self.reply_json(200, {"id": record["id"], "delivered": journal.delivered >= record["id"]})
+
+        def post_cancel(self, body):
+            try:
+                journal.cancel_human_message(self.message_number(body))
+            except ValueError as e:
+                return self.reply_error(400, str(e), "обновите страницу")
+            notify()
+            self.reply_json(200, {})
 
         def post_edit(self, body):
             try:
-                catalog.edit_message(path, self.message_number(body), body.get("text"))
+                journal.edit_human_message(self.message_number(body), body.get("text"))
             except ValueError as e:
                 return self.reply_error(400, str(e), "обновите страницу")
-            self.reply(200, "{}", "application/json")
+            notify()
+            self.reply_json(200, {})
+
+        def post_deliver(self, body):
+            try:
+                journal.mark_delivered(self.message_number(body))
+            except ValueError as e:
+                return self.reply_error(400, str(e))
+            notify()
+            self.reply_json(200, {"delivered": journal.delivered})
+
+        def post_annotate(self, body):
+            try:
+                m = catalog.read_analysis(path)
+                res = journal.apply_annotate(body.get("ops"), m["files"], m.get("head"))
+            except catalog.AnnotateError as e:
+                return self.reply_error(400, str(e), violations=e.violations)
+            except ValueError as e:
+                return self.reply_error(400, str(e))
+            notify()
+            self.reply_json(200, res)
+
+        def post_delete(self, body):
+            try:
+                mid = self.message_number(body)
+                journal.delete_message(mid)
+            except ValueError as e:
+                return self.reply_error(400, str(e))
+            notify()
+            self.reply_json(200, {"deleted": mid})
+
+        def post_ask(self, body):
+            try:
+                m = catalog.read_analysis(path)
+                file = body.get("path")
+                place = None if file is None else ask_mod.anchor(path, m, file, body.get("side"), body.get("line"))
+                record = journal.add_question(body.get("text"), place)
+            except ValueError as e:
+                return self.reply_error(400, str(e))
+            notify()
+            self.reply_json(200, {"id": record["id"], "text": record["text"]})
+
+        def post_withdraw(self, body):
+            try:
+                mid = self.message_number(body)
+                journal.withdraw_question(mid)
+            except ValueError as e:
+                return self.reply_error(400, str(e))
+            notify()
+            self.reply_json(200, {"question": mid})
+
+        def post_reply(self, body):
+            try:
+                target_id = self.message_number(body)
+                text = body.get("text")
+
+                def check_feedback(target, messages):
+                    if discussions.feedback_root(target, messages):
+                        problem = feedback.check(text or "")
+                        if problem:
+                            raise ValueError(problem)
+
+                record = journal.add_reply(target_id, text, before_write=check_feedback)
+            except ValueError as e:
+                return self.reply_error(400, str(e))
+            notify()
+            self.reply_json(200, {"id": record["id"], "replied": target_id})
 
     # Фоновый процесс пишет вывод в файл блоками: без построчного сброса агент не увидит строк, пока сервер жив
     sys.stdout.reconfigure(line_buffering=True)
     # SIGTERM до первого файла каталога: без обработчика finally не убрал бы server.url, и next ждал бы погасший сервер
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    # Неверная аннотация страницу не открывает: те же нарушения, что у --render, и сервер не стартует
-    found = violations(path)
-    if found:
-        print("\n".join(found), file=sys.stderr)
-        sys.exit(NOTHING)
+    # Проверяем, что каталог разбора существует и актуальной версии до старта сервера
+    m = catalog.read_analysis(path)
+    if any("key" not in f for f in m.get("files", ())):
+        raise ValueError("каталог разметки старой версии — запустите --prepare заново")
     try:
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError as e:
@@ -441,8 +516,13 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
 def start(path, open_browser, port, idle_minutes=30):
     """Запускает сервер отдельным процессом и ждёт, пока он не начнёт слушать порт: (0, ответ) или (код ошибки, None).
 
-    Готов сервер, когда прислал READY в канал готовности, а не по строке вывода: упавший сервер закрывает
-    канал без READY. Вывод сервера после старта идёт в server.log. Ответ — адрес, display и команда ожидания."""
+    Если сервер уже работает (например, его разбудил --annotate с --no-open), --serve переиспользует его
+    и при open_browser=True открывает окно."""
+    if catalog.server_alive(path) is True and catalog.has_url(path):
+        if open_browser:
+            return open_page(path)
+        url = catalog.read_url(path)
+        return OK, {"url": url, "display": f"страница: {url}", "next_cmd": next_cmd(path)}
     r, w = os.pipe()
     cmd = [
         sys.executable,
@@ -493,6 +573,106 @@ def start(path, open_browser, port, idle_minutes=30):
     return (proc.returncode if proc.returncode in (NOTHING, USAGE, ENV, DATA) else ENV), None
 
 
+def _http_post(url, action, body):
+    """Отправляет JSON POST на сервер и возвращает декодированный ответ; на 4xx бросает AnnotateError или ValueError."""
+    raw = json.dumps(body, ensure_ascii=False).encode()
+    req = urllib.request.Request(url + action, raw, {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            err = json.loads(e.read().decode(errors="replace"))
+        except ValueError:
+            raise ValueError(f"сервер ответил {e.code}") from None
+        if isinstance(err, dict) and err.get("violations"):
+            raise catalog.AnnotateError(err["violations"]) from None
+        raise ValueError(err.get("error") if isinstance(err, dict) else str(e)) from None
+
+
+def post_server(path, action, body, wake=True):
+    """Отправляет POST на сервер каталога path; если сервер спит и wake=True — будит его в фоне с --no-open."""
+    url = None
+    with contextlib.suppress(FileNotFoundError):
+        url = catalog.read_url(path)
+    if url:
+        try:
+            return _http_post(url, action, body)
+        except OSError:
+            if catalog.server_alive(path) is True:
+                raise OSError(
+                    f"сервер страницы жив, но недоступен на 127.0.0.1 (изолированная сеть песочницы): {url}"
+                ) from None
+            catalog.remove_url(path)
+    if not wake:
+        raise FileNotFoundError(SERVER_GONE)
+    code, payload = start(path, open_browser=False, port=0)
+    if code != OK or not payload:
+        raise ValueError(f"не удалось запустить сервер для {path} (код {code})")
+    return _http_post(payload["url"], action, body)
+
+
+def parse_annotate_stdin(raw):
+    """Разбирает stdin команды --annotate: JSON-массив операций или JSONL (по операции на строку)."""
+    text = raw.strip()
+    if not text:
+        raise catalog.AnnotateError(["stdin: нет операций"])
+    if text.startswith("["):
+        try:
+            ops = json.loads(text)
+        except json.JSONDecodeError as e:
+            raise catalog.AnnotateError([f"stdin: невалидный JSON (строка {e.lineno}, столбец {e.colno})"]) from None
+        if not isinstance(ops, list):
+            raise catalog.AnnotateError(["stdin: ожидался JSON-массив или JSONL"])
+        return ops
+    ops = []
+    lines = [line for line in text.splitlines() if line.strip()]
+    for idx, line in enumerate(lines, 1):
+        try:
+            ops.append(json.loads(line))
+        except json.JSONDecodeError as e:
+            # Одиночный многострочный JSON-объект на stdin тоже принимаем
+            if len(lines) > 1 and text.startswith("{"):
+                with contextlib.suppress(json.JSONDecodeError):
+                    obj = json.loads(text)
+                    if isinstance(obj, dict):
+                        return [obj]
+            raise catalog.AnnotateError([f"stdin строка {idx}: невалидный JSON (столбец {e.colno})"]) from None
+    return ops
+
+
+def annotate(path, ops):
+    """Отправляет пачку операций --annotate серверу (будит его, если спит) и возвращает ответ с выданными #N."""
+    res = post_server(path, "annotate", {"ops": ops}, wake=True)
+    ids = res.get("ids") or []
+    shown = ", ".join(f"#{i}" for i in ids)
+    display = f"аннотация записана: {shown}" if shown else "аннотация записана"
+    return {**res, "display": display}
+
+
+def delete_message(path, message_id):
+    """Удаляет сообщение агента #message_id вместе с тредом через сервер."""
+    post_server(path, "delete", {"id": message_id}, wake=True)
+    return {"deleted": message_id, "display": f"сообщение #{message_id} удалено"}
+
+
+def ask_question(path, text, file=None, side=None, line=None):
+    """Записывает вопрос агента через сервер и возвращает ответ команды --ask."""
+    res = post_server(path, "ask", {"text": text, "path": file, "side": side, "line": line}, wake=True)
+    qid = res["id"]
+    return {
+        "id": qid,
+        "text": res["text"],
+        "display": f"вопрос #{qid} записан — он на странице, ответ придёт в --next",
+    }
+
+
+def withdraw_question(path, question_id):
+    """Снимает вопрос агента #question_id (статус resolved) через сервер."""
+    post_server(path, "withdraw", {"id": question_id}, wake=True)
+    return {"question": question_id, "display": f"вопрос #{question_id} снят"}
+
+
 def stop(path):
     """Просит сервер страницы из path погаснуть и ждёт, пока он не удалит server.url; сервера нет — ValueError.
 
@@ -520,7 +700,7 @@ def stop(path):
     return {"display": "сервер остановлен"}
 
 
-# Длинное сообщение целиком лежит в feedback.jsonl: в выводе агенту хватает начала
+# Длинное сообщение целиком лежит в journal.jsonl: в выводе агенту хватает начала
 MESSAGE_CODE_LINES = 40
 # Ответ в треде напоминает агенту его последний ответ в нём: начала хватает, чтобы узнать разговор
 REPLY_LINES = 5
@@ -536,9 +716,16 @@ def wait_arg(wait):
     return "" if wait is None else f" --wait {wait:g}"
 
 
-def last_reply(replies, ids):
-    """Последний ответ агента на сообщения ids или None."""
-    texts = [r["text"] for r in replies if r["id"] in ids]
+def last_agent_reply(journal, root_id, before_id):
+    """Последний ответ агента в треде root_id до сообщения before_id или None."""
+    texts = [
+        m["text"]
+        for m in journal.active_messages()
+        if m.get("author") == "agent"
+        and m.get("origin") == "agent_reply"
+        and m.get("thread") == root_id
+        and m["id"] < before_id
+    ]
     return texts[-1] if texts else None
 
 
@@ -567,31 +754,6 @@ def prepare_cmd(path):
     return f"cd {shlex.quote(cfg['root'])} && {shlex.join(args)}"
 
 
-def find_comment(path, thread):
-    """Комментарий или описание группы аннотации по id треда `a:<id>` и `g:<id>`; None — аннотации нет,
-    её дописывают или id в ней нет."""
-    try:
-        ann = catalog.read_annotations(path)
-    except ValueError:
-        return None
-    if thread == "a:summary":
-        return {"id": "summary", "text": ann["summary"]} if (ann or {}).get("summary") else None
-    if discussions.is_group(thread):
-        for g in (ann or {}).get("groups", []):
-            if f"g:{discussions.group_id(g)}" == thread and g.get("description"):
-                return {"id": g.get("id") or None, "text": g["description"]}
-        return None
-    for c in (ann or {}).get("comments", []):
-        if f"a:{discussions.comment_id(c)}" == thread:
-            return c
-    return None
-
-
-def find_question(path, thread):
-    """Вопрос агента по id треда `q:<n>` или None: такой записи в questions.jsonl нет."""
-    return next((q for q in catalog.read_questions(path) if discussions.question_id(q["id"]) == thread), None)
-
-
 def quoted(text, source):
     """Строки текста агента для блока: первые REPLY_LINES, а об остальном — где их прочесть."""
     lines = text.split("\n")
@@ -601,8 +763,16 @@ def quoted(text, source):
     return out
 
 
-def message_block(path, r, records, wait=None):
-    """Блок `◆ agent-diff #N` сообщения r для агента; records — все сообщения каталога, для тредов;
+_AGENT_ORIGIN_LABELS = {
+    "agent_question": ("вопрос", "твой"),
+    "annotation_group": ("описание группы", "твоё"),
+    "annotation_summary": ("summary", "твоё"),
+    "annotation": ("комментарий", "твой"),
+}
+
+
+def message_block(path, r, journal, wait=None):
+    """Блок `◆ agent-diff #N` сообщения r для агента; journal — состояние журнала, для тредов;
     wait — --wait, с которым ждёт команда ответа."""
     lines = (r.get("code") or "").split("\n")
     # Тред без якоря — без стороны и строк: слова None в заголовке нет
@@ -614,6 +784,8 @@ def message_block(path, r, records, wait=None):
     # разобранного, а левые всегда на базе разбора
     where += f" · снимок {r['snapshot'][:10]}" if r.get("snapshot") and r.get("side") == "new" else ""
     thread = r.get("thread")
+    source = catalog.journal_file(path)
+
     if r.get("kind") == discussions.FEEDBACK:
         # Обращение к владельцу скилла: у сообщения нет ни файла, ни строк — заголовок называет её вид
         out_ = [f"◆ agent-diff #{r['id']} · фидбек"]
@@ -623,64 +795,33 @@ def message_block(path, r, records, wait=None):
         cmd = prepare_cmd(path)
         if cmd:
             out_.append(f"  разобрать заново: {cmd}")
-    elif isinstance(thread, str):
-        # Ответ на комментарий или вопрос агента: сам текст — в annotations.json или questions.jsonl по id,
-        # а не копией в записи сообщения
-        # Вид треда задаёт и метку блока, и поиск текста, и файл источника: остальное ниже общее
-        if discussions.is_question(thread):
-            kind, owner, finder, missing = "вопрос", "твой", find_question, "записи о вопросе нет"
-            source = catalog.questions_file(path)
-        elif discussions.is_group(thread):
-            kind, owner, finder = "описание группы", "твоё", find_comment
-            missing = "описание группы убрано из аннотации или её id сменился"
-            source = catalog.annotations_file(path)
-        else:
-            kind, owner, finder, missing = (
-                "комментарий",
-                "твой",
-                find_comment,
-                ("комментарий убран из аннотации или его id сменился"),
-            )
-            source = catalog.annotations_file(path)
-        anchor = " ".join(x for x in (r.get("path"), where) if x)
-        out_ = [f"◆ agent-diff #{r['id']} · ответ на {kind} {thread}" + (f" · {anchor}" if anchor else "")]
-        found = finder(path, thread)
-        if found is None:
-            out_.append(f"  тред {thread} не найден в {source}: {missing}")
-        else:
+    elif thread is not None:
+        root = journal.messages.get(thread)
+        if root is not None and root.get("author") == "agent":
+            kind, owner = _AGENT_ORIGIN_LABELS.get(root.get("origin"), ("сообщение", "твоё"))
+            anchor = " ".join(x for x in (r.get("path"), where) if x)
+            out_ = [f"◆ agent-diff #{r['id']} · ответ на {kind} #{thread}" + (f" · {anchor}" if anchor else "")]
             out_.append(f"  {owner} {kind}:")
-            has_id = found.get("id") is not None
-            out_ += quoted(found["text"], f"в {source}, id {found['id']}" if has_id else f"в {source}")
-        ids = {x["id"] for x in records if x.get("thread") == thread}
-        answer = last_reply(catalog.read_replies(path), ids - {r["id"]})
-        if answer:
-            out_.append("  твой последний ответ в треде:")
-            out_ += quoted(answer, f"в {catalog.replies_file(path)}")
-    elif thread:
-        # Код треда агент уже видел в его первом сообщении: вместо кода — его последний ответ в треде
-        ids = {x["id"] for x in records if x["id"] == thread or x.get("thread") == thread}
-        if discussions.feedback_root(r, records):
-            # Тред фидбека без файла и строк: заголовок называет вид, а не место
+            out_ += quoted(root.get("text", ""), f"#{thread} в {source}")
+        elif discussions.feedback_root(r, journal.messages):
             out_ = [f"◆ agent-diff #{r['id']} · фидбек · ответ в треде #{thread}"]
         else:
-            out_ = [f"◆ agent-diff #{r['id']} · ответ в треде #{thread} · {r.get('path')} {where}"]
-        answer = last_reply(catalog.read_replies(path), ids - {r["id"]})
+            anchor = " ".join(x for x in (r.get("path"), where) if x)
+            out_ = [f"◆ agent-diff #{r['id']} · ответ в треде #{thread}" + (f" · {anchor}" if anchor else "")]
+        answer = last_agent_reply(journal, thread, r["id"])
         if answer:
-            answer_lines = answer.split("\n")
             out_.append("  твой последний ответ в треде:")
-            out_ += [f"  🤖 {line}" for line in answer_lines[:REPLY_LINES]]
-            if len(answer_lines) > REPLY_LINES:
-                out_.append(f"  🤖 … ещё {len(answer_lines) - REPLY_LINES} строк — в {catalog.replies_file(path)}")
+            out_ += quoted(answer, f"в {source}")
     else:
-        out_ = [f"◆ agent-diff #{r['id']} · {r.get('path')} {where}"]
-        out_ += [f"  │ {line}" for line in lines[:MESSAGE_CODE_LINES]]
-        if len(lines) > MESSAGE_CODE_LINES:
-            out_.append(
-                f"  │ … ещё {len(lines) - MESSAGE_CODE_LINES} строк — #{r['id']} в {catalog.messages_file(path)}"
-            )
+        anchor = " ".join(x for x in (r.get("path"), where) if x)
+        out_ = [f"◆ agent-diff #{r['id']}" + (f" · {anchor}" if anchor else "")]
+        if r.get("code") is not None:
+            out_ += [f"  │ {line}" for line in lines[:MESSAGE_CODE_LINES]]
+            if len(lines) > MESSAGE_CODE_LINES:
+                out_.append(f"  │ … ещё {len(lines) - MESSAGE_CODE_LINES} строк — #{r['id']} в {source}")
     if wants_reply(r):
         out_.append(f"  комментарий: {r.get('text')}")
-        # Номер ответа — этого блока, а не треда: ответ встаёт под тем сообщением, на которое отвечает
+        # Номер ответа — этого блока, а не треда: ответ закрывает в unanswered только это сообщение
         out_.append(f"  ответ — текст в stdin: {reply_cmd(path, r['id'], wait)}")
     return "\n".join(out_)
 
@@ -695,7 +836,7 @@ def reply_cmd(path, message_id, wait=None):
     return f"{TOOL} --reply {path} {message_id}{wait_arg(wait)}"
 
 
-def message(path, r, records, wait=None):
+def message(path, r, journal, wait=None):
     """Сообщение ответа --next: данные строки и команда, которой на него отвечают."""
     item = {
         "id": r["id"],
@@ -707,7 +848,7 @@ def message(path, r, records, wait=None):
         "comment": r.get("text"),
     }
     # Вид треда: у ответа в треде фидбека своего kind нет, но агент должен видеть, куда он отвечает
-    kind = r.get("kind") or (discussions.FEEDBACK if discussions.feedback_root(r, records) else None)
+    kind = r.get("kind") or (discussions.FEEDBACK if discussions.feedback_root(r, journal.messages) else None)
     if kind is not None:
         item["kind"] = kind
     for key in ("thread", "snapshot"):
@@ -718,13 +859,14 @@ def message(path, r, records, wait=None):
     return item
 
 
-def next_messages(path, wait=None):
-    """Ждёт сообщения, которые агент ещё не получил, и возвращает ответ команды --next: состояние, сообщения,
-    display и команду ожидания. Печатает его вызывающий.
+def _mark_delivered(path, last_id):
+    """Фиксирует delivered через HTTP-сервер (единая точка записи journal.jsonl)."""
+    with contextlib.suppress(FileNotFoundError, OSError):
+        post_server(path, "deliver", {"id": last_id}, wake=False)
 
-    Пока ждёт, трогает agent.alive: по нему сервер решает, слушает ли агент. Без сообщений выходит через wait
-    секунд, без wait — через NEXT_WAIT, а когда сервер погас и удалил server.url, — сразу. Ждёт только последний вызов: прежний выходит,
-    и ждущих процессов не становится больше от ответа на старое сообщение или лишнего --next."""
+
+def next_messages(path, wait=None):
+    """Ждёт сообщения человека, которые агент ещё не получил (id > delivered), и возвращает ответ --next."""
     me = catalog.take_wait(path)
     deadline = time.time() + (NEXT_WAIT if wait is None else wait)
     while True:
@@ -738,19 +880,19 @@ def next_messages(path, wait=None):
                     "display": "ожидание перешло к новому вызову --next или --reply: этот вышел, звать заново не нужно",
                     "next_cmd": None,
                 }
-            seen = catalog.read_delivered(path)
-            records = catalog.read_messages(path)
-            fresh = [r for r in records if r["id"] > seen]
+            journal = catalog.load_journal(path)
+            seen = journal.delivered
+            fresh = [r for r in journal.human_messages() if r["id"] > seen]
             if fresh:
-                blocks = [message_block(path, r, records, wait) for r in fresh]
+                blocks = [message_block(path, r, journal, wait) for r in fresh]
                 blocks.append(
                     "ждать следующих: ответ на последнее сообщение ждёт сам, а без строки «ответ — текст в stdin» — "
                     f"{next_cmd(path, wait)}"
                 )
-                catalog.mark_delivered(path, fresh[-1]["id"])
+                _mark_delivered(path, fresh[-1]["id"])
                 return {
                     "state": STATE_MESSAGES,
-                    "messages": [message(path, r, records, wait) for r in fresh],
+                    "messages": [message(path, r, journal, wait) for r in fresh],
                     "display": "\n".join(blocks),
                     "next_cmd": next_cmd(path, wait),
                 }
@@ -803,53 +945,40 @@ def server_gone(path):
 
 
 def send_reply(path, message_id, text, wait=None):
-    """Ответ агента на сообщение #message_id: страница показывает его под сообщением; возвращает ответ команды --reply.
-
-    Ответ на последнее полученное сообщение без ответа ждёт следующих, как next: ответ и ожидание — одна
-    команда, и цикл не рвётся оттого, что агент забыл позвать --next."""
-    messages = catalog.read_messages(path)
-    record = catalog.find_message(path, message_id, messages)
-    # Черновик фидбека едет в адрес New issue: слишком длинный не откроется формой, и агент узнаёт об этом
-    # до записи ответа — сокращает и присылает заново
-    if discussions.feedback_root(record, messages):
-        problem = feedback.check(text)
-        if problem:
-            raise ValueError(problem)
-    catalog.add_reply(path, message_id, text)
-    if not catalog.has_url(path):
-        # Тем же началом, что у next: агент узнаёт конец разбора по одной строке
-        return {
-            "replied": message_id,
-            "state": STATE_DONE,
-            "messages": [],
-            "display": f"разбор окончен: {SERVER_GONE}, ответ на #{message_id} записан — "
-            "его покажет страница от нового --serve",
-            "next_cmd": None,
-        }
+    """Ответ агента на любое неудалённое сообщение #message_id через сервер; возвращает ответ команды --reply."""
+    res = post_server(path, "reply", {"id": message_id, "text": text}, wake=True)
+    reply_id = res["id"]
     waiting = unanswered(path)
     if waiting:
         return {
+            "id": reply_id,
             "replied": message_id,
             "state": STATE_WAITING,
             "messages": [],
-            "display": f"ответ на #{message_id} на странице\n"
+            "display": f"ответ #{reply_id} на #{message_id} на странице\n"
             f"ждут ответа: {', '.join(f'#{i}' for i in waiting)} — ответ на последнее ждёт следующих сообщений",
             "next_cmd": None,
         }
     payload = next_messages(path, wait)
+    payload["id"] = reply_id
     payload["replied"] = message_id
-    payload["display"] = f"ответ на #{message_id} на странице\n" + payload["display"]
+    payload["display"] = f"ответ #{reply_id} на #{message_id} на странице\n" + payload["display"]
     return payload
 
 
 def unanswered(path):
-    """Номера сообщений, которые агент получил и которые ждут его ответа, а он ещё не ответил."""
-    delivered = catalog.read_delivered(path)
-    answered = {r["id"] for r in catalog.read_replies(path)}
+    """Номера сообщений человека, которые агент получил и которые ждут его ответа, а он ещё не ответил.
+
+    Ответ агента с reply_to=N закрывает в unanswered только конкретное #N."""
+    journal = catalog.load_journal(path)
+    delivered = journal.delivered
+    answered = {
+        m.get("reply_to")
+        for m in journal.active_messages()
+        if m.get("author") == "agent" and m.get("origin") == "agent_reply"
+    }
     return [
-        r["id"]
-        for r in catalog.read_messages(path)
-        if r["id"] <= delivered and wants_reply(r) and r["id"] not in answered
+        m["id"] for m in journal.human_messages() if m["id"] <= delivered and wants_reply(m) and m["id"] not in answered
     ]
 
 

@@ -1,4 +1,4 @@
-"""Страница MR: аннотация агента, привязанная к диффу, в шаблоне assets/page.html."""
+"""Страница MR: аннотация агента из журнала, привязанная к диффу, в шаблоне assets/page.html."""
 
 import html
 import json
@@ -12,9 +12,8 @@ import catalog
 import discussions
 import feedback
 import live
-import schema
 from analysis import file_key
-from patch import side_lines, trim
+from patch import trim
 
 PAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "assets", "page.html")
 # Карта CDN собирается из frontend/ и встаёт в шаблон: импорты — в import map, стили — в <link>
@@ -55,70 +54,8 @@ CHROME_FLAGS = [
 ]
 
 
-class FormError(ValueError):
-    """Аннотация нарушает схему: lines — все нарушения строками «<место>: <что не так>»."""
-
-    def __init__(self, name, lines):
-        self.lines = lines
-        super().__init__(
-            f"{name}: " + "; ".join(lines) + "; исправьте аннотацию по схеме assets/annotations.schema.json"
-        )
-
-
-def duplicate_files(groups):
-    """Нарушения: файл стоит больше чем в одной группе — читатель не знает, где его искать, а порядок чтения рвётся."""
-    seen, lines = {}, []
-    for gi, g in enumerate(groups):
-        if not isinstance(g, dict):
-            continue
-        for fi, item in enumerate(g.get("files", [])):
-            if not isinstance(item, dict):
-                continue
-            p = item.get("path")
-            if p is None:
-                continue
-            if p in seen:
-                lines.append(
-                    f"groups[{gi}].files[{fi}]: файл {p} уже в группе groups[{seen[p]}] — оставь его в одной группе"
-                )
-            else:
-                seen[p] = gi
-    return lines
-
-
-def check_annotations(path, ann):
-    """Проверяет форму annotations.json по схеме и повторы файлов; не та форма — FormError со всеми нарушениями."""
-    groups = ann.get("groups", []) if isinstance(ann, dict) else []
-    lines = schema.validate(ann) + duplicate_files(groups)
-    if lines:
-        raise FormError(catalog.annotations_file(path), lines)
-
-
-def scattered_themes(groups):
-    """Нарушения: темы, группы которых идут не подряд, — страница считает их разными темами."""
-    done, last, warnings = set(), "", []
-    for i, g in enumerate(groups):
-        theme = g["theme"]
-        if theme and theme != last and theme in done:
-            warnings.append(f"groups[{i}].theme: группы темы «{theme}» идут не подряд — сгруппируйте их рядом")
-            done.discard(theme)
-        if theme:
-            done.add(theme)
-        last = theme
-    return warnings
-
-
-def load_annotations(path, files):
-    """Привязывает комментарии агента к файлам и строкам диффа; что не привязалось — в предупреждения."""
-    ann = None
-    warnings = []
-    # Пока агент пишет новую аннотацию, страница показывает разбор без неё
-    if catalog.annotations_stale(path):
-        warnings.append("annotations.json: от прошлого разбора — запиши аннотацию заново")
-    else:
-        ann = catalog.read_annotations(path)
-        if ann is not None:
-            check_annotations(path, ann)
+def load_groups(journal, files):
+    """Привязывает снимок групп из журнала к файлам разбора; нераспределённые файлы «читать» уходят в «Без группы»."""
     by_path = {}
     for i, f in enumerate(files):
         for p in (f["old"], f["new"]):
@@ -126,54 +63,46 @@ def load_annotations(path, files):
                 by_path.setdefault(p, i)
 
     reading = [i for i, f in enumerate(files) if f["category"] == "read"]
-    if ann is None:
-        return {
-            "summary": "",
-            "comments": [],
-            "groups": [
-                {
-                    "id": "",
-                    "title": "Читать",
-                    "description": "",
-                    "theme": "",
-                    "placeholder": False,
-                    "files": [{"file": i, "role": "read", "note": ""} for i in reading],
-                }
-            ],
-        }, warnings
+    if journal.groups is None:
+        return [
+            {
+                "title": "Читать",
+                "description": "",
+                "theme": "",
+                "placeholder": False,
+                "files": [{"file": i, "role": "read", "note": ""} for i in reading],
+            }
+        ]
 
     seen, groups = set(), []
-    for gi, g in enumerate(ann.get("groups", [])):
+    for g in journal.groups:
         entries_ = []
-        for fi, item in enumerate(g.get("files", [])):
+        for item in g.get("files", []):
             i = by_path.get(item.get("path"))
-            if i is None:
-                warnings.append(f"groups[{gi}].files[{fi}]: в MR нет файла {item.get('path')}")
-            elif i in seen:
-                warnings.append(f"groups[{gi}].files[{fi}]: файл {item.get('path')} уже в другой группе")
-            else:
+            if i is not None and i not in seen:
                 seen.add(i)
                 entries_.append({"file": i, "role": item.get("role", "read"), "note": item.get("note", "")})
-        groups.append(
-            {
-                "id": g.get("id") or "",
-                "title": g.get("title", ""),
-                "description": g.get("description", ""),
-                "theme": g.get("theme") or "",
-                "placeholder": False,
-                "files": entries_,
-            }
-        )
-    warnings += scattered_themes(groups)
+        did = g.get("description_id")
+        desc = ""
+        if did is not None and not journal.is_deleted(did):
+            desc = journal.messages[did]["text"]
+        else:
+            did = None
+        group_entry = {
+            "title": g.get("title", ""),
+            "description": desc,
+            "theme": g.get("theme") or "",
+            "placeholder": False,
+            "files": entries_,
+        }
+        if did is not None:
+            group_entry["description_id"] = did
+        groups.append(group_entry)
+
     lost = [i for i in reading if i not in seen]
     if lost:
-        warnings.append(
-            f"groups: файлы «читать» без группы ({len(lost)}): "
-            + ", ".join(files[i]["new"] or files[i]["old"] for i in lost)
-        )
         groups.append(
             {
-                "id": "",
                 "title": "Без группы",
                 "description": "Агент не отнёс эти файлы ни к одной группе.",
                 "theme": "",
@@ -181,39 +110,7 @@ def load_annotations(path, files):
                 "files": [{"file": i, "role": "read", "note": ""} for i in lost],
             }
         )
-
-    lines = {}
-    comments = []
-    ids = set()
-    for ci, c in enumerate(ann.get("comments", [])):
-        p = c.get("path")
-        i = by_path.get(p)
-        if i is None:
-            warnings.append(f"comments[{ci}]: файла {p} нет в MR")
-            continue
-        side = "old" if c.get("side") == "old" else "new"
-        if i not in lines:
-            lines[i] = side_lines(files[i]["patch"])
-        line, lost = c.get("line"), False
-        if line is not None and line not in lines[i][side]:
-            warnings.append(f"comments[{ci}]: {p}:{line} ({side}) нет в диффе — комментарий ушёл в шапку файла")
-            line, lost = None, True
-        cid = discussions.comment_id(c)
-        if cid == "summary" and c.get("id") is not None:
-            warnings.append(
-                f"comments[{ci}].id: id summary зарезервирован для summary аннотации — дай комментарию другой id"
-            )
-        elif cid in ids and c.get("id") is not None:
-            warnings.append(f"comments[{ci}].id: два комментария с id {cid} — дай каждому свой id")
-        # Одинаковые комментарии старой аннотации без id различает номер повтора: предупреждать о них не о чем
-        base, n = cid, 1
-        while cid in ids:
-            n += 1
-            cid = f"{base}-{n}"
-        ids.add(cid)
-        comments.append({"id": cid, "file": i, "side": side, "line": line, "lost": lost, "text": c.get("text", "")})
-
-    return {"summary": ann.get("summary", ""), "groups": groups, "comments": comments}, warnings
+    return groups
 
 
 # Патч файла категории generated — lock-файл на сто тысяч строк — страница не рисует целиком: сверх предела
@@ -243,19 +140,27 @@ def limit_generated(data):
         f["key"] = file_key({k: v for k, v in f.items() if k != "key"})
 
 
-def page_data(path):
-    """Данные страницы: карта, аннотация и переписка — сообщения человека и ответы агента на них.
+def page_data(path, journal=None):
+    """Данные страницы: карта, аннотация и переписка из единого журнала.
 
     Рабочее дерево правили после разбора — карта и строки нового снимка."""
     version = catalog.data_version(path)
     m = catalog.read_analysis(path)
     if any("key" not in f for f in m["files"]):
         raise ValueError("каталог разметки старой версии — запустите --prepare заново")
-    ann, warnings = load_annotations(path, m["files"])
+    j = journal if journal is not None else catalog.load_journal(path)
+    groups = load_groups(j, m["files"])
     cur = live.load(path, m.get("head"))
     data = cur or m
-    # Переписка живёт в файлах каталога, а не на странице: после перезагрузки она снова на своих строках
-    data["ann"], data["messages"] = live.carry(ann, catalog.read_messages(path), m, cur)
+    carried_groups = live.carry_groups(groups, m, cur)
+    summary = j.active_summary()
+    data["ann"] = {"summary": summary["text"] if summary else "", "groups": carried_groups}
+    anchored = [
+        msg
+        for msg in j.active_messages()
+        if msg.get("origin") in ("annotation", "agent_question", "human_question") and msg.get("path") is not None
+    ]
+    carried = {c["id"]: c for c in live.carry_messages(anchored, m, cur)}
     data["analyzed"] = m.get("head")
     # Правила, по которым агент писал аннотацию, — разобранного снимка, а не живого; человеку — путь с `~`
     data["rules"] = (m.get("rules") or {}).get("display")
@@ -263,14 +168,10 @@ def page_data(path):
     # Адрес формы фидбека отдаёт сервер: во фронтенде своей копии репозитория и шаблона нет
     data["feedback"] = feedback.template_url()
     data["version"] = version
-    data["replies"] = catalog.read_replies(path)
-    questions = live.carry_messages(catalog.read_questions(path), m, cur)
-    data["discussions"] = discussions.collect(
-        data["ann"], data["files"], data["messages"], data["replies"], catalog.read_resolved(path), questions
-    )
-    data["delivered"] = catalog.read_delivered(path)
+    data["discussions"] = discussions.collect(j, carried_groups, catalog.read_resolved(path), carried)
+    data["delivered"] = j.delivered
     limit_generated(data)
-    return data, warnings
+    return data
 
 
 def cdn_parts():
@@ -290,8 +191,8 @@ def cdn_parts():
     }
 
 
-def build_page(path):
-    data, warnings = page_data(path)
+def build_page(path, journal=None):
+    data = page_data(path, journal=journal)
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     with open(PAGE) as f:
         template = f.read()
@@ -301,7 +202,7 @@ def build_page(path):
             parts[name] = f.read()
     # Один проход по шаблону: дифф самой страницы и заголовок MR несут заглушки в тексте, и вставленное
     # повторно не разбирается
-    return re.sub(r"__([A-Z_]+?)__", lambda m: parts.get(m.group(1), m.group(0)), template), warnings
+    return re.sub(r"__([A-Z_]+?)__", lambda m: parts.get(m.group(1), m.group(0)), template)
 
 
 # Chrome на macOS не лежит в PATH: его бинарники — внутри приложений
@@ -332,14 +233,3 @@ def window_cmd(url):
 def open_window(cmd, log=None):
     err = sys.stderr if log is None else log
     return subprocess.Popen(cmd, stdout=err, stderr=err, start_new_session=True)
-
-
-def violations(path, need_annotations=False):
-    """Нарушения аннотации строками «<место>: <что не так>»: форма по схеме и привязка к диффу. Файлов не пишет."""
-    try:
-        _, found = build_page(path)
-    except FormError as e:
-        return list(e.lines)
-    if need_annotations and not catalog.has_annotations(path):
-        found.append("annotations.json: нет файла — запиши аннотацию")
-    return found

@@ -17,6 +17,19 @@ const STATUS_MARK_CLS = 'inline-block w-4 text-center font-bold';
 const ICON_COL_CLS = 'inline-block w-6 text-center';
 const THREAD_BTN_CLS = 'btn btn-xs h-7 text-[15px]';
 
+function MessageNumLink({id}: {id: number}) {
+  return (
+    <a
+      href={`#m${id}`}
+      data-msg-num={id}
+      class="font-mono text-[13px] text-base-content/60 hover:text-primary hover:underline mr-1"
+      onClick={e => e.stopPropagation()}
+    >
+      #{id}
+    </a>
+  );
+}
+
 function StatusIcon({state, err, view}: {state: ReplyState; err?: string; view: boolean}) {
   if (state === 'sending' && !view) {
     return <span class="loading loading-spinner loading-xs text-primary align-middle" title="отправляется" />;
@@ -41,7 +54,7 @@ function StatusIcon({state, err, view}: {state: ReplyState; err?: string; view: 
 }
 
 export function StatusEntry({state, text, id, err, view, rich = false}: EntryStatusProps) {
-  const prefix = id ? `#${id} ` : '';
+  const numLink = id !== undefined ? <MessageNumLink id={id} /> : null;
   const errNode = state === 'fail' ? <span class="text-error"> ({err ?? ''})</span> : null;
   if (rich) {
     return (
@@ -50,7 +63,7 @@ export function StatusEntry({state, text, id, err, view, rich = false}: EntrySta
           <StatusIcon state={state} err={err} view={view} />
         </span>{' '}
         <div class="min-w-0 flex-1">
-          {prefix}
+          {numLink}
           <Markdown text={text} />
           {errNode}
         </div>
@@ -62,7 +75,7 @@ export function StatusEntry({state, text, id, err, view, rich = false}: EntrySta
       <span class={ICON_COL_CLS}>
         <StatusIcon state={state} err={err} view={view} />
       </span>{' '}
-      {prefix}
+      {numLink}
       {text}
       {errNode}
     </>
@@ -96,9 +109,13 @@ export interface ThreadSlice {
   index: number | null;
 }
 
-// Адрес сообщения агента в срезе: страница ведёт по нему к сообщению и отмечает прочтение
-export const sliceSlot = (slice: ThreadSlice): string | undefined =>
-  slice.item?.type === 'agent' ? slice.item.slot : undefined;
+// Сквозной номер сообщения агента в срезе: по нему страница отмечает прочтение, когда начало попало в кадр
+export const sliceAgentId = (slice: ThreadSlice): number | undefined =>
+  slice.item?.type === 'agent' ? slice.item.id : undefined;
+
+// Сквозной номер любого сообщения в срезе (человека или агента): для якоря #mN
+export const sliceMessageId = (slice: ThreadSlice): number | undefined =>
+  slice.item?.type === 'agent' || slice.item?.type === 'sent' ? slice.item.id : undefined;
 
 export function buildThreadSlices(t: Thread): ThreadSlice[] {
   if (t.resolved) {
@@ -150,7 +167,7 @@ export function ThreadItemContent({
   // и ответ агента с кнопками «изменить/отменить» пропал бы из виду
   const lastItem = thread.items[thread.items.length - 1];
   const awaitingAgent = lastItem?.type === 'wait' || (lastItem?.type === 'sent' && lastItem.state !== 'fail');
-  const showResolve = actionable && thread.discussion !== undefined && !awaitingAgent;
+  const showResolve = actionable && thread.id !== undefined && !awaitingAgent;
   // Сообщение в очереди: номер уже есть, а агент его ещё не напечатал — текст и судьба ещё за человеком.
   // В очереди может стоять не только последнее сообщение треда, поэтому кнопки не зависят от slice.isLast
   const pendingMessage =
@@ -185,6 +202,7 @@ export function ThreadItemContent({
             </>
           )}
           <div class="min-w-0 flex-1">
+            {item.id > 0 && <MessageNumLink id={item.id} />}
             <Markdown text={item.text} />
           </div>
         </div>
@@ -286,21 +304,23 @@ function boxSliceClass(slice: ThreadSlice, isResolved: boolean, isSummary: boole
 
 export function ThreadBox({thread, view, actions}: {thread: Thread; view: boolean; actions: ThreadActions}) {
   const slices = buildThreadSlices(thread);
-  const isSummary = thread.discussion === 'a:summary';
+  const isSummary = thread.origin === 'annotation_summary';
   const content = (
     <div data-sent-file={thread.key}>
       {slices.map((slice, idx) => {
         const cls = boxSliceClass(slice, thread.resolved, isSummary, view);
-        const slot = sliceSlot(slice);
+        const agentId = sliceAgentId(slice);
+        const msgId = sliceMessageId(slice);
         if (!view && thread.resolved) {
           return (
             // biome-ignore lint/a11y/useSemanticElements: тред содержит блочный markdown, поэтому button не подходит
             <div
               key={idx}
+              id={msgId !== undefined ? `m${msgId}` : undefined}
               class={cls}
               role="button"
               tabIndex={0}
-              data-msg-slot={slot}
+              data-msg-id={agentId}
               onClick={() => actions.onReopen(thread.key)}
               onKeyDown={e => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -314,7 +334,13 @@ export function ThreadBox({thread, view, actions}: {thread: Thread; view: boolea
           );
         }
         return (
-          <div key={idx} class={cls} data-message-index={slice.index ?? undefined} data-msg-slot={slot}>
+          <div
+            key={idx}
+            id={msgId !== undefined ? `m${msgId}` : undefined}
+            class={cls}
+            data-message-index={slice.index ?? undefined}
+            data-msg-id={agentId}
+          >
             <ThreadItemContent thread={thread} slice={slice} view={view} actions={actions} />
           </div>
         );

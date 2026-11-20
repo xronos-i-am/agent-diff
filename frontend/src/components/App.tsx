@@ -40,8 +40,8 @@ const UNREAD_TOAST_MS = 8000;
 // адреса непрочитанного не несут и сюда не попадают
 const startInFrame = (top: number) => top >= 0 && top < window.innerHeight;
 
-function atTopInFrame(slot: string): boolean {
-  const el = document.querySelector(`[data-msg-slot="${slot}"]`);
+function atTopInFrame(id: number): boolean {
+  const el = document.querySelector(`[data-msg-id="${id}"]`);
   // Свёрнутый файл держит блок в разметке, но не показывает его: нулевой прямоугольник — не кадр
   if (!el?.getClientRects().length) return false;
   return startInFrame(el.getBoundingClientRect().top);
@@ -177,9 +177,9 @@ export function App({initialData, categories}: AppProps) {
   const tabIdRef = useRef(Math.random().toString(36).slice(2));
   const heartbeatTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const unreadTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-  // Слоты, о которых страница уже сказала тостом: повторно о них не сообщает
-  const announcedRef = useRef<Set<string>>(new Set());
+  const unreadTimersRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
+  // Номера сообщений агента, о которых страница уже сказала тостом: повторно о них не сообщает
+  const announcedRef = useRef<Set<number>>(new Set());
   const fileHandlesRef = useRef<Map<number, DiffHandle>>(new Map());
 
   const bumpTalk = useCallback(() => setTalkTick(n => n + 1), []);
@@ -190,30 +190,30 @@ export function App({initialData, categories}: AppProps) {
     toastTimerRef.current = setTimeout(() => setToastMsg(null), 3000);
   }, []);
 
-  const removeUnreadToast = useCallback((slot: string) => {
-    const timer = unreadTimersRef.current.get(slot);
+  const removeUnreadToast = useCallback((id: number) => {
+    const timer = unreadTimersRef.current.get(id);
     if (timer !== undefined) clearTimeout(timer);
-    unreadTimersRef.current.delete(slot);
-    setUnreadToasts(list => list.filter(item => item.slot !== slot));
+    unreadTimersRef.current.delete(id);
+    setUnreadToasts(list => list.filter(item => item.id !== id));
   }, []);
 
   const showUnreadToast = useCallback(
     (item: UnreadMessage) => {
-      setUnreadToasts(list => (list.some(old => old.slot === item.slot) ? list : [...list, item]));
-      const timer = setTimeout(() => removeUnreadToast(item.slot), UNREAD_TOAST_MS);
-      unreadTimersRef.current.set(item.slot, timer);
+      setUnreadToasts(list => (list.some(old => old.id === item.id) ? list : [...list, item]));
+      const timer = setTimeout(() => removeUnreadToast(item.id), UNREAD_TOAST_MS);
+      unreadTimersRef.current.set(item.id, timer);
     },
     [removeUnreadToast],
   );
 
   // Прочитано, когда начало сообщения попало в кадр при видимой вкладке: отметка и тост уходят вместе
   const markRead = useCallback(
-    (slots: string[]) => {
+    (ids: number[]) => {
       let changed = false;
-      for (const slot of slots) {
-        if (!talk.markRead(slot)) continue;
+      for (const id of ids) {
+        if (!talk.markRead(id)) continue;
         changed = true;
-        removeUnreadToast(slot);
+        removeUnreadToast(id);
       }
       if (changed) bumpTalk();
     },
@@ -224,20 +224,20 @@ export function App({initialData, categories}: AppProps) {
   // и наблюдатель об этом не сообщит — непрочитанные проверяются сами
   const readVisibleUnread = useCallback(() => {
     if (document.visibilityState !== 'visible') return;
-    const slots = talk.unread().flatMap(item => (atTopInFrame(item.slot) ? [item.slot] : []));
-    if (slots.length) markRead(slots);
+    const ids = talk.unread().flatMap(item => (atTopInFrame(item.id) ? [item.id] : []));
+    if (ids.length) markRead(ids);
   }, [talk, markRead]);
 
   // Тост ловит момент прихода, но не для сообщения, которое уже в кадре: его страница сразу отмечает прочитанным.
   // Пришедшее при скрытой вкладке ждёт возврата, и отсчёт тоста начинается с показа
   const announceUnread = useCallback(() => {
     if (document.visibilityState !== 'visible') return;
-    const fresh = talk.unread().filter(item => !announcedRef.current.has(item.slot));
+    const fresh = talk.unread().filter(item => !announcedRef.current.has(item.id));
     if (!fresh.length) return;
-    for (const item of fresh) announcedRef.current.add(item.slot);
-    const seen: string[] = [];
+    for (const item of fresh) announcedRef.current.add(item.id);
+    const seen: number[] = [];
     for (const item of fresh) {
-      if (atTopInFrame(item.slot)) seen.push(item.slot);
+      if (atTopInFrame(item.id)) seen.push(item.id);
       else showUnreadToast(item);
     }
     if (seen.length) markRead(seen);
@@ -369,16 +369,17 @@ export function App({initialData, categories}: AppProps) {
     const observed = new WeakSet<Element>();
     const io = new IntersectionObserver(entries => {
       if (document.visibilityState !== 'visible') return;
-      const slots: string[] = [];
+      const ids: number[] = [];
       for (const entry of entries) {
         if (!entry.isIntersecting || !startInFrame(entry.boundingClientRect.top)) continue;
-        const slot = (entry.target as HTMLElement).dataset.msgSlot;
-        if (slot) slots.push(slot);
+        const raw = (entry.target as HTMLElement).dataset.msgId;
+        const id = raw ? Number(raw) : Number.NaN;
+        if (!Number.isNaN(id)) ids.push(id);
       }
-      if (slots.length) markRead(slots);
+      if (ids.length) markRead(ids);
     });
     const watch = () => {
-      for (const el of document.querySelectorAll<HTMLElement>('[data-msg-slot]')) {
+      for (const el of document.querySelectorAll<HTMLElement>('[data-msg-id]')) {
         if (observed.has(el)) continue;
         observed.add(el);
         io.observe(el);
@@ -589,16 +590,10 @@ export function App({initialData, categories}: AppProps) {
       while (!disposed) {
         try {
           const ev = await postJson('events', {
-            cursor: talk.cursor(),
             version: versionRef.current,
             keys: dataRef.current.files.map(f => f.key),
           });
           if (disposed) return;
-          let replied = false;
-          for (const r of ev.replies || []) {
-            if (talk.reply(r, ev.cursor)) replied = true;
-          }
-          if (replied) bumpTalk();
           if (ev.data) {
             versionRef.current = ev.data.version;
             rebuildRef.current(ev.data);
@@ -1073,7 +1068,7 @@ export function App({initialData, categories}: AppProps) {
   // Клик по тосту ведёт к сообщению агента и закрывает тост
   const handleUnreadToast = useCallback(
     (item: UnreadMessage) => {
-      removeUnreadToast(item.slot);
+      removeUnreadToast(item.id);
       openUnreadMessage(item);
     },
     [removeUnreadToast, openUnreadMessage],
@@ -1085,9 +1080,13 @@ export function App({initialData, categories}: AppProps) {
   const thinkingIds = talk.thinking();
   const unreadList = talk.unread();
   const unreadByThread = new Map<number, number>();
-  for (const item of unreadList) unreadByThread.set(item.thread, (unreadByThread.get(item.thread) ?? 0) + 1);
+  const unreadIdSet = new Set<number>();
+  for (const item of unreadList) {
+    unreadByThread.set(item.thread, (unreadByThread.get(item.thread) ?? 0) + 1);
+    unreadIdSet.add(item.id);
+  }
   const toastItems: ToastItem[] = [
-    ...unreadToasts.map(item => ({key: item.slot, text: item.text, onClick: () => handleUnreadToast(item)})),
+    ...unreadToasts.map(item => ({key: String(item.id), text: item.text, onClick: () => handleUnreadToast(item)})),
     ...(toastMsg ? [{key: 'note', text: toastMsg}] : []),
   ];
   const generalThreads = talk.general();
@@ -1162,6 +1161,7 @@ export function App({initialData, categories}: AppProps) {
           categories={categories}
           groups={panelGroups}
           unreadByThread={unreadByThread}
+          unreadIds={unreadIdSet}
           folded={folded}
           curPath={curPath}
           lastOpened={lastOpened}

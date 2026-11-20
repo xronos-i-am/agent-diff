@@ -35,32 +35,30 @@ export const plural = (n: number): string =>
       ? 'сообщения'
       : 'сообщений';
 
-// Ссылка на тред для панели: у треда человека — номер корневого сообщения, у треда агента — его id;
-// у не дошедшего до сервера треда ссылки нет
-export const threadRef = (t: Pick<Thread, 'id' | 'author'>): string =>
-  t.id === undefined ? '' : t.author === 'agent' ? String(t.id) : `#${t.id}`;
-
-// Сколько ссылок на сообщения видно в панели: за началом треда ведёт ссылка на тред, за ранними
+// Сколько ссылок на сообщения видно в панели: за началом треда ведёт главная строка, за ранними
 // сообщениями — только «…», поэтому длинный тред не растягивает панель
 export const MAX_MESSAGE_LINKS = 2;
 
 export interface MessageLink {
   // Место сообщения среди items треда: по нему страница находит блок сообщения в треде
   index: number;
+  author: 'human' | 'agent';
   id: number | undefined;
   // Провалившаяся отправка: в треде она помечена ✗, и в панели её нельзя выдавать за ожидающую доставки
   failed: boolean;
   text: string;
 }
 
-// Ссылки на сообщения под ссылкой на тред: все сообщения человека, кроме первого, — оно и есть ссылка на тред.
-// У решённого треда сообщения не нарисованы, и вести к ним некуда
+// Ссылки на последние сообщения любого автора под главной строкой треда: у решённого треда сообщения свёрнуты
 export function messageLinks(t: Pick<Thread, 'resolved' | 'items'>): {links: MessageLink[]; hidden: number} {
   if (t.resolved) return {links: [], hidden: 0};
   const all: MessageLink[] = [];
   t.items.forEach((item, index) => {
-    if (index > 0 && item.type === 'sent') {
-      all.push({index, id: item.id, failed: item.state === 'fail', text: item.text});
+    if (index === 0 || item.type === 'wait') return;
+    if (item.type === 'sent') {
+      all.push({index, author: 'human', id: item.id, failed: item.state === 'fail', text: item.text});
+    } else {
+      all.push({index, author: 'agent', id: item.id, failed: false, text: item.text});
     }
   });
   return {links: all.slice(-MAX_MESSAGE_LINKS), hidden: Math.max(all.length - MAX_MESSAGE_LINKS, 0)};

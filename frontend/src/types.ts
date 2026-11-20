@@ -42,9 +42,9 @@ export interface GroupFile {
 }
 
 export interface AnnotationGroup {
-  id?: string;
   title?: string;
   description?: string;
+  description_id?: number;
   theme?: string;
   // Синтетическая группа страницы («Без группы»): треда у неё нет
   placeholder?: boolean;
@@ -74,15 +74,16 @@ export interface Anchor {
 }
 
 export interface DiscussionReply {
+  id?: number;
   author: 'human' | 'agent';
   text: string;
-  message?: number;
+  reply_to?: number;
   client_id?: string;
   state?: ReplyState;
 }
 
 export interface ServerDiscussion {
-  id?: string;
+  id?: number;
   author: 'human' | 'agent';
   origin: string;
   // Номер группы аннотации у треда с origin «annotation_group»
@@ -112,7 +113,7 @@ export interface PageData {
   titles: {general: string; group: string; out: string};
   // Адрес формы фидбека: кнопка тулбара ведёт на него в сохранённой странице
   feedback?: string;
-  version: number;
+  version: string;
   exported?: boolean;
   live?: {doc?: unknown} | null;
   delivered?: number;
@@ -120,6 +121,5 @@ export interface PageData {
   ann: AnnotationData;
   pairs: MovePair[];
   discussions?: ServerDiscussion[];
-  replies?: Array<{id: number; text: string}>;
   env?: Array<{problem: string; impact: string}>;
 }

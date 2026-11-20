@@ -1,6 +1,6 @@
 // Боковая панель навигации: вкладки «Треды», «Порядок чтения» и «Дерево».
 import {useLayoutEffect, useRef} from 'preact/hooks';
-import {label, messageLinks, type PanelTab, plural, TAB_LABELS, threadRef} from '../format.ts';
+import {label, messageLinks, type PanelTab, TAB_LABELS} from '../format.ts';
 import type {ListingGroup, Thread} from '../talk.ts';
 import * as fileToc from '../toc.ts';
 import type {AnalysisFile, CategoryKey, PageData} from '../types.ts';
@@ -12,8 +12,9 @@ export interface PanelProps {
   data: PageData;
   categories: Record<CategoryKey, string>;
   groups: ListingGroup[];
-  // Непрочитанные сообщения агента по ключу треда: подсветка строки и число у номера
+  // Непрочитанные сообщения агента по ключу треда и их id: подсветка строк и счётчик в главной строке
   unreadByThread: Map<number, number>;
+  unreadIds: Set<number>;
   folded: Set<string>;
   curPath: string | null;
   lastOpened: number | null;
@@ -75,6 +76,7 @@ function PanelThreadItem({
   view,
   isCurrent,
   unread,
+  unreadIds,
   onOpen,
   onOpenMessage,
 }: {
@@ -83,20 +85,15 @@ function PanelThreadItem({
   view: boolean;
   isCurrent: boolean;
   unread: number;
+  unreadIds: Set<number>;
   onOpen: (key: number) => void;
   onOpenMessage: (key: number, index: number) => void;
 }) {
-  const meta = [
-    thread.replies
-      ? `↳ ${thread.replies} ${plural(thread.replies)} · последнее ${thread.last === 'agent' ? '🤖' : '👤'}`
-      : '',
-    thread.lost ? '⚠ строка изменилась' : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const meta = thread.lost ? '⚠ строка изменилась' : '';
   const pathText = withPath && thread.path !== null ? thread.path : '';
-  const refText = threadRef(thread);
   const {links, hidden} = messageLinks(thread);
+  const totalMessages = thread.replies + 1;
+  const rootUnread = thread.author === 'agent' && thread.id !== undefined && unreadIds.has(thread.id);
 
   return (
     <div>
@@ -104,7 +101,7 @@ function PanelThreadItem({
         type="button"
         class={pitemCls(
           isCurrent,
-          `pl-[26px] ${thread.resolved ? 'opacity-55 ' : ''}${unread ? 'bg-primary/10 ' : ''}`,
+          `pl-[26px] ${thread.resolved ? 'opacity-55 ' : ''}${rootUnread ? 'bg-primary/10 ' : ''}`,
         )}
         data-panel-item="1"
         data-key={thread.key}
@@ -114,20 +111,23 @@ function PanelThreadItem({
           <span>{thread.author === 'agent' ? '🤖' : '👤'}</span>
           {pathText && <span class="flex-none font-mono text-base-content/60">{pathText}</span>}
           <span class="flex-1 min-w-0 truncate">{thread.text}</span>
-          {refText && (
-            <span data-thread-num="1" class="flex-none font-mono text-[13px] font-medium text-base-content/80">
-              {refText}
-            </span>
-          )}
-          {unread > 0 && (
+          {unread > 0 ? (
             <span
               data-unread={unread}
               class="flex-none rounded px-1 font-mono text-[13px] font-semibold text-primary"
-              title={`непрочитанных сообщений агента: ${unread}`}
+              title={`сообщений в треде: ${totalMessages}, непрочитанных: ${unread}`}
             >
-              ✉ {unread}
+              ✉ {totalMessages}/{unread}
             </span>
-          )}
+          ) : thread.replies >= 3 ? (
+            <span
+              data-thread-count={totalMessages}
+              class="flex-none rounded px-1 font-mono text-[13px] text-base-content/60"
+              title={`сообщений в треде: ${totalMessages}`}
+            >
+              ✉ {totalMessages}
+            </span>
+          ) : null}
           {thread.failed ? (
             <span class="inline-block w-4 text-center font-bold text-error cursor-help" title="не отправлено">
               ✗
@@ -143,25 +143,30 @@ function PanelThreadItem({
           …
         </div>
       )}
-      {links.map(link => (
-        <button
-          key={link.index}
-          type="button"
-          class="block w-full text-left border-0 border-l-[3px] border-l-transparent py-0.5 pr-3 text-sm leading-snug cursor-pointer hover:bg-base-200"
-          data-message-link={link.index}
-          style={{paddingLeft: NESTED_PAD}}
-          onClick={() => onOpenMessage(thread.key, link.index)}
-        >
-          <span class="flex gap-1.5 items-baseline">
-            <span
-              class={`flex-none font-mono text-[13px] ${link.failed ? 'font-bold text-error' : 'text-base-content/60'}`}
-            >
-              {link.failed ? '✗' : link.id === undefined ? '⏳' : `#${link.id}`}
+      {links.map(link => {
+        const isLinkUnread = link.author === 'agent' && link.id !== undefined && unreadIds.has(link.id);
+        return (
+          <button
+            key={link.index}
+            type="button"
+            class={`block w-full text-left border-0 border-l-[3px] border-l-transparent py-0.5 pr-3 text-sm leading-snug cursor-pointer hover:bg-base-200${isLinkUnread ? ' bg-primary/10' : ''}`}
+            data-message-link={link.index}
+            data-unread-link={isLinkUnread ? '1' : undefined}
+            style={{paddingLeft: NESTED_PAD}}
+            onClick={() => onOpenMessage(thread.key, link.index)}
+          >
+            <span class="flex gap-1.5 items-baseline">
+              <span class="flex-none">{link.author === 'agent' ? '🤖' : '👤'}</span>
+              <span
+                class={`flex-none font-mono text-[13px] ${link.failed ? 'font-bold text-error' : 'text-base-content/60'}`}
+              >
+                {link.failed ? '✗' : link.id === undefined ? '⏳' : `#${link.id}`}
+              </span>
+              <span class="flex-1 min-w-0 truncate">{link.text}</span>
             </span>
-            <span class="flex-1 min-w-0 truncate">{link.text}</span>
-          </span>
-        </button>
-      ))}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -242,6 +247,7 @@ export function Panel({
   categories,
   groups,
   unreadByThread,
+  unreadIds,
   folded,
   curPath,
   lastOpened,
@@ -351,6 +357,7 @@ export function Panel({
                       view={view}
                       isCurrent={t.key === lastOpened}
                       unread={unreadByThread.get(t.key) ?? 0}
+                      unreadIds={unreadIds}
                       onOpen={onOpenDiscussion}
                       onOpenMessage={onOpenMessage}
                     />

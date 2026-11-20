@@ -1,71 +1,19 @@
-"""Треды: комментарии агента из аннотации и сообщения человека в одной структуре.
-У треда стабильный id, автор, якорь, текст, ответы и статус; разговор ведут страница и Переписка."""
-
-import hashlib
-import json
-
-# 12 знаков hex — 48 бит: совпадение ключей двух комментариев одного разбора невероятно, а ключ короток
-_HASH_LEN = 12
+"""Треды: комментарии агента, описания групп, summary, вопросы и сообщения человека в одной структуре.
+У каждого сообщения сквозной целый номер #N, а ключ треда — номер его корневого сообщения."""
 
 # Виды сообщений, которые не замечание к диффу: просьба разобрать заново и обращение владельцу скилла
 REANALYZE = "reanalyze"
 FEEDBACK = "feedback"
 
 
-def comment_id(c):
-    """id комментария аннотации: явный от агента, а у старой аннотации без id — хеш пути, стороны,
-    строки и текста. Хеш берётся по записи annotations.json, а не по перенесённой строке: живая
-    правка двигает строку, а id остаётся."""
-    if c.get("id") is not None:
-        return c["id"]
-    key = json.dumps([c.get("path"), c.get("side"), c.get("line"), c.get("text")], ensure_ascii=False)
-    return "~" + hashlib.sha1(key.encode()).hexdigest()[:_HASH_LEN]
-
-
-def human_id(message_id):
-    """id треда человека — номер его корневого сообщения."""
-    return f"h:{message_id}"
-
-
-def question_id(number):
-    """id треда вопроса агента — номер его записи в questions.jsonl."""
-    return f"q:{number}"
-
-
-def is_question(thread):
-    """thread — id треда вопроса агента."""
-    return isinstance(thread, str) and thread.startswith("q:")
-
-
-def group_id(g):
-    """id треда группы: явный id группы или запасной ключ по хешу заголовка.
-
-    Явный id переживает правку заголовка и описания, а запасной держится за заголовок: без id группа,
-    переименованная при повторном анализе, начинает тред заново."""
-    if g.get("id"):
-        return g["id"]
-    return "~" + hashlib.sha1((g.get("title") or "").encode()).hexdigest()[:_HASH_LEN]
-
-
-def is_group(thread):
-    """thread — id треда группы аннотации."""
-    return isinstance(thread, str) and thread.startswith("g:")
-
-
-def thread_id(thread):
-    """id треда, которому принадлежит сообщение с thread: id треда агента или номер корневого
-    сообщения человека."""
-    return thread if isinstance(thread, str) else human_id(thread)
-
-
 def of_message(message):
-    """id треда, в который входит сообщение message."""
-    return human_id(message["id"]) if message.get("thread") is None else thread_id(message["thread"])
+    """Целочисленный id треда, в который входит сообщение message (номер корневого сообщения)."""
+    return message["thread"] if message.get("thread") is not None else message["id"]
 
 
 def feedback_root(message, records):
     """Корневое сообщение треда фидбека или None: такой может быть и сама message, и её корень по thread."""
-    by_id = {n["id"]: n for n in records}
+    by_id = records if isinstance(records, dict) else {n["id"]: n for n in records}
     cur = message
     while cur is not None:
         if cur.get("kind") == FEEDBACK:
@@ -73,10 +21,6 @@ def feedback_root(message, records):
         thread = cur.get("thread")
         cur = by_id.get(thread) if isinstance(thread, int) else None
     return None
-
-
-def _path(f, side):
-    return (f["old"] or f["new"]) if side == "old" else (f["new"] or f["old"])
 
 
 def _anchor(path, side, start, end, lost):
@@ -88,102 +32,87 @@ def _extra(n, *names):
     return {k: n[k] for k in names if n.get(k) is not None}
 
 
-def collect(ann, files, messages, replies, resolved=None, questions=()):
-    """Треды страницы: ann — аннотация на показанных файлах files, messages — сообщения на тех же
-    файлах, replies — ответы агента из Переписки, resolved — статусы по id треда (catalog.read_resolved),
-    questions — вопросы агента человеку (catalog.read_questions) с якорем на показанном снимке."""
+def collect(journal, ann_groups, resolved=None, carried=None):
+    """Треды страницы из журнала journal, групп ann_groups, статусов resolved и перенесённых якорей carried."""
     resolved = resolved or {}
-    answers = {}
-    for r in replies:
-        answers.setdefault(r["id"], []).append({"author": "agent", "text": r["text"]})
-    # Сообщение с thread — ответ человека в треде: номер корневого сообщения или id треда агента
-    threads = {}
-    for n in messages:
-        if n.get("thread") and not n.get("kind"):
-            threads.setdefault(n["thread"], []).append(n)
+    carried = carried or {}
 
-    def thread(key, first=()):
-        out = list(first)
-        for n in threads.get(key, []):
-            out.append({"author": "human", "text": n.get("text", ""), "message": n["id"], **_extra(n, "client_id")})
-            out += answers.get(n["id"], [])
+    threads = {}
+    for msg in journal.active_messages():
+        root = msg.get("thread")
+        if root is not None and msg.get("kind") != REANALYZE:
+            threads.setdefault(root, []).append(msg)
+
+    def format_replies(root_id):
+        out = []
+        for m in threads.get(root_id, []):
+            if m.get("author") == "human":
+                out.append({"id": m["id"], "author": "human", "text": m.get("text", ""), **_extra(m, "client_id")})
+            else:
+                out.append({"id": m["id"], "author": "agent", "text": m.get("text", ""), "reply_to": m.get("reply_to")})
         return out
 
     found = []
-    if ann.get("summary"):
+    summary = journal.active_summary()
+    if summary is not None:
+        sid = summary["id"]
         found.append(
             {
-                "id": "a:summary",
+                "id": sid,
                 "author": "agent",
-                "origin": "annotation",
+                "origin": "annotation_summary",
                 "anchor": _anchor(None, None, None, None, False),
-                "text": ann["summary"],
-                "replies": thread("a:summary"),
-                "status": resolved.get("a:summary", "open"),
+                "text": summary["text"],
+                "replies": format_replies(sid),
+                "status": resolved.get(sid, "open"),
             }
         )
+
     # Описание группы — первое сообщение треда под заголовком группы; группа без описания треда не имеет,
     # а синтетическая группа страницы («Без группы») — не группа агента
-    for gi, g in enumerate(ann.get("groups", [])):
-        if not g.get("description") or g.get("placeholder"):
+    for gi, g in enumerate(ann_groups):
+        did = g.get("description_id")
+        if did is None or g.get("placeholder") or journal.is_deleted(did):
             continue
-        key = f"g:{group_id(g)}"
+        msg = journal.messages[did]
         found.append(
             {
-                "id": key,
+                "id": did,
                 "author": "agent",
                 "origin": "annotation_group",
                 "group": gi,
                 "anchor": _anchor(None, None, None, None, False),
-                "text": g["description"],
-                "replies": thread(key),
-                "status": resolved.get(key, "open"),
+                "text": msg["text"],
+                "replies": format_replies(did),
+                "status": resolved.get(did, "open"),
             }
         )
-    for c in ann["comments"]:
-        key = f"a:{c['id']}"
-        found.append(
-            {
-                "id": key,
-                "author": "agent",
-                "origin": "annotation",
-                "anchor": _anchor(
-                    _path(files[c["file"]], c["side"]), c["side"], c["line"], c["line"], c.get("lost", False)
-                ),
-                "text": c["text"],
-                "replies": thread(key),
-                "status": resolved.get(key, "open"),
-            }
-        )
-    for q in questions:
-        key = question_id(q["id"])
-        found.append(
-            {
-                "id": key,
-                "author": "agent",
-                "origin": "agent_question",
-                "anchor": _anchor(q.get("path"), q.get("side"), q.get("start"), q.get("end"), q.get("lost", False)),
-                "text": q["text"],
-                "replies": thread(key),
-                "status": resolved.get(key, "open"),
-            }
-        )
-    for n in messages:
-        # Просьба о повторном анализе — не тред, а сообщение с thread — ответ в чужом треде
-        if n.get("kind") == REANALYZE or n.get("thread"):
-            continue
+
+    def make_thread(msg, author, origin):
+        mid = msg["id"]
+        n = carried.get(mid, msg)
         entry = {
-            "id": human_id(n["id"]),
-            "author": "human",
-            "origin": "human_question",
+            "id": mid,
+            "author": author,
+            "origin": origin,
             "anchor": _anchor(n.get("path"), n.get("side"), n.get("start"), n.get("end"), n.get("lost", False)),
-            "text": n.get("text", ""),
+            "text": msg.get("text", ""),
             **_extra(n, "code", "client_id"),
-            "replies": thread(n["id"], answers.get(n["id"], [])),
-            "status": resolved.get(human_id(n["id"]), "open"),
+            "replies": format_replies(mid),
+            "status": resolved.get(mid, "open"),
         }
-        # Страница отличает тред фидбека от вопроса по диффу: у сообщения без якоря своего признака нет
-        if n.get("kind"):
-            entry["kind"] = n["kind"]
-        found.append(entry)
+        if msg.get("kind"):
+            entry["kind"] = msg["kind"]
+        return entry
+
+    active = journal.active_messages()
+    for origin in ("annotation", "agent_question"):
+        for msg in active:
+            if msg.get("origin") == origin:
+                found.append(make_thread(msg, "agent", origin))
+
+    for msg in active:
+        if msg.get("author") == "human" and msg.get("thread") is None and msg.get("kind") != REANALYZE:
+            found.append(make_thread(msg, "human", "human_question"))
+
     return found

@@ -618,11 +618,7 @@ class AwkwardNames(unittest.TestCase):
                 ("A", None, "новый файл.txt"),
             },
         )
-        r = self.tool("--render", out)
-        # 1 — предупреждение «нет annotations.json», страница при этом собирается в памяти и не пишется
-        self.assertIn(r.returncode, (0, 1), r.stderr)
-        self.assertFalse(os.path.exists(os.path.join(out, "index.html")))
-        page_html, _ = page.build_page(out)
+        page_html = page.build_page(out)
         for name in ("с пробелом.txt", "новый файл.txt", "каталог с пробелом"):
             self.assertIn(name, page_html)
         # Кавычки в данных страницы экранированы: JSON не рвётся
@@ -817,10 +813,11 @@ class Analysis(RepoCase):
 class Command(RepoCase):
     """Запуск команды: где разрешается каталог разметки и как выглядит отказ."""
 
-    def tool(self, *args, cwd):
+    def tool(self, *args, cwd, stdin=None):
         return subprocess.run(
             [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), *args],
             cwd=cwd,
+            input=stdin,
             capture_output=True,
             text=True,
             check=False,
@@ -1019,70 +1016,74 @@ class Command(RepoCase):
         self.assertIn("; проверьте права или укажите другой каталог", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
-    def test_corrupt_annotations_on_render(self):
+    def test_annotate_corrupt_json_exits_1_and_writes_nothing(self):
         self.change()
         out = os.path.join(self.tmp, "out")
         self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
-        ann = catalog.annotations_file(out)
-        with open(ann, "w") as f:
-            f.write('{"summary":')
-        r = self.tool("--render", out, cwd=self.repo)
-        self.assertEqual(r.returncode, 4)
-        self.assertTrue(r.stderr.startswith(f"agent-diff: {ann}: "), r.stderr)
-        self.assertIn("строка 1", r.stderr)
+        r = self.tool("--annotate", out, cwd=self.repo, stdin='{"op": "summary"')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("невалидный JSON", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
+        self.assertFalse(os.path.exists(catalog.journal_file(out)))
 
-    def test_render_lists_every_violation_in_stderr_with_exit_1(self):
+    def test_annotate_lists_every_violation_in_stderr_with_exit_1_and_stops_server(self):
         self.change()
         out = os.path.join(self.tmp, "out")
         self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
-        with open(catalog.annotations_file(out), "w") as f:
-            json.dump({"summary": 1, "groups": [{"title": "g", "files": [{"path": "a", "role": "x"}]}]}, f)
-        r = self.tool("--render", out, cwd=self.repo)
+        self.addCleanup(lambda: self.tool("--stop", out, cwd=self.repo))
+        ops = json.dumps(
+            [
+                {"op": "summary", "text": 1},
+                {"op": "groups", "groups": [{"title": "g", "files": [{"path": "a.txt", "role": "x"}]}]},
+            ]
+        )
+        r = self.tool("--annotate", out, cwd=self.repo, stdin=ops)
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout, "")
-        self.assertEqual(len(r.stderr.strip().split("\n")), 2, r.stderr)
-        self.assertIn("summary: ожидался string", r.stderr)
-        self.assertIn("groups[0].files[0].role: ", r.stderr)
-        self.assertNotIn("!!!", r.stderr)
+        self.assertIn("op[0].text:", r.stderr)
+        self.assertIn("op[1].groups[0].files[0].role:", r.stderr)
+        self.assertFalse(os.path.exists(catalog.journal_file(out)))
 
-    def test_render_without_annotations_is_a_violation(self):
+    def test_annotate_names_file_in_two_groups(self):
         self.change()
         out = os.path.join(self.tmp, "out")
         self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
-        r = self.tool("--render", out, cwd=self.repo)
-        self.assertEqual(r.returncode, 1)
-        self.assertEqual(r.stderr.strip(), "annotations.json: нет файла — запиши аннотацию")
-
-    def test_render_names_file_in_two_groups(self):
-        self.change()
-        out = os.path.join(self.tmp, "out")
-        self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
-        with open(catalog.annotations_file(out), "w") as f:
-            json.dump(
+        self.addCleanup(lambda: self.tool("--stop", out, cwd=self.repo))
+        ops = json.dumps(
+            [
                 {
-                    "summary": "",
+                    "op": "groups",
                     "groups": [
                         {"title": "a", "files": [{"path": "a.txt"}]},
                         {"title": "b", "files": [{"path": "a.txt"}]},
                     ],
-                },
-                f,
-            )
-        r = self.tool("--render", out, cwd=self.repo)
+                }
+            ]
+        )
+        r = self.tool("--annotate", out, cwd=self.repo, stdin=ops)
         self.assertEqual(r.returncode, 1)
         self.assertIn("groups[1].files[0]: файл a.txt уже в группе groups[0]", r.stderr)
 
-    def test_serve_refuses_wrong_annotation_with_the_same_list(self):
+    def test_annotate_jsonl_prints_issued_ids_and_wakes_server(self):
         self.change()
         out = os.path.join(self.tmp, "out")
         self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
-        with open(catalog.annotations_file(out), "w") as f:
-            json.dump({"summary": 1, "groups": []}, f)
-        r = self.tool("--serve", out, "--no-open", cwd=self.repo)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("summary: ожидался string", r.stderr)
-        self.assertFalse(catalog.has_url(out))
+        self.addCleanup(lambda: self.tool("--stop", out, cwd=self.repo))
+        jsonl = "\n".join(
+            [
+                json.dumps({"op": "summary", "text": "суть"}),
+                json.dumps(
+                    {"op": "groups", "groups": [{"title": "G", "description": "desc", "files": [{"path": "a.txt"}]}]}
+                ),
+                json.dumps({"op": "comment", "path": "a.txt", "side": "new", "line": 1, "text": "комментарий"}),
+            ]
+        )
+        r = self.tool("--annotate", out, cwd=self.repo, stdin=jsonl)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        payload = json.loads(r.stdout)
+        self.assertEqual(payload["ids"], [1, 2, 3])
+        self.assertIn("#1", payload["display"])
+        self.assertTrue(catalog.has_url(out))
 
     def test_target_error_is_message(self):
         self.commit("a.txt", b"one\n")

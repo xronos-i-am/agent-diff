@@ -40,7 +40,7 @@ class BuildPage(unittest.TestCase):
                 },
                 f,
             )
-        return page.build_page(tmp)[0]
+        return page.build_page(tmp)
 
     def test_page_code_is_embedded_once(self):
         html = self.build("")
@@ -105,7 +105,7 @@ class SectionTitles(unittest.TestCase):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         catalog.write_analysis(d, {"title": "t", "files": []}, "", "")
-        data, _ = page.page_data(d)
+        data = page.page_data(d)
         self.assertEqual(sorted(data["titles"]), ["general", "group", "out"])
         self.assertTrue(all(data["titles"].values()))
 
@@ -113,66 +113,11 @@ class SectionTitles(unittest.TestCase):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         catalog.write_analysis(d, {"title": "t", "files": []}, "", "")
-        data, _ = page.page_data(d)
+        data = page.page_data(d)
         self.assertEqual(
             data["feedback"],
             "https://github.com/xronos-i-am/agent-diff/issues/new?template=feedback.md&labels=feedback",
         )
-
-
-class AnnotationsShape(unittest.TestCase):
-    def setUp(self):
-        self.dir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.dir)
-        self.ann_file = catalog.annotations_file(self.dir)
-        catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
-
-    def check_fails(self, raw, *parts):
-        with open(self.ann_file, "w") as f:
-            f.write(raw if isinstance(raw, str) else json.dumps(raw))
-        with self.assertRaises(ValueError) as e:
-            page.load_annotations(self.dir, [])
-        msg = str(e.exception)
-        self.assertIn(self.ann_file, msg)
-        self.assertIn("; ", msg)
-        for p in parts:
-            self.assertIn(p, msg)
-
-    def test_broken_json_names_file_and_line(self):
-        self.check_fails('{"summary":\n', "строка 2")
-
-    def test_invalid_shapes_raise_value_error_with_path_and_record_index(self):
-        self.check_fails([], "корень: ожидался object")
-        self.check_fails({"summary": "", "groups": [], "comments": "x"}, "comments: ожидался array")
-        self.check_fails({"summary": "", "groups": [], "comments": [{"path": "a"}, 1]}, "comments[1]")
-        self.check_fails({"summary": "", "groups": [1]}, "groups[0]")
-        self.check_fails({"summary": "", "groups": [{"title": "", "files": [1]}]}, "groups[0].files[0]")
-
-    def test_file_in_two_groups_is_a_violation(self):
-        raw = {
-            "summary": "",
-            "groups": [
-                {"title": "a", "files": [{"path": "x.py"}]},
-                {"title": "b", "files": [{"path": "x.py"}]},
-            ],
-        }
-        with open(self.ann_file, "w") as f:
-            json.dump(raw, f)
-        with self.assertRaises(page.FormError) as e:
-            page.load_annotations(self.dir, [])
-        self.assertEqual(len(e.exception.lines), 1)
-        self.assertIn("groups[1].files[0]", e.exception.lines[0])
-        self.assertIn("уже в группе groups[0]", e.exception.lines[0])
-
-    def test_all_violations_are_listed_with_place(self):
-        bad = {"summary": 1, "groups": [{"title": "g", "files": [{"path": "a", "role": "x"}]}]}
-        with open(self.ann_file, "w") as f:
-            json.dump(bad, f)
-        with self.assertRaises(page.FormError) as e:
-            page.load_annotations(self.dir, [])
-        self.assertEqual(len(e.exception.lines), 2)
-        self.assertTrue(e.exception.lines[0].startswith("summary: "))
-        self.assertTrue(e.exception.lines[1].startswith("groups[0].files[0].role: "))
 
 
 class WindowCmd(unittest.TestCase):
@@ -253,66 +198,18 @@ class LimitGenerated(unittest.TestCase):
 
 
 class Themes(unittest.TestCase):
-    """Необязательное поле theme у группы: старая аннотация без него проходит, а разорванная тема — предупреждение."""
-
     def groups(self, *themes):
         return [{"title": f"g{i}", "theme": t, "files": []} for i, t in enumerate(themes)]
 
     def test_adjacent_groups_of_one_theme_are_fine(self):
-        self.assertEqual(page.scattered_themes(self.groups("a", "a", "b", "", "")), [])
+        self.assertEqual(catalog._scattered_themes(self.groups("a", "a", "b", "", "")), [])
 
     def test_themeless_groups_are_never_scattered(self):
-        self.assertEqual(page.scattered_themes(self.groups("", "a", "", "")), [])
+        self.assertEqual(catalog._scattered_themes(self.groups("", "a", "", "")), [])
 
     def test_scattered_theme_is_named(self):
-        (w,) = page.scattered_themes(self.groups("a", "b", "a"))
+        (w,) = catalog._scattered_themes(self.groups("a", "b", "a"))
         self.assertIn("«a»", w)
-
-    def test_annotation_without_theme_renders_without_warnings(self):
-        tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmp)
-        files = [{"status": "M", "old": "a", "new": "a", "category": "read", "patch": "", "key": "k", "lines": []}]
-        with open(os.path.join(tmp, "map.json"), "w") as f:
-            json.dump({"title": "t", "files": files, "head": "h"}, f)
-        with open(os.path.join(tmp, "annotations.json"), "w") as f:
-            json.dump({"summary": "s", "groups": [{"title": "g", "files": [{"path": "a"}]}]}, f)
-        with mock.patch.object(catalog, "annotations_stale", return_value=False):
-            ann, warnings = page.load_annotations(tmp, files)
-        self.assertEqual(warnings, [])
-        self.assertEqual(ann["groups"][0]["theme"], "")
-
-    def test_theme_must_be_a_string(self):
-        with self.assertRaises(ValueError):
-            page.check_annotations("x", {"summary": "", "groups": [{"title": "", "files": [], "theme": 5}]})
-
-
-class ReservedCommentId(unittest.TestCase):
-    def test_comment_id_summary_is_reported_in_violations(self):
-        tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmp)
-        catalog.write_analysis(
-            tmp,
-            {
-                "title": "t",
-                "head": "h",
-                "files": [{"status": "M", "old": "a.py", "new": "a.py", "category": "read", "patch": "", "key": "k"}],
-            },
-            "",
-            "",
-        )
-        with open(catalog.annotations_file(tmp), "w") as f:
-            json.dump(
-                {
-                    "summary": "",
-                    "groups": [{"title": "g", "files": [{"path": "a.py"}]}],
-                    "comments": [{"id": "summary", "path": "a.py", "line": None, "text": "x"}],
-                },
-                f,
-            )
-        self.assertEqual(
-            page.violations(tmp),
-            ["comments[0].id: id summary зарезервирован для summary аннотации — дай комментарию другой id"],
-        )
 
 
 if __name__ == "__main__":

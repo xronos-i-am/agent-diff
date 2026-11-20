@@ -16,7 +16,7 @@ import type {Side} from '../types.ts';
 
 export interface PickedSelection extends SelectedSpan {
   rows: HTMLTableRowElement[];
-  thread?: string | number;
+  thread?: number;
   context?: string;
   range?: Range;
   fallbackRect?: DOMRect;

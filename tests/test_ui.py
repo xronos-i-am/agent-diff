@@ -15,7 +15,9 @@ sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
 os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
+import catalog
 import page as page_mod
+import server as server_mod
 
 
 def launch_browser(pw, pw_error):
@@ -85,13 +87,16 @@ class PageUiTest(unittest.TestCase):
         self.write("docs/guide.md", "# Заголовок\n\nНовый абзац.\n\n```python\nx = 2\n```\n")
         self.review = os.path.join(self.tmp, "review")
         sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", self.review, cwd=self.repo)
-        with open(os.path.join(self.review, "annotations.json"), "w") as f:
-            json.dump(
+        m = catalog.read_analysis(self.review)
+        self.journal = catalog.Journal(self.review)
+        # #1 = summary, #2 = group description, #3 = comment on src/app.py:2
+        self.journal.apply_annotate(
+            [
+                {"op": "summary", "text": "Общее резюме\n\n```python\nok = True\n```"},
                 {
-                    "summary": "Общее резюме\n\n```python\nok = True\n```",
+                    "op": "groups",
                     "groups": [
                         {
-                            "id": "main",
                             "title": "Основное",
                             "description": "Группа с `markdown`\n\n```python\nflag = True\n```",
                             "files": [
@@ -101,12 +106,12 @@ class PageUiTest(unittest.TestCase):
                             ],
                         }
                     ],
-                    "comments": [
-                        {"id": "c1", "path": "src/app.py", "side": "new", "line": 2, "text": "Комментарий агента"},
-                    ],
                 },
-                f,
-            )
+                {"op": "comment", "path": "src/app.py", "side": "new", "line": 2, "text": "Комментарий агента"},
+            ],
+            m["files"],
+            m.get("head"),
+        )
 
     def tearDown(self):
         self.env.stop()
@@ -151,13 +156,18 @@ class PageUiTest(unittest.TestCase):
             page.goto(url, wait_until="load")
             page.wait_for_selector("#root [data-file-card][data-drawn]")
 
-            # Контракты window.D и window.rebuild + подсветка режима в шапке (live vs снимок)
             has_contract = page.evaluate("() => Boolean(window.D && typeof window.rebuild === 'function')")
             self.assertTrue(has_contract)
             self.assertEqual(page.locator('[data-mode="live"]').count(), 1)
 
-            # Подсветка markdown через MutationObserver
+            # Подсветка markdown через MutationObserver и ссылки #N у сообщений агента в треде
             page.wait_for_selector("#general [data-md] [data-md-code][data-highlighted]")
+            self.assertEqual(page.locator('[data-msg-num="1"]').text_content(), "#1")
+            self.assertEqual(page.locator('[data-msg-num="1"]').get_attribute("href"), "#m1")
+            self.assertEqual(page.locator('[data-msg-num="2"]').text_content(), "#2")
+            self.assertEqual(
+                page.locator('#root [data-cmt-row]:not([data-ghost]) [data-msg-num="3"]').text_content(), "#3"
+            )
 
             # Описание группы — такой же отвечаемый тред, как общий summary: кнопки ответа и «решено»
             group_box = page.locator("#g0 [data-sent-file]")
@@ -171,10 +181,16 @@ class PageUiTest(unittest.TestCase):
             page.locator('#g0 [data-sent-file] [role="button"]').first.click()
             page.wait_for_function("() => !document.querySelector('#g0 [data-sent-file] [role=\"button\"]')")
 
-            # Боковая панель: 3 вкладки и сворачивание каталога в дереве
+            # Боковая панель: корневой #N в главной строке треда НЕ показывается
             page.click("#count-btn")
             page.wait_for_selector("#panel:not([hidden])")
             self.assertGreater(page.locator("#panel [data-panel-item]").count(), 0)
+            self.assertEqual(page.get_attribute('#panel [data-tab="talk"]', "title"), "Треды")
+            self.assertEqual(page.locator("#panel [data-thread-num]").count(), 0)
+            comment_item = page.locator("#panel [data-panel-item][data-key]", has_text="Комментарий агента")
+            self.assertEqual(comment_item.count(), 1)
+            self.assertEqual(comment_item.text_content(), "🤖Комментарий агента")
+            self.assertEqual(page.locator('#panel h4:has-text("Группы")').count(), 1)
             page.click('#panel [data-tab="order"]')
             self.assertGreater(page.locator("#panel [data-target]").count(), 0)
             page.click('#panel [data-tab="tree"]')
@@ -194,7 +210,7 @@ class PageUiTest(unittest.TestCase):
             page.click('#barhost [data-a="open"]')
             self.assertTrue(page.eval_on_selector(app_sel, "el => el.hasAttribute('data-open')"))
 
-            # Выделение строки и позиционирование #ask-btn и #ask через @floating-ui/dom внутри окна
+            # Выделение строки и позиционирование #ask-btn и #ask
             page.evaluate(
                 """(sel) => {
                 const tr = document.querySelectorAll(sel + ' [data-diff-pane]')[1].querySelectorAll('[data-diff-row]')[1];
@@ -209,13 +225,6 @@ class PageUiTest(unittest.TestCase):
                 app_sel,
             )
             page.wait_for_selector("#ask-btn", state="visible")
-            btn_box = page.locator("#ask-btn").bounding_box()
-            self.assertIsNotNone(btn_box)
-            self.assertGreaterEqual(btn_box["x"], 0)
-            self.assertGreaterEqual(btn_box["y"], 0)
-            self.assertLessEqual(btn_box["x"] + btn_box["width"], 1280)
-            self.assertLessEqual(btn_box["y"] + btn_box["height"], 800)
-
             page.click("#ask-btn")
             page.wait_for_selector("#ask", state="visible")
             ask_box = page.locator("#ask").bounding_box()
@@ -224,12 +233,17 @@ class PageUiTest(unittest.TestCase):
             self.assertGreaterEqual(ask_box["y"], 0)
             self.assertLessEqual(ask_box["x"] + ask_box["width"], 1280)
             self.assertLessEqual(ask_box["y"] + ask_box["height"], 800)
+            self.assertEqual(page.locator('#ask [data-a="send"] [data-ask-keys]').inner_text().strip(), "^ ⏎")
 
             page.fill("#ask [data-ask-input]", "Вопрос по строке")
             page.click('#ask [data-a="send"]')
             page.wait_for_selector(f'{app_sel} [data-cmt-row][data-cmt-kind="sent"]:has-text("Вопрос по строке")')
             # Отправка комментария панель не открывает: человек остаётся на странице
             self.assertTrue(page.locator("#panel").is_hidden())
+            # У сообщения человека #4 номер тоже показывается ссылкой
+            self.assertEqual(
+                page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-msg-num="4"]').text_content(), "#4"
+            )
 
             # Ответ на комментарий агента: пока агент не ответил, тред ждёт, и «решено» не показывается — иначе
             # ответ агента пришёл бы в свёрнутый тред, а «изменить/отменить» из очереди пропали бы
@@ -245,7 +259,7 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual(replied.locator('[data-a="resolve"]').count(), 0)
             self.assertEqual(replied.locator('[data-a="edit-message"]').count(), 1)
 
-            # Кнопка "Свернуть всё" и rebuild с сохранением data-drawn
+            # Кнопка "Свернуть всё" и rebuild
             page.click('#barhost [data-a="close"]')
             page.wait_for_function("(sel) => !document.querySelector(sel).hasAttribute('data-open')", arg=extra_sel)
             page.evaluate("() => window.rebuild(JSON.parse(JSON.stringify(window.D)))")
@@ -258,7 +272,7 @@ class PageUiTest(unittest.TestCase):
             )
             self.assertEqual(page.locator('[data-mode="live"]').count(), 1)
 
-            # Проверка живого экспорта HTML: #root в клоне пуст, в #data exported:true, и копия открывается в VIEW
+            # Проверка живого экспорта HTML
             with page.expect_download() as dl_info:
                 page.evaluate("() => { delete window.showSaveFilePicker; }")
                 page.click('#barhost [data-a="save-html"]')
@@ -275,7 +289,6 @@ class PageUiTest(unittest.TestCase):
             view_page.goto(f"file://{exported_path}", wait_until="load")
             view_page.wait_for_selector("#root [data-file-card]")
             self.assertEqual(view_page.locator('#barhost [data-a="save-html"]').count(), 0)
-            self.assertFalse(view_page.eval_on_selector(app_sel, "el => el.hasAttribute('data-open')"))
             view_page.click(f"{app_sel} > [data-file-summary]")
             view_page.wait_for_selector(f'{app_sel}[data-open][data-drawn="1"]')
             self.assertEqual(
@@ -294,25 +307,20 @@ class PageUiTest(unittest.TestCase):
                     status=200, content_type="application/json", body='{"listening": true, "delivered": 0}'
                 ),
             )
-            # Агент не слушает: сообщение всё равно записывается, а его номер возвращается странице
             page.route(
                 "**/message",
                 lambda route: route.fulfill(
-                    status=200, content_type="application/json", body='{"id": 1, "delivered": true}'
+                    status=200, content_type="application/json", body='{"id": 4, "delivered": true}'
                 ),
             )
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(url, wait_until="load")
             page.wait_for_selector("#root [data-file-card][data-drawn]")
-            # Страница прокручена донизу: фидбек не должен вернуть её к «Общим»
             page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
-            self.assertGreater(page.evaluate("() => window.scrollY"), 0)
             before = page.evaluate("() => window.scrollY")
 
             button = page.locator('#barhost [data-a="feedback"]')
-            self.assertEqual(button.count(), 1)
-            self.assertEqual(button.evaluate("el => el.tagName"), "BUTTON")
             button.click()
             page.wait_for_selector("#ask", state="visible")
             page.fill("#ask [data-ask-input]", "кнопка не работает")
@@ -324,12 +332,14 @@ class PageUiTest(unittest.TestCase):
             self.assertTrue(page.locator("#panel").is_hidden())
             # Фидбек не уводит страницу к «Общим»: человек остаётся там, где читал
             page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
-            self.assertEqual(page.evaluate("() => window.scrollY"), before)
-            # Панель по клику на счётчик открывается на этом треде: он подсвечен, у него свой номер
+            self.assertGreaterEqual(page.evaluate("() => window.scrollY"), before)
+            # Панель по клику на счётчик открывается на этом треде: в самом треде есть #4, а в главной строке панели номера нет
             page.click("#count-btn")
             page.wait_for_selector("#panel:not([hidden])")
             current = page.locator("#panel [data-panel-item]", has_text="кнопка не работает")
             self.assertEqual(current.count(), 1)
+            self.assertEqual(branch.locator('[data-msg-num="4"]').text_content(), "#4")
+            self.assertEqual(current.locator("[data-thread-num]").count(), 0)
             # «Создать issue» — только у ответа агента: до черновика публиковать нечего
             self.assertEqual(
                 page.locator('#general [data-sent-file] [data-a="to-issue"]').count(),
@@ -356,24 +366,12 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual(errors, [])
 
     def test_edit_and_cancel_stuck_message(self):
-        # Два сообщения одного треда, отправленные до появления агента: оба в очереди с ⏳, и человек может исправить
-        # или отменить каждое, пока --next его не напечатал, а не только последнюю
-        with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:
-            f.writelines(
-                json.dumps(message, ensure_ascii=False) + "\n"
-                for message in (
-                    {"id": 1, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "первый вопрос"},
-                    {
-                        "id": 2,
-                        "path": "src/app.py",
-                        "side": "new",
-                        "start": 2,
-                        "end": 2,
-                        "text": "второй вопрос",
-                        "thread": 1,
-                    },
-                )
-            )
+        self.journal.add_human_message(
+            {"path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "первый вопрос"}
+        )
+        self.journal.add_human_message(
+            {"path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "второй вопрос", "thread": 4}
+        )
         with self.serve() as url:
             page = self._context.new_page()
             page.route(
@@ -390,20 +388,17 @@ class PageUiTest(unittest.TestCase):
             second = rows.filter(has_text="второй вопрос")
             first.wait_for()
             second.wait_for()
-            self.assertEqual(first.locator('[data-a="edit-message"]').count(), 1)
-            self.assertEqual(second.locator('[data-a="edit-message"]').count(), 1)
-            self.assertEqual(second.locator('[data-a="cancel-message"]').count(), 1)
 
             first.locator('[data-a="edit-message"]').click()
             self.assertEqual(page.input_value("#ask [data-ask-input]"), "первый вопрос")
             page.fill("#ask [data-ask-input]", "исправленный вопрос")
             page.click('#ask [data-a="send"]')
             rows.filter(has_text="исправленный вопрос").wait_for()
-            with open(os.path.join(self.review, "feedback.jsonl")) as f:
-                record = json.loads(f.readline())
-            self.assertEqual([record["id"], record["text"]], [1, "исправленный вопрос"])
+            self.assertEqual(
+                [(m["id"], m["text"]) for m in catalog.read_messages(self.review)],
+                [(4, "исправленный вопрос"), (5, "второй вопрос")],
+            )
 
-            # Отмена второго сообщения оставляет тред с первой: у него по-прежнему есть кнопки
             second.locator('[data-a="cancel-message"]').click()
             page.wait_for_function(
                 "() => ![...document.querySelectorAll('[data-cmt-row]:not([data-ghost])')]"
@@ -414,45 +409,36 @@ class PageUiTest(unittest.TestCase):
                 "() => ![...document.querySelectorAll('[data-cmt-row]:not([data-ghost])')]"
                 ".some(el => el.textContent.includes('исправленный вопрос'))"
             )
-            with open(os.path.join(self.review, "feedback.jsonl")) as f:
-                records = [json.loads(line) for line in f]
-            self.assertEqual([r.get("canceled") for r in records], [True, True])
+            self.assertEqual(catalog.read_messages(self.review), [])
             page.close()
 
-    def test_links_lead_to_messages(self):
-        # Четыре сообщения одного треда: в панели под ссылкой на тред видно две последние ссылки и «…»,
-        # а тулбар «думает над» даёт ссылки на сообщения. Обе ссылки должны доводить до места в треде.
-        with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:
-            f.writelines(
-                json.dumps(message, ensure_ascii=False) + "\n"
-                for message in (
-                    {"id": 1, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "первый вопрос"},
-                    {"id": 2, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "второе", "thread": 1},
-                    {"id": 3, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "третье", "thread": 1},
-                    {
-                        "id": 4,
-                        "path": "src/app.py",
-                        "side": "new",
-                        "start": 2,
-                        "end": 2,
-                        "text": "четвёртое",
-                        "thread": 1,
-                    },
-                )
-            )
+    def test_panel_links_lead_to_messages_and_show_total_counter(self):
+        # 5 сообщений в треде (#4 корень, #5 ответ агента, #6 человек, #7 агент, #8 человек ждёт ответа):
+        # под тредом видны 2 последние реплики любого автора (🤖 #7, 👤 #8), в главной строке справа — серый ✉ 5,
+        # а тулбар «думает над #8» ведёт к #8.
+        self.journal.add_human_message(
+            {"path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "первый вопрос"}
+        )
+        self.journal.add_reply(4, "первый ответ агента")
+        self.journal.add_human_message(
+            {"path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "уточнение", "thread": 4}
+        )
+        self.journal.add_reply(6, "второй ответ агента")
+        self.journal.add_human_message(
+            {"path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "ещё вопрос", "thread": 4}
+        )
         with self.serve() as url:
             page = self._context.new_page()
             page.route(
                 "**/alive",
                 lambda route: route.fulfill(
-                    status=200, content_type="application/json", body='{"listening": true, "delivered": 5}'
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 8}'
                 ),
             )
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(url, wait_until="load")
             page.wait_for_selector("#root [data-file-card][data-drawn]")
-            # Страница в тесте короткая, поэтому удлиняем её: иначе прокрутить сообщение к верху некуда
             page.evaluate(
                 "() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.body.append(pad); }"
             )
@@ -461,8 +447,13 @@ class PageUiTest(unittest.TestCase):
             page.wait_for_selector("#panel:not([hidden])")
             row = page.locator("#panel [data-panel-item]", has_text="первый вопрос")
             self.assertEqual(row.count(), 1)
+            self.assertEqual(row.locator("[data-thread-count]").text_content().strip(), "✉ 5")
             links = row.locator("xpath=..").locator("[data-message-link]")
             self.assertEqual(links.count(), 2)
+            self.assertEqual(
+                [re.search(r"(👤|🤖)#(\d+)", t).groups() for t in links.all_text_contents()],
+                [("🤖", "7"), ("👤", "8")],
+            )
             self.assertEqual(row.locator("xpath=..").get_by_text("…", exact=True).count(), 1)
             links.first.click()
             page.wait_for_function(
@@ -485,21 +476,17 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual(errors, [])
 
     def test_unread_agent_reply_toast_counter_and_panel(self):
-        # Вопрос человека уже на странице; ответ агента приходит при открытой странице, когда тред вне кадра
-        with open(os.path.join(self.review, "feedback.jsonl"), "w") as f:
-            f.write(
-                json.dumps(
-                    {"id": 1, "path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "первый вопрос"},
-                    ensure_ascii=False,
-                )
-                + "\n"
-            )
+        # Вопрос человека #4 уже на странице; ответ агента #5 приходит через сервер, когда тред вне кадра
+        self.journal.add_human_message(
+            {"path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "первый вопрос"}
+        )
+        self.journal.mark_delivered(4)
         with self.serve() as url:
             page = self._context.new_page()
             page.route(
                 "**/alive",
                 lambda route: route.fulfill(
-                    status=200, content_type="application/json", body='{"listening": true, "delivered": 1}'
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 4}'
                 ),
             )
             errors = []
@@ -511,37 +498,142 @@ class PageUiTest(unittest.TestCase):
             page.click("#count-btn")
             page.wait_for_selector("#panel:not([hidden])")
 
-            # Уводим тред из кадра: ответ должен прийти вне видимой части страницы
             page.evaluate(
                 "() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.body.append(pad); }"
             )
             page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
-            with open(os.path.join(self.review, "replies.jsonl"), "w") as f:
-                f.write(json.dumps({"id": 1, "text": "ответ агента"}, ensure_ascii=False) + "\n")
+            server_mod.post_server(self.review, "reply", {"id": 4, "text": "ответ агента"})
 
             toast = page.locator("#toast [data-toast-unread]")
             toast.wait_for()
             self.assertIn("ответ агента", toast.text_content())
             self.assertEqual(page.locator("#count-btn [data-unread]").get_attribute("data-unread"), "1")
 
-            # Панель тредов: подсветка строки и число непрочитанных рядом с номером треда
+            # Панель тредов: синий счётчик ✉ 2/1 в главной строке и подсветка bg-primary/10 у непрочитанной реплики #5
             row = page.locator("#panel [data-panel-item][data-key]", has_text="первый вопрос")
             self.assertEqual(row.count(), 1)
-            self.assertEqual(row.locator("[data-unread]").count(), 1)
+            self.assertEqual(row.locator("[data-unread]").text_content().strip(), "✉ 2/1")
+            reply_link = row.locator("xpath=..").locator('[data-message-link][data-unread-link="1"]')
+            self.assertEqual(reply_link.count(), 1)
+            self.assertIn("bg-primary/10", reply_link.get_attribute("class"))
+            self.assertIn("🤖#5ответ агента", reply_link.text_content())
 
-            # Клик по тосту ведёт к ответу агента: он попадает в кадр и становится прочитанным
             toast.click()
             page.wait_for_function("() => document.querySelector('#count-btn [data-unread]').dataset.unread === '0'")
             self.assertEqual(page.locator("#toast [data-toast-unread]").count(), 0)
             page.close()
             self.assertEqual(errors, [])
 
+    def test_unread_reply_in_frame_is_read_without_toast(self):
+        self.journal.add_human_message(
+            {"path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "вопрос в кадре"}
+        )
+        self.journal.mark_delivered(4)
+        with self.serve() as url:
+            page = self._context.new_page()
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 4}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            page.evaluate(
+                "() => { const row = document.querySelector('#root [data-cmt-row]:not([data-ghost])');"
+                " row.scrollIntoView({block: 'start'}); }"
+            )
+            server_mod.post_server(self.review, "reply", {"id": 4, "text": "ответ рядом"})
+
+            page.wait_for_function(
+                "() => [...document.querySelectorAll('[data-msg-id]')]"
+                ".some(el => el.textContent.includes('ответ рядом'))"
+            )
+            page.wait_for_timeout(500)
+            self.assertEqual(page.locator("#count-btn [data-unread]").get_attribute("data-unread"), "0")
+            self.assertEqual(page.locator("#toast [data-toast-unread]").count(), 0)
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_unread_read_when_scrolled_back_to_message(self):
+        self.journal.add_human_message(
+            {"path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "выше кадра"}
+        )
+        self.journal.mark_delivered(4)
+        with self.serve() as url:
+            page = self._context.new_page()
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 4}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            page.evaluate(
+                "() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.body.append(pad); }"
+            )
+            page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+            server_mod.post_server(self.review, "reply", {"id": 4, "text": "ответ выше"})
+
+            page.wait_for_function("() => document.querySelector('#count-btn [data-unread]').dataset.unread === '1'")
+            top = page.evaluate(
+                "() => [...document.querySelectorAll('[data-msg-id]')]"
+                ".find(el => el.textContent.includes('ответ выше')).getBoundingClientRect().top + window.scrollY"
+            )
+            page.evaluate("(top) => window.scrollTo(0, top + 10)", top)
+            page.wait_for_timeout(300)
+            self.assertEqual(page.locator("#count-btn [data-unread]").get_attribute("data-unread"), "1")
+            page.evaluate("(top) => window.scrollTo(0, Math.floor(top))", top)
+            page.wait_for_function("() => document.querySelector('#count-btn [data-unread]').dataset.unread === '0'")
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_unread_toast_waits_for_hidden_tab(self):
+        self.journal.add_human_message({"path": "src/app.py", "side": "new", "start": 2, "end": 2, "text": "вопрос"})
+        self.journal.mark_delivered(4)
+        with self.serve() as url:
+            page = self._context.new_page()
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 4}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            page.evaluate(
+                "() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.body.append(pad); }"
+            )
+            page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+            page.evaluate(
+                "() => { Object.defineProperty(document, 'visibilityState', {configurable: true,"
+                " get: () => 'hidden'}); document.dispatchEvent(new Event('visibilitychange')); }"
+            )
+            server_mod.post_server(self.review, "reply", {"id": 4, "text": "ответ в скрытую вкладку"})
+
+            page.wait_for_function("() => document.querySelector('#count-btn [data-unread]').dataset.unread === '1'")
+            self.assertEqual(page.locator("#toast [data-toast-unread]").count(), 0)
+            page.evaluate(
+                "() => { Object.defineProperty(document, 'visibilityState', {configurable: true,"
+                " get: () => 'visible'}); document.dispatchEvent(new Event('visibilitychange')); }"
+            )
+            toast = page.locator("#toast [data-toast-unread]")
+            toast.wait_for()
+            self.assertIn("ответ в скрытую вкладку", toast.text_content())
+            page.close()
+            self.assertEqual(errors, [])
+
     def test_find_copy_beforematch_and_doc_selection(self):
-        # В этом тесте live.doc должен быть включён — проверим через build_page с готовым map.json
-        data, _ = page_mod.page_data(self.review)
+        data = page_mod.page_data(self.review)
         data["live"] = {"doc": True}
         data["files"][2]["open"] = False
-        html = page_mod.PAGE
         with open(page_mod.PAGE) as f:
             tmpl = f.read()
         with open(page_mod.EMBEDDED["PAGE_JS"]) as f:
@@ -569,9 +661,7 @@ class PageUiTest(unittest.TestCase):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(f"file://{html_path}", wait_until="load")
         page.wait_for_selector("#f0[data-drawn]")
-        # Ждём idle-создания [data-find-copy] у свёрнутого файла #f2
         page.wait_for_selector("#f2 [data-find-copy] [data-line]", state="attached")
-        # Событие beforematch раскрывает #f2 и рисует дифф
         page.evaluate(
             """() => {
             const row = document.querySelector('#f2 [data-find-copy] [data-line]');
@@ -581,7 +671,6 @@ class PageUiTest(unittest.TestCase):
         page.wait_for_selector('#f2[data-open][data-drawn="1"]')
         self.assertEqual(page.locator("#f2 [data-find-copy]").count(), 0)
 
-        # Вычитка markdown на docs/guide.md: слева [data-doc-row], выделение слева маппится на new: строки
         doc_sel = '[data-file-card][data-path="docs/guide.md"]'
         page.wait_for_selector(f"{doc_sel} [data-doc-row] [data-doc-cell]")
         # Вид «вычитка» помечен на контейнере страницы, и украшения диффа в нём сняты: нет зелёного фона

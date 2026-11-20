@@ -48,12 +48,12 @@ function threadsSignature(threads: Thread[]): string {
     .filter(t => t.line !== null && t.line !== undefined)
     .map(
       t =>
-        `${t.key}:${t.resolved}:${t.canReply}:${t.discussion ?? ''}:${t.line}:${t.side}:${t.items
+        `${t.key}:${t.resolved}:${t.canReply}:${t.id ?? ''}:${t.line}:${t.side}:${t.items
           .map(x =>
             x.type === 'sent'
               ? `s:${x.state}:${x.id ?? ''}:${x.text}:${x.err ?? ''}`
               : x.type === 'agent'
-                ? `a:${x.slot}:${x.text}`
+                ? `a:${x.id}:${x.text}`
                 : 'w',
           )
           .join('|')}`,

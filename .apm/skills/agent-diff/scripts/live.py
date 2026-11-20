@@ -41,21 +41,33 @@ def refresh(path):
 
 
 def carry_messages(messages, m, cur):
-    """Записи с местом на снимке (сообщения человека, вопросы агента) на показанном снимке: у каждой
-    снимок свой, и дельта у него своя. Снимка уже нет в репозитории — пути и строки остаются как есть."""
+    """Записи с местом на снимке (сообщения человека, вопросы и комментарии агента) на показанном снимке:
+    у каждой снимок свой, и дельта у него своя. Снимка уже нет в репозитории — пути и строки остаются как есть."""
     cfg = m.get("live")
     if not cfg:
         return messages
-    head = (cur or m)["head"]
-    return [
-        onto.message(n, delta(cfg["root"], n["snapshot"], head, cfg["renames"])) if n.get("snapshot") else n
-        for n in messages
-    ]
+    shown = cur or m
+    head = shown["head"]
+    files = shown["files"]
+    deltas = {}
+    lines_cache = {}
+    out = []
+    for n in messages:
+        snap = n.get("snapshot")
+        if snap and snap != head:
+            if snap not in deltas:
+                deltas[snap] = delta(cfg["root"], snap, head, cfg["renames"])
+            out.append(onto.message(n, deltas[snap], files, lines_cache))
+        else:
+            out.append(n)
+    return out
 
 
-def carry(ann, messages, m, cur):
-    """Аннотация и сообщения разбора m на показанном снимке: cur — живые данные из load или None."""
+def carry_groups(ann_groups, m, cur):
+    """Группы аннотации разбора m на показанном снимке: cur — живые данные из load или None."""
     cfg = m.get("live")
     if cfg and cur:
-        ann = onto.annotation(ann, m["files"], cur["files"], delta(cfg["root"], m["head"], cur["head"], cfg["renames"]))
-    return ann, carry_messages(messages, m, cur)
+        return onto.groups(
+            ann_groups, m["files"], cur["files"], delta(cfg["root"], m["head"], cur["head"], cfg["renames"])
+        )
+    return ann_groups

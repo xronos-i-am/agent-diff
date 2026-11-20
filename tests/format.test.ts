@@ -11,7 +11,6 @@ import {
   movedTitle,
   plural,
   stat,
-  threadRef,
   where,
 } from '../frontend/src/format.ts';
 import type {Thread} from '../frontend/src/talk.ts';
@@ -57,16 +56,7 @@ test('where: форматирует адресацию комментария', 
   assert.equal(where({path: 'a.py', side: 'new', start: 4, end: 7}), 'a.py new:4–7');
 });
 
-test('threadRef: у треда человека — номер корневого сообщения, у треда агента — его id', () => {
-  assert.equal(threadRef({id: 7, author: 'human'}), '#7');
-  assert.equal(threadRef({id: 'a:summary', author: 'agent'}), 'a:summary');
-  assert.equal(threadRef({id: 'q:1', author: 'agent'}), 'q:1');
-  assert.equal(threadRef({id: 'g:main', author: 'agent'}), 'g:main');
-  // Ещё не дошедший до сервера тред ссылки не имеет
-  assert.equal(threadRef({id: undefined, author: 'human'}), '');
-});
-
-test('messageLinks: под ссылкой на тред — последние два сообщения человека, ранние скрыты многоточием', () => {
+test('messageLinks: под тредом — до двух последних реплик любого автора, ранние скрыты многоточием', () => {
   const said = (id: number, text: string): Thread['items'][number] => ({
     type: 'sent',
     state: 'ok',
@@ -74,34 +64,42 @@ test('messageLinks: под ссылкой на тред — последние �
     text,
     err: undefined,
   });
-  const agent = (text: string): Thread['items'][number] => ({type: 'agent', text, slot: `slots/${text}`});
+  const agent = (id: number, text: string): Thread['items'][number] => ({type: 'agent', id, text});
   const links = (items: Thread['items'], resolved = false) => messageLinks({items, resolved});
 
-  // Корневое сообщение уже показано в самой ссылке на тред: строка под ней — только про следующие
-  assert.deepEqual(links([said(7, 'вопрос'), agent('ответ')]), {links: [], hidden: 0});
-  assert.deepEqual(links([said(7, 'вопрос'), agent('ответ'), said(9, 'уточнение')]), {
-    links: [{index: 2, id: 9, failed: false, text: 'уточнение'}],
+  // Корневое сообщение уже показано в главной строке треда; первая реплика (агента) показывается под тредом
+  assert.deepEqual(links([said(7, 'вопрос'), agent(8, 'ответ')]), {
+    links: [{index: 1, author: 'agent', id: 8, failed: false, text: 'ответ'}],
     hidden: 0,
   });
-  // Ответ агента в конце не мешает: ссылки ведут к сообщениям человека, а не к последней строке треда
-  assert.deepEqual(links([said(7, 'a'), said(9, 'b'), agent('ответ'), said(11, 'c')]).links, [
-    {index: 1, id: 9, failed: false, text: 'b'},
-    {index: 3, id: 11, failed: false, text: 'c'},
-  ]);
-  // Длинный тред панель не растягивает: видны два последних, ранние — за «…»
-  const long = links([said(7, 'a'), said(9, 'b'), said(11, 'c'), said(13, 'd'), said(15, 'e')]);
+  assert.deepEqual(links([said(7, 'вопрос'), agent(8, 'ответ'), said(9, 'уточнение')]), {
+    links: [
+      {index: 1, author: 'agent', id: 8, failed: false, text: 'ответ'},
+      {index: 2, author: 'human', id: 9, failed: false, text: 'уточнение'},
+    ],
+    hidden: 0,
+  });
+  // Индикатор ожидания (wait) в ссылки не попадает
+  assert.deepEqual(links([said(7, 'вопрос'), {type: 'wait'}]), {links: [], hidden: 0});
+  // Длинный тред панель не растягивает: видны две последние реплики любого автора, ранние — за «…»
+  const long = links([said(7, 'a'), agent(8, 'b'), said(9, 'c'), agent(10, 'd'), said(11, 'e')]);
   assert.deepEqual(
-    long.links.map(link => link.id),
-    [13, 15],
+    long.links.map(link => [link.author, link.id]),
+    [
+      ['agent', 10],
+      ['human', 11],
+    ],
   );
   assert.equal(long.hidden, 2);
-  // У треда агента своё слово стоит в ссылке на тред, поэтому ссылками становятся все сообщения человека
-  assert.deepEqual(links([agent('вопрос агента'), said(8, 'ответ человека')]).links, [
-    {index: 1, id: 8, failed: false, text: 'ответ человека'},
+  // У треда агента своё слово стоит в главной строке, под ней — реплики
+  assert.deepEqual(links([agent(1, 'вопрос агента'), said(2, 'ответ человека')]).links, [
+    {index: 1, author: 'human', id: 2, failed: false, text: 'ответ человека'},
   ]);
   // Провалившаяся отправка не выдаётся за ожидающую доставки: панель пометит её ✗, а не ⏳
   const failed: Thread['items'][number] = {type: 'sent', state: 'fail', id: undefined, text: 'не ушло', err: 'сеть'};
-  assert.deepEqual(links([said(7, 'a'), failed]).links, [{index: 1, id: undefined, failed: true, text: 'не ушло'}]);
+  assert.deepEqual(links([said(7, 'a'), failed]).links, [
+    {index: 1, author: 'human', id: undefined, failed: true, text: 'не ушло'},
+  ]);
   // Решённый тред свёрнут: сообщений в разметке нет, вести к ним некуда
   assert.deepEqual(links([said(7, 'a'), said(9, 'b')], true), {links: [], hidden: 0});
 });
@@ -154,7 +152,7 @@ test('computeInitialOpen: роль same и механика свёрнуты, я
     repo: 'r',
     old: '1',
     head: '2',
-    version: 1,
+    version: '1',
     titles: {general: 'Общие', group: 'Группы', out: 'Вне диффа'},
     pairs: [],
     files: [

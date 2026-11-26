@@ -12,3 +12,5 @@ devDependencies:
     - git: xronos-i-am/skill-kit
       ref: v0.3.27
       path: dev-skills
+      # с APM 0.37 пакет из подкаталога не ставится внутрь пакета того же репозитория
+      alias: dev-skills

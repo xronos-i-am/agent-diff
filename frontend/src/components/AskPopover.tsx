@@ -190,6 +190,9 @@ const submitHotkey = {
   pressed: (e: KeyboardEvent) => e.key === 'Enter' && (e.ctrlKey || e.metaKey),
 };
 
+// Просьба, которую кнопка подставляет в поле: одно и то же действие не набирают руками
+const DELETE_REQUEST_TEXT = 'Удали выделенный фрагмент';
+
 // Отправка в мягкой primary-заливке с рамкой: голубой текст держит цвет кнопки, а в тёмной теме светлеет
 // ради контраста; рамка отличает её от подсказки хоткея и делает кнопкой, а не надписью
 const SEND_BTN_CLS =
@@ -202,6 +205,8 @@ export interface AskPopoverProps {
   code: string;
   reference: ReferenceElement | null;
   agentOff: string | null;
+  // Есть выделение, к которому относится просьба: у нового сообщения это строки, у ответа и правки — нет
+  canRequestDelete?: boolean;
   // Правка уже отправленного сообщения: прежний текст в поле, кнопка «Сохранить» и подпись правки
   edit?: {text: string} | null;
   // Режим фидбека: поле стоит у кнопки тулбара, а не у выделенных строк
@@ -218,6 +223,7 @@ export function AskPopover({
   code,
   reference,
   agentOff,
+  canRequestDelete = false,
   edit = null,
   feedback = false,
   onOpenFromButton,
@@ -243,6 +249,18 @@ export function AskPopover({
     const trimmed = taRef.current?.value.trim() || '';
     if (!trimmed || agentOff) return;
     onSend(trimmed);
+  };
+
+  // Кнопка подставляет просьбу, а не отправляет: человек дополняет её или жмёт ^ ⏎. Набранное не теряется —
+  // просьба встаёт новой строкой; если она уже стоит отдельной строкой, второй раз не дописывается
+  const fillDeleteRequest = () => {
+    const ta = taRef.current;
+    if (!ta) return;
+    const value = ta.value;
+    const present = value.split('\n').some(line => line.trim() === DELETE_REQUEST_TEXT);
+    if (!value.trim()) ta.value = DELETE_REQUEST_TEXT;
+    else if (!present) ta.value = `${value.endsWith('\n') ? value : `${value}\n`}${DELETE_REQUEST_TEXT}`;
+    ta.focus({preventScroll: true});
   };
 
   return (
@@ -284,6 +302,16 @@ export function AskPopover({
           <pre class="max-h-40 overflow-auto mb-2 text-sm bg-base-200 border border-base-content/15 rounded-md p-1.5">
             {code}
           </pre>
+        )}
+        {canRequestDelete && (
+          <button
+            type="button"
+            class="btn btn-sm btn-ghost text-sm mb-1.5 -ml-1"
+            data-a="delete-selection"
+            onClick={fillDeleteRequest}
+          >
+            Удалить выделенный фрагмент
+          </button>
         )}
         <textarea
           ref={taRef}

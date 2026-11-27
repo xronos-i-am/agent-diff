@@ -296,6 +296,23 @@ class PageUiTest(unittest.TestCase):
             page.click("#ask-btn")
             page.wait_for_selector("#ask", state="visible")
             self.assertEqual(page.locator("#ask pre").inner_text(), "return")
+            # Быстрая просьба об удалении подставляет текст в поле, а не отправляет его: человек ещё правит
+            delete_btn = page.locator('#ask [data-a="delete-selection"]')
+            self.assertEqual(delete_btn.inner_text(), "Удалить выделенный фрагмент")
+            delete_btn.click()
+            self.assertEqual(page.input_value("#ask [data-ask-input]"), "Удали выделенный фрагмент")
+            # Повторный клик ту же просьбу не дублирует; набранное остаётся, просьба встаёт новой строкой
+            delete_btn.click()
+            self.assertEqual(page.input_value("#ask [data-ask-input]"), "Удали выделенный фрагмент")
+            page.fill("#ask [data-ask-input]", "Дополнение")
+            delete_btn.click()
+            self.assertEqual(page.input_value("#ask [data-ask-input]"), "Дополнение\nУдали выделенный фрагмент")
+            self.assertEqual(
+                page.locator(
+                    f'{app_sel} [data-cmt-row][data-cmt-kind="sent"]:has-text("Удали выделенный фрагмент")'
+                ).count(),
+                0,
+            )
             ask_box = page.locator("#ask").bounding_box()
             self.assertIsNotNone(ask_box)
             self.assertGreaterEqual(ask_box["x"], 0)
@@ -324,6 +341,7 @@ class PageUiTest(unittest.TestCase):
             # ответ агента пришёл бы в свёрнутый тред, а «изменить/отменить» из очереди пропали бы
             page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-a="reply"]').first.click()
             page.wait_for_selector("#ask", state="visible")
+            self.assertEqual(page.locator('#ask [data-a="delete-selection"]').count(), 0)
             page.fill("#ask [data-ask-input]", "Уточнение")
             page.click('#ask [data-a="send"]')
             replied = page.locator(
@@ -398,6 +416,7 @@ class PageUiTest(unittest.TestCase):
             button = page.locator('#barhost [data-a="feedback"]')
             button.click()
             page.wait_for_selector("#ask", state="visible")
+            self.assertEqual(page.locator('#ask [data-a="delete-selection"]').count(), 0)
             page.fill("#ask [data-ask-input]", "кнопка не работает")
             page.click('#ask [data-a="send"]')
 
@@ -466,6 +485,7 @@ class PageUiTest(unittest.TestCase):
 
             first.locator('[data-a="edit-message"]').click()
             self.assertEqual(page.input_value("#ask [data-ask-input]"), "первый вопрос")
+            self.assertEqual(page.locator('#ask [data-a="delete-selection"]').count(), 0)
             page.fill("#ask [data-ask-input]", "исправленный вопрос")
             page.click('#ask [data-a="send"]')
             rows.filter(has_text="исправленный вопрос").wait_for()

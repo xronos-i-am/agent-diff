@@ -1315,6 +1315,7 @@ export function App({initialData, categories}: AppProps) {
           code={ask.code}
           reference={ask.reference}
           agentOff={ask.edit || ask.feedback ? null : agentOff}
+          canRequestDelete={Boolean(ask.picked?.rows.length)}
           edit={ask.edit}
           feedback={ask.feedback}
           onOpenFromButton={() => setAsk(cur => (cur.picked ? {...cur, buttonVisible: false, open: true} : cur))}

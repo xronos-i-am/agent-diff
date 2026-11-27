@@ -440,6 +440,9 @@ class PageUiTest(unittest.TestCase):
             self.assertIsNotNone(chip_box)
             self.assertGreaterEqual(chip_box["y"] + 0.5, ta_box["y"] + ta_box["height"])
             self.assertLessEqual(chip_box["y"] + chip_box["height"], send_box["y"] + 0.5)
+            # Ряд кнопок отступает от левого края формы и от чипа над ним: целясь в чип, не попадёшь в «Отправить» (#115)
+            self.assertGreaterEqual(send_box["x"] - ta_box["x"], 7.5)
+            self.assertGreaterEqual(send_box["x"] - chip_box["x"], 7.5)
             delete_chip.click()
             self.assertEqual(page.input_value("#ask [data-ask-input]"), "Удали выделенный фрагмент")
             # Повторный клик ту же просьбу не дублирует; набранное остаётся, просьба встаёт новой строкой

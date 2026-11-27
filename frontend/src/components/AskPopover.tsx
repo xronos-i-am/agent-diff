@@ -529,7 +529,7 @@ export function AskPopover({
             ))}
           </div>
         ) : null}
-        <div class="flex flex-wrap gap-2 items-center mt-1.5">
+        <div class="flex flex-wrap gap-2 items-center mt-1.5 pl-2">
           <button
             type="button"
             class={SEND_BTN_CLS}

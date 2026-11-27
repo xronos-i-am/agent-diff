@@ -414,7 +414,7 @@ export function AskPopover({
     setPending(pendingRef.current);
   };
 
-  // Кнопка подставляет просьбу, а не отправляет: человек дополняет её или жмёт ^ ⏎. Набранное не теряется —
+  // Заготовка подставляет просьбу, а не отправляет: человек дополняет её или жмёт ^ ⏎. Набранное не теряется —
   // просьба встаёт новой строкой; если она уже стоит отдельной строкой, второй раз не дописывается
   const fillDeleteRequest = () => {
     const ta = taRef.current;
@@ -474,16 +474,6 @@ export function AskPopover({
             {code}
           </pre>
         )}
-        {canRequestDelete && (
-          <button
-            type="button"
-            class="btn btn-sm btn-ghost text-sm mb-1.5 -ml-1"
-            data-a="delete-selection"
-            onClick={fillDeleteRequest}
-          >
-            Удалить выделенный фрагмент
-          </button>
-        )}
         <textarea
           ref={taRef}
           data-ask-input="1"
@@ -494,6 +484,18 @@ export function AskPopover({
               : 'Текст сообщения · Ctrl+V / Shift+Insert — скриншот'
           }
         />
+        {canRequestDelete && (
+          <div class="flex flex-wrap gap-1.5 mt-1.5">
+            <button
+              type="button"
+              class="rounded-full border border-dashed border-base-content/30 bg-base-200/60 px-2.5 py-0.5 text-xs text-base-content/60 hover:bg-base-200 hover:text-base-content cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-content/40"
+              data-a="delete-selection"
+              onClick={fillDeleteRequest}
+            >
+              {`+ «${DELETE_REQUEST_TEXT}»`}
+            </button>
+          </div>
+        )}
         {pending.length > 0 && (
           <div class="flex flex-wrap gap-1.5 mt-1.5">
             {pending.map((img, i) => (

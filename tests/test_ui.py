@@ -430,16 +430,23 @@ class PageUiTest(unittest.TestCase):
             page.click("#ask-btn")
             page.wait_for_selector("#ask", state="visible")
             self.assertEqual(page.locator("#ask pre").inner_text(), "return")
-            # Быстрая просьба об удалении подставляет текст в поле, а не отправляет его: человек ещё правит
-            delete_btn = page.locator('#ask [data-a="delete-selection"]')
-            self.assertEqual(delete_btn.inner_text(), "Удалить выделенный фрагмент")
-            delete_btn.click()
+            # Заготовка об удалении подставляет текст в поле, а не отправляет его: человек ещё правит
+            delete_chip = page.locator('#ask [data-a="delete-selection"]')
+            self.assertEqual(delete_chip.inner_text(), "+ «Удали выделенный фрагмент»")
+            # Заготовка стоит под полем, а не над ним: читается как текст, который можно добавить
+            chip_box = delete_chip.bounding_box()
+            ta_box = page.locator("#ask [data-ask-input]").bounding_box()
+            send_box = page.locator('#ask [data-a="send"]').bounding_box()
+            self.assertIsNotNone(chip_box)
+            self.assertGreaterEqual(chip_box["y"] + 0.5, ta_box["y"] + ta_box["height"])
+            self.assertLessEqual(chip_box["y"] + chip_box["height"], send_box["y"] + 0.5)
+            delete_chip.click()
             self.assertEqual(page.input_value("#ask [data-ask-input]"), "Удали выделенный фрагмент")
             # Повторный клик ту же просьбу не дублирует; набранное остаётся, просьба встаёт новой строкой
-            delete_btn.click()
+            delete_chip.click()
             self.assertEqual(page.input_value("#ask [data-ask-input]"), "Удали выделенный фрагмент")
             page.fill("#ask [data-ask-input]", "Дополнение")
-            delete_btn.click()
+            delete_chip.click()
             self.assertEqual(page.input_value("#ask [data-ask-input]"), "Дополнение\nУдали выделенный фрагмент")
             self.assertEqual(
                 page.locator(

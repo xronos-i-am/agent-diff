@@ -42,7 +42,7 @@ import {type ReaskState, setBarHeight, Toolbar} from './Toolbar.tsx';
 const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
 // Текст сообщения, которое кнопка «В PR/MR» постит в тред; тот же текст агент опознаёт по SKILL.md
 const TO_REVIEW_TEXT = 'Отправь итог этого треда комментарием в PR/MR.';
-// Текст сообщения, которое кнопка «Создать issue» просит агента выпустить черновик фидбека; тот же текст в SKILL.md
+// Текст сообщения, которое кнопка «Создать issue» в треде просит агента выпустить черновик фидбека; тот же текст в SKILL.md
 const TO_ISSUE_TEXT = 'Создай issue из этого черновика фидбека.';
 // Сколько живёт тост непрочитанного сообщения агента
 const UNREAD_TOAST_MS = 8000;
@@ -838,8 +838,13 @@ export function App({initialData, categories}: AppProps) {
 
   // Отправка сообщения: локальная запись, POST серверу и отметка доставки — общая у вопроса и фидбека
   const postMessage = useCallback(
-    async (picked: PickedSelection, text: string, kind?: DiscussionKind) => {
-      const {key, rootKey, payload} = talk.send({...picked, text, ...(kind ? {kind} : {})});
+    async (picked: PickedSelection, text: string, kind?: DiscussionKind, direct?: boolean) => {
+      const {key, rootKey, payload} = talk.send({
+        ...picked,
+        text,
+        ...(kind ? {kind} : {}),
+        ...(direct ? {direct: true as const} : {}),
+      });
       bumpTalk();
       window.getSelection()?.removeAllRanges();
       try {
@@ -937,23 +942,23 @@ export function App({initialData, categories}: AppProps) {
   }, []);
 
   // Черновик фидбека уходит и без слушающего агента: сообщение ждёт в очереди, а человек получает ссылку
-  // на форму — претензию можно оставить, даже когда агент уже не слушает
+  // на форму — претензию можно оставить, даже когда агент уже не слушает. direct — сразу в issue, без черновика
   const sendFeedback = useCallback(
-    async (text: string) => {
+    async (text: string, direct?: boolean) => {
       const picked: PickedSelection = {...talk.select({path: null}), rows: []};
       try {
-        const {rootKey, res} = await postMessage(picked, text, 'feedback');
+        const {rootKey, res} = await postMessage(picked, text, 'feedback', direct);
         noteGeneralThread(rootKey);
         if (!res.delivered) showToast(`Агент не слушает — ${dataRef.current.feedback ?? AGENT_OFF}`);
       } catch (err) {
-        showToast(`Черновик не отправлен: ${(err as Error).message}`);
+        showToast(`Фидбек не отправлен: ${(err as Error).message}`);
       }
     },
     [talk, postMessage, noteGeneralThread, showToast],
   );
 
   const handleSend = useCallback(
-    async (text: string) => {
+    async (text: string, opts?: {direct?: boolean}) => {
       const cur = askRef.current;
       if (!text) return;
       // Правку сохраняем и без слушающего агента: сообщение всё равно ждёт в очереди
@@ -966,7 +971,7 @@ export function App({initialData, categories}: AppProps) {
       // Фидбек не ждёт слушающего агента: его тред и ссылка на форму нужны человеку и без агента
       if (cur.feedback) {
         closeAsk();
-        await sendFeedback(text);
+        await sendFeedback(text, opts?.direct);
         return;
       }
       const p = cur.picked;
@@ -1474,7 +1479,7 @@ export function App({initialData, categories}: AppProps) {
           edit={ask.edit}
           feedback={ask.feedback}
           onOpenFromButton={() => setAsk(cur => (cur.picked ? {...cur, buttonVisible: false, open: true} : cur))}
-          onSend={text => void handleSend(text)}
+          onSend={(text, opts) => void handleSend(text, opts)}
           onCancel={closeAsk}
         />
       )}

@@ -853,8 +853,20 @@ test('фидбек без выделения встаёт в «Общие» и �
   assert.equal(sent.payload.kind, 'feedback');
   assert.equal(sent.payload.path, null);
   assert.equal(sent.payload.thread, null);
+  assert.equal(sent.payload.direct, undefined);
   const [t] = talk.general();
   assert.equal(t.kind, 'feedback');
   assert.equal(t.path, null);
   assert.equal(t.start, null);
+});
+
+test('фидбек сразу в issue несёт direct в payload, а черновик — нет', () => {
+  const talk = createTalk({files: FILES});
+  const direct = talk.send({path: null, text: 'кнопка не работает', kind: 'feedback', direct: true});
+  assert.equal(direct.payload.kind, 'feedback');
+  assert.equal(direct.payload.direct, true);
+
+  const draft = talk.send({path: null, text: 'ещё одно замечание', kind: 'feedback'});
+  assert.equal(draft.payload.kind, 'feedback');
+  assert.equal(draft.payload.direct, undefined);
 });

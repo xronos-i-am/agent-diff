@@ -212,7 +212,8 @@ export interface AskPopoverProps {
   // Режим фидбека: поле стоит у кнопки тулбара, а не у выделенных строк
   feedback?: boolean;
   onOpenFromButton: () => void;
-  onSend: (text: string) => void;
+  // direct — отправка фидбека сразу в issue, без черновика на просмотр
+  onSend: (text: string, opts?: {direct?: boolean}) => void;
   onCancel: () => void;
 }
 
@@ -245,10 +246,10 @@ export function AskPopover({
     // reference — якорь формы: переход к другому треду инициализирует поле заново, как у новой формы
   }, [askOpen, title, initial, reference]);
 
-  const submit = () => {
+  const submit = (direct = false) => {
     const trimmed = taRef.current?.value.trim() || '';
     if (!trimmed || agentOff) return;
-    onSend(trimmed);
+    onSend(trimmed, direct ? {direct: true} : undefined);
   };
 
   // Кнопка подставляет просьбу, а не отправляет: человек дополняет её или жмёт ^ ⏎. Набранное не теряется —
@@ -286,7 +287,7 @@ export function AskPopover({
         onKeyDown={e => {
           if (submitHotkey.pressed(e)) {
             e.preventDefault();
-            submit();
+            submit(feedback);
           } else if (e.key === 'Escape') {
             e.preventDefault();
             onCancel();
@@ -326,9 +327,9 @@ export function AskPopover({
             data-a="send"
             aria-keyshortcuts="Control+Enter Meta+Enter"
             disabled={Boolean(agentOff)}
-            onClick={submit}
+            onClick={() => submit(feedback)}
           >
-            {feedback ? 'Черновик' : edit ? 'Сохранить' : 'Отправить агенту'}
+            {feedback ? 'Создать issue' : edit ? 'Сохранить' : 'Отправить агенту'}
             <span
               data-ask-keys="1"
               class="rounded-md bg-base-100 px-1.5 py-0.5 font-mono text-sm leading-none"
@@ -337,6 +338,17 @@ export function AskPopover({
               {submitHotkey.label}
             </span>
           </button>
+          {feedback && (
+            <button
+              type="button"
+              class="btn btn-sm text-base"
+              data-a="draft"
+              disabled={Boolean(agentOff)}
+              onClick={() => submit()}
+            >
+              Черновик
+            </button>
+          )}
           <button type="button" class="btn btn-sm text-base" data-a="cancel" onClick={onCancel}>
             Отмена
           </button>

@@ -60,6 +60,8 @@ export interface SendInput {
   thread?: number | null;
   // Вид обращения: «feedback» — претензия или пожелание владельцу скилла, а не замечание к диффу
   kind?: DiscussionKind;
+  // Фидбек этого сообщения агент отправляет в issue сразу, не дожидаясь просмотра черновика
+  direct?: true;
   [extra: string]: unknown;
 }
 
@@ -68,6 +70,7 @@ export interface MessagePayload extends Selection {
   thread: number | null;
   client_id: string;
   kind?: DiscussionKind;
+  direct?: true;
 }
 
 export interface SendResult {
@@ -387,6 +390,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       client_id,
     };
     if (message.kind) payload.kind = message.kind;
+    if (message.direct) payload.direct = true;
     return {key, rootKey: disc.key, client_id, payload};
   }
 

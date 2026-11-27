@@ -508,18 +508,19 @@ class PageUiTest(unittest.TestCase):
     def test_feedback_button_drafts_issue_and_export_links_to_form(self):
         with self.serve() as url:
             page = self._context.new_page()
+            posts = []
+
+            def on_message(route):
+                posts.append(json.loads(route.request.post_data))
+                route.fulfill(status=200, content_type="application/json", body='{"id": 4, "delivered": true}')
+
             page.route(
                 "**/alive",
                 lambda route: route.fulfill(
                     status=200, content_type="application/json", body='{"listening": true, "delivered": 0}'
                 ),
             )
-            page.route(
-                "**/message",
-                lambda route: route.fulfill(
-                    status=200, content_type="application/json", body='{"id": 4, "delivered": true}'
-                ),
-            )
+            page.route("**/message", on_message)
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(url, wait_until="load")
@@ -531,8 +532,16 @@ class PageUiTest(unittest.TestCase):
             button.click()
             page.wait_for_selector("#ask", state="visible")
             self.assertEqual(page.locator('#ask [data-a="delete-selection"]').count(), 0)
+            # В режиме фидбека две отправки: основная сразу создаёт issue, а «Черновик» присылает текст на просмотр
+            send = page.locator('#ask [data-a="send"]')
+            draft = page.locator('#ask [data-a="draft"]')
+            self.assertIn("Создать issue", send.text_content())
+            self.assertIn("^ ⏎", send.text_content())
+            self.assertEqual(draft.text_content().strip(), "Черновик")
             page.fill("#ask [data-ask-input]", "кнопка не работает")
             page.click('#ask [data-a="send"]')
+            self.assertEqual(posts[-1]["kind"], "feedback")
+            self.assertIs(posts[-1].get("direct"), True)
 
             branch = page.locator('#general [data-sent-file]:has-text("кнопка не работает")')
             branch.wait_for()
@@ -570,6 +579,63 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual(link.get_attribute("target"), "_blank")
             self.assertEqual(view_page.locator("#ask").count(), 0)
             view_page.close()
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_feedback_sends_direct_or_draft_without_listening_agent(self):
+        with self.serve() as url:
+            page = self._context.new_page()
+            posts = []
+
+            def on_message(route):
+                posts.append(json.loads(route.request.post_data))
+                route.fulfill(status=200, content_type="application/json", body='{"id": 4, "delivered": false}')
+
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": false, "delivered": 0}'
+                ),
+            )
+            page.route("**/message", on_message)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+
+            button = page.locator('#barhost [data-a="feedback"]')
+            button.click()
+            page.wait_for_selector("#ask", state="visible")
+            send = page.locator('#ask [data-a="send"]')
+            draft = page.locator('#ask [data-a="draft"]')
+            self.assertIn("Создать issue", send.text_content())
+            self.assertIn("^ ⏎", send.text_content())
+            self.assertEqual(draft.text_content().strip(), "Черновик")
+            # Без слушающего агента обе кнопки доступны: сообщение встаёт в очередь, а не теряется
+            self.assertFalse(send.is_disabled())
+            self.assertFalse(draft.is_disabled())
+
+            page.fill("#ask [data-ask-input]", "сразу в issue")
+            page.press("#ask [data-ask-input]", "Control+Enter")
+            page.locator('#general [data-sent-file]:has-text("сразу в issue")').wait_for()
+
+            button.click()
+            page.wait_for_selector("#ask", state="visible")
+            page.fill("#ask [data-ask-input]", "сначала черновик")
+            page.click('#ask [data-a="draft"]')
+            page.locator('#general [data-sent-file]:has-text("сначала черновик")').wait_for()
+
+            self.assertEqual([p.get("kind") for p in posts], ["feedback", "feedback"])
+            self.assertEqual([p.get("direct") for p in posts], [True, None])
+            # Обе отправки остались в очереди, а тост ведёт на форму GitHub
+            page.locator('#general span[title*="дойдёт"]').nth(1).wait_for()
+            for text in ("сразу в issue", "сначала черновик"):
+                box = page.locator(f'#general [data-sent-file]:has-text("{text}")')
+                self.assertEqual(box.locator('span[title*="дойдёт"]').count(), 1)
+            toast = page.locator("#toast")
+            toast.wait_for(state="visible")
+            self.assertIn("Агент не слушает", toast.text_content())
+            self.assertIn("issues/new?template=feedback.md", toast.text_content())
             page.close()
             self.assertEqual(errors, [])
 

@@ -793,8 +793,11 @@ def message_block(path, r, journal, wait=None):
     source = catalog.journal_file(path)
 
     if r.get("kind") == discussions.FEEDBACK:
-        # Обращение к владельцу скилла: у сообщения нет ни файла, ни строк — заголовок называет её вид
-        out_ = [f"◆ agent-diff #{r['id']} · фидбек"]
+        # Обращение к владельцу скилла: у сообщения нет ни файла, ни строк — заголовок называет её вид.
+        # direct — человек выбрал отправку сразу в issue, черновик на просмотр не нужен; в ответе треда
+        # флаг смысла не имеет — там уже есть черновик, о котором идёт речь
+        direct = r.get("direct") and thread is None
+        out_ = [f"◆ agent-diff #{r['id']} · фидбек" + (" · сразу в issue" if direct else "")]
     elif r.get("kind") == discussions.REANALYZE:
         # Просьба без строк и комментария: агенту хватает её названия и команды разбора
         out_ = [f"◆ agent-diff #{r['id']} · повторный анализ", "  человек просит разобрать рабочее дерево заново"]
@@ -857,6 +860,8 @@ def message(path, r, journal, wait=None):
     kind = r.get("kind") or (discussions.FEEDBACK if discussions.feedback_root(r, journal.messages) else None)
     if kind is not None:
         item["kind"] = kind
+    if kind == discussions.FEEDBACK and r.get("direct"):
+        item["direct"] = True
     for key in ("start_col", "end_col", "fragment", "thread", "snapshot"):
         if r.get(key) is not None:
             item[key] = r[key]

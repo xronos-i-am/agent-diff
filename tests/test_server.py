@@ -515,6 +515,13 @@ class ExchangeTest(unittest.TestCase):
         self.assertIn("◆ agent-diff #3 · фидбек · ответ в треде #1\n", out)
         self.assertIn("  твой последний ответ в треде:\n  🤖 ### Что получилось", out)
 
+    def test_direct_feedback_goes_straight_to_issue(self):
+        self.queue({"kind": "feedback", "text": "не работает кнопка", "direct": True})
+        payload = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])
+        self.assertIn("◆ agent-diff #1 · фидбек · сразу в issue\n", payload["display"])
+        self.assertEqual(payload["messages"][0]["direct"], True)
+        self.assertEqual(payload["messages"][0]["kind"], "feedback")
+
     def test_reanalysis_command_in_next(self):
         root = os.path.join(self.dir, "мой репо")
         with open(os.path.join(self.dir, "map.json"), "w") as f:

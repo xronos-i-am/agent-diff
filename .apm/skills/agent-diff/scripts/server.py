@@ -27,6 +27,9 @@ from gitcmd import DATA, ENV, NOTHING, OK, USAGE
 from output import emit
 from page import LAUNCHERS, build_page, open_window, page_data, window_cmd
 
+# Тело POST message ограничено до чтения: 25 МБ вложений в base64 — около 33 МБ плюс JSON, 35 МБ — с запасом
+MAX_MESSAGE_BODY = (catalog.MAX_IMAGES_BYTES * 4) // 3 + 2 * 1024 * 1024
+
 SERVER_GONE = "сервер страницы погас"
 
 # Состояния ответов --next и --reply: по ним агент решает, что делать дальше
@@ -192,14 +195,17 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
             pass
 
         def reply(self, code, body, ctype):
-            data = body.encode()
+            self.reply_bytes(code, body.encode(), ctype)
+
+        def reply_bytes(self, code, data, ctype, cache="no-store"):
             # Закрытая или обновлённая вкладка рвёт соединение, чаще всего висящий long-poll: трассировка в выводе сервера
             # читалась бы как его падение, а отвечать уже некому
             with contextlib.suppress(BrokenPipeError, ConnectionResetError):
                 self.send_response(code)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(data)))
-                self.send_header("Cache-Control", "no-store")
+                self.send_header("Cache-Control", cache)
+                self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -210,6 +216,15 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
             self.reply_json(code, {"error": error, "hint": hint, **extra})
 
         def do_GET(self):
+            # Вложение отдаётся относительным путём images/<имя> со страницы: имя проверяет каталог
+            images_prefix = f"/{token}/images/"
+            if self.path.startswith(images_prefix):
+                name = self.path[len(images_prefix) :]
+                try:
+                    data, ctype = catalog.read_image(path, name)
+                except (ValueError, OSError):
+                    return self.reply_error(404, "нет такого изображения")
+                return self.reply_bytes(200, data, ctype, "private, max-age=31536000, immutable")
             if self.path != f"/{token}/":
                 return self.reply_error(
                     404, "нет такой страницы", "откройте адрес из вывода --serve или позовите --open"
@@ -247,7 +262,14 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                     404, "нет такого адреса", "обновите страницу или откройте её заново через --open"
                 )
             try:
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                length = int(self.headers.get("Content-Length", 0))
+            except ValueError:
+                return self.reply_error(400, "битый Content-Length", "обновите страницу")
+            # Огромное тело не читаем: 413 приходит до того, как сервер выделит под него память
+            if action == "message" and length > MAX_MESSAGE_BODY:
+                return self.reply_error(413, "слишком большое сообщение", "не больше 25 МБ вложений на сообщение")
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
             except ValueError as e:
                 return self.reply_error(400, f"битый JSON запроса: {e}", "обновите страницу")
             try:
@@ -730,8 +752,8 @@ def last_agent_reply(journal, root_id, before_id):
 
 
 def wants_reply(r):
-    """Сообщение с комментарием ждёт ответа агента, а просьба о повторном анализе — нет."""
-    return r.get("kind") != discussions.REANALYZE and r.get("text") is not None
+    """Сообщение с комментарием или картинками ждёт ответа агента, а просьба о повторном анализе — нет."""
+    return r.get("kind") != discussions.REANALYZE and (r.get("text") is not None or bool(r.get("images")))
 
 
 def prepare_cmd(path):
@@ -829,7 +851,12 @@ def message_block(path, r, journal, wait=None):
             if len(lines) > MESSAGE_CODE_LINES:
                 out_.append(f"  │ … ещё {len(lines) - MESSAGE_CODE_LINES} строк — #{r['id']} в {source}")
     if wants_reply(r):
-        out_.append(f"  комментарий: {r.get('text')}")
+        if r.get("text"):
+            out_.append(f"  комментарий: {r['text']}")
+        images = r.get("images") or []
+        if images:
+            out_.append("  изображения:")
+            out_ += [f"  {catalog.stored_image_file(path, img['file'])}" for img in images]
         # Номер ответа — этого блока, а не треда: ответ закрывает в unanswered только это сообщение
         out_.append(f"  ответ — текст в stdin: {reply_cmd(path, r['id'], wait)}")
     return "\n".join(out_)
@@ -865,6 +892,9 @@ def message(path, r, journal, wait=None):
     for key in ("start_col", "end_col", "fragment", "thread", "snapshot"):
         if r.get(key) is not None:
             item[key] = r[key]
+    images = r.get("images") or []
+    if images:
+        item["images"] = [catalog.stored_image_file(path, img["file"]) for img in images]
     if wants_reply(r):
         item["reply_cmd"] = reply_cmd(path, r["id"], wait)
     return item

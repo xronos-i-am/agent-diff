@@ -32,6 +32,19 @@ def _extra(n, *names):
     return {k: n[k] for k in names if n.get(k) is not None}
 
 
+def _images(n):
+    """Ссылки на сохранённые вложения сообщения: страница получает их адресами, а не base64."""
+    return [{"url": img["file"], "mime": img["mime"], "name": img["name"]} for img in n.get("images") or []]
+
+
+def _with_images(entry, msg):
+    """Добавляет вложения в запись, только когда они есть: сообщения без них остаются прежней формы."""
+    images = _images(msg)
+    if images:
+        entry["images"] = images
+    return entry
+
+
 def collect(journal, ann_groups, resolved=None, carried=None):
     """Треды страницы из журнала journal, групп ann_groups, статусов resolved и перенесённых якорей carried."""
     resolved = resolved or {}
@@ -47,9 +60,10 @@ def collect(journal, ann_groups, resolved=None, carried=None):
         out = []
         for m in threads.get(root_id, []):
             if m.get("author") == "human":
-                out.append({"id": m["id"], "author": "human", "text": m.get("text", ""), **_extra(m, "client_id")})
+                reply = {"id": m["id"], "author": "human", "text": m.get("text", ""), **_extra(m, "client_id")}
             else:
-                out.append({"id": m["id"], "author": "agent", "text": m.get("text", ""), "reply_to": m.get("reply_to")})
+                reply = {"id": m["id"], "author": "agent", "text": m.get("text", ""), "reply_to": m.get("reply_to")}
+            out.append(_with_images(reply, m))
         return out
 
     found = []
@@ -103,7 +117,7 @@ def collect(journal, ann_groups, resolved=None, carried=None):
         }
         if msg.get("kind"):
             entry["kind"] = msg["kind"]
-        return entry
+        return _with_images(entry, msg)
 
     active = journal.active_messages()
     for origin in ("annotation", "agent_question"):

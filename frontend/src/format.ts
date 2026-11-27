@@ -1,7 +1,7 @@
 // Чистые функции форматирования и модели отображения данных страницы без DOM.
 import type {Thread} from './talk.ts';
 import * as fileToc from './toc.ts';
-import type {AnalysisFile, CategoryKey, MovePair, PageData, Side} from './types.ts';
+import type {AnalysisFile, CategoryKey, MessageImage, MovePair, PageData, Side} from './types.ts';
 
 export const ROLE_LABELS: Record<string, string> = {
   same: 'то же самое',
@@ -28,12 +28,17 @@ export function stat(f: AnalysisFile): string {
   return s;
 }
 
-export const plural = (n: number): string =>
-  n % 10 === 1 && n % 100 !== 11
-    ? 'сообщение'
-    : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100)
-      ? 'сообщения'
-      : 'сообщений';
+const pluralize = (n: number, [one, few, many]: readonly [string, string, string]): string =>
+  n % 10 === 1 && n % 100 !== 11 ? one : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? few : many;
+
+export const plural = (n: number): string => pluralize(n, ['сообщение', 'сообщения', 'сообщений']);
+
+// Склонение «изображение» для заглушки сообщения, у которого есть только вложения
+export const imagePlural = (n: number): string => pluralize(n, ['изображение', 'изображения', 'изображений']);
+
+// Пустой текст сообщения с картинками панель показывает числом вложений, а не пустой строкой
+export const previewText = (text: string, images?: MessageImage[]): string =>
+  text || (images?.length ? `${images.length} ${imagePlural(images.length)}` : '');
 
 // Сколько ссылок на сообщения видно в панели: за началом треда ведёт главная строка, за ранними
 // сообщениями — только «…», поэтому длинный тред не растягивает панель
@@ -56,9 +61,15 @@ export function messageLinks(t: Pick<Thread, 'resolved' | 'items'>): {links: Mes
   t.items.forEach((item, index) => {
     if (index === 0 || item.type === 'wait') return;
     if (item.type === 'sent') {
-      all.push({index, author: 'human', id: item.id, failed: item.state === 'fail', text: item.text});
+      all.push({
+        index,
+        author: 'human',
+        id: item.id,
+        failed: item.state === 'fail',
+        text: previewText(item.text, item.images),
+      });
     } else {
-      all.push({index, author: 'agent', id: item.id, failed: false, text: item.text});
+      all.push({index, author: 'agent', id: item.id, failed: false, text: previewText(item.text, item.images)});
     }
   });
   return {links: all.slice(-MAX_MESSAGE_LINKS), hidden: Math.max(all.length - MAX_MESSAGE_LINKS, 0)};

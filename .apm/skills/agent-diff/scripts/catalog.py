@@ -2,6 +2,8 @@
 от одновременного доступа, а вызывающие зовут операции: данные разбора, журнал Аннотации и Переписки,
 версия данных, ожидание --next и адрес сервера."""
 
+import base64
+import binascii
 import contextlib
 import copy
 import fcntl
@@ -18,6 +20,8 @@ _ANALYSIS = "map.json"
 _LIVE = "live.json"
 _READ_DIFF = "read.diff"
 _OTHER_DIFF = "other.diff"
+# Вложения сообщений человека: отдельные файлы рядом с журналом, чтобы base64 не раздувал journal.jsonl
+_IMAGES = "images"
 # Единый append-only журнал: сообщения человека, ответы агента, вопросы, аннотация (summary, группы, комментарии),
 # правки/отмены до доставки, удаления и сдвиг delivered
 _JOURNAL = "journal.jsonl"
@@ -47,9 +51,22 @@ _MESSAGE_FIELDS = (
     "snapshot",
     "client_id",
     "direct",
+    "images",
 )
 _ROLES = ("read", "same", "differs")
 _SIDES = ("old", "new")
+
+# Вложения: типы без перекодирования, расширение по проверенному MIME, а не по имени файла
+IMAGE_TYPES = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+    "image/gif": "gif",
+}
+IMAGE_MIME_BY_EXT = {ext: mime for mime, ext in IMAGE_TYPES.items()}
+MAX_IMAGE_FILES = 10
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_IMAGES_BYTES = 25 * 1024 * 1024
 
 # Замок на операции со статусами в процессе; между процессами — flock на resolved.lock
 _resolved_lock = threading.Lock()
@@ -263,6 +280,98 @@ def _is_pos_int(value):
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
 
 
+def _image_signature_ok(mime, data):
+    """Сигнатура байтов соответствует MIME: тип из запроса не подменяет содержимое."""
+    if mime == "image/png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if mime == "image/jpeg":
+        return data.startswith(b"\xff\xd8\xff")
+    if mime == "image/gif":
+        return data.startswith((b"GIF87a", b"GIF89a"))
+    if mime == "image/webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    return False
+
+
+def _decode_image(item):
+    """MIME, исходное имя и байты вложения из элемента запроса; ValueError — что не так с картинкой."""
+    if not isinstance(item, dict):
+        raise ValueError("изображение: ожидался объект")
+    mime = item.get("mime")
+    if mime not in IMAGE_TYPES:
+        raise ValueError(f"изображение: тип {mime!r} не поддерживается — можно PNG, JPEG, WebP и GIF")
+    url = item.get("url")
+    prefix = f"data:{mime};base64,"
+    if not isinstance(url, str) or not url.startswith(prefix):
+        raise ValueError("изображение: ожидались data-URI с base64-данными")
+    try:
+        data = base64.b64decode(url[len(prefix) :], validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("изображение: битые base64-данные") from None
+    if not _image_signature_ok(mime, data):
+        raise ValueError(f"изображение: данные не похожи на {mime}")
+    name = item.get("name", "")
+    if not isinstance(name, str) or len(name) > 255:
+        raise ValueError("изображение: ожидалось имя файла не длиннее 255 символов")
+    return mime, name, data
+
+
+def store_images(path, images):
+    """Проверяет вложения запроса и пишет их файлами в images/; возвращает ссылки для журнала.
+
+    В журнал попадают только ссылки: base64 остаётся в запросе и на диске, а не в каждой строке journal.jsonl."""
+    if images is None:
+        return []
+    if not isinstance(images, list):
+        raise ValueError("изображения: ожидался список")
+    if len(images) > MAX_IMAGE_FILES:
+        raise ValueError(f"изображения: не больше {MAX_IMAGE_FILES} файлов в сообщении")
+    decoded = [_decode_image(item) for item in images]
+    total = sum(len(data) for _, _, data in decoded)
+    for mime, _, data in decoded:
+        if len(data) > MAX_IMAGE_BYTES:
+            raise ValueError(f"изображение: больше {MAX_IMAGE_BYTES // (1024 * 1024)} МБ")
+    if total > MAX_IMAGES_BYTES:
+        raise ValueError(f"изображения: больше {MAX_IMAGES_BYTES // (1024 * 1024)} МБ на сообщение")
+    refs = []
+    if decoded:
+        os.makedirs(_file(path, _IMAGES), exist_ok=True)
+    for mime, name, data in decoded:
+        filename = f"{secrets.token_hex(8)}.{IMAGE_TYPES[mime]}"
+        with open(_file(path, f"{_IMAGES}/{filename}"), "wb") as f:
+            f.write(data)
+        refs.append({"file": f"{_IMAGES}/{filename}", "mime": mime, "name": name})
+    return refs
+
+
+def image_file(path, name):
+    """Путь к сохранённому изображению по имени файла; ValueError — имя выходит из images/."""
+    if not isinstance(name, str) or not name or name in (".", "..") or "/" in name or "\\" in name or "\0" in name:
+        raise ValueError("недопустимое имя изображения")
+    return _file(path, f"{_IMAGES}/{name}")
+
+
+def stored_image_file(path, file):
+    """Абсолютный путь к изображению по ссылке из журнала (images/<имя>)."""
+    prefix = f"{_IMAGES}/"
+    if not isinstance(file, str) or not file.startswith(prefix):
+        raise ValueError("недопустимая ссылка на изображение")
+    return image_file(path, file[len(prefix) :])
+
+
+def image_mime(name):
+    """MIME сохранённого изображения по расширению; неизвестное расширение — None."""
+    ext = os.path.splitext(name)[1].lstrip(".").lower()
+    return IMAGE_MIME_BY_EXT.get(ext)
+
+
+def read_image(path, name):
+    """Байты и MIME сохранённого изображения; ValueError — имя вне images/, OSError — файла нет."""
+    with open(image_file(path, name), "rb") as f:
+        data = f.read()
+    return data, image_mime(name) or "application/octet-stream"
+
+
 def _scattered_themes(groups):
     """Нарушения: темы, группы которых идут не подряд, — страница считает их разными темами."""
     done, last, warnings = set(), "", []
@@ -392,7 +501,9 @@ class Journal:
         return out
 
     def add_human_message(self, message):
-        """Дописывает сообщение человека со следующим сквозным id и возвращает его запись."""
+        """Дописывает сообщение человека со следующим сквозным id и возвращает его запись.
+
+        Вложения приходят в message["images"] data-URI, а в журнал попадают ссылками на файлы в images/."""
         thread = message.get("thread")
         if thread is not None:
             if not _is_pos_int(thread):
@@ -404,9 +515,18 @@ class Journal:
             set_status(self.path, thread, "open")
         reanalyze = message.get("kind") == discussions.REANALYZE
         with _journal_lock:
+            text = message.get("text")
+            images = store_images(self.path, message.get("images"))
+            # Пустое сообщение без картинок ничего не говорит агенту; просьба о повторном анализе текста не несёт
+            if not reanalyze and not (isinstance(text, str) and text.strip()) and not images:
+                raise ValueError("пустое сообщение: нужен текст или изображение")
+            # Сообщение из одних картинок хранит пустой текст, а не отсутствие поля
+            if images and not isinstance(text, str):
+                message = {**message, "text": ""}
             mid = self.next_id
             origin = "human_reply" if thread is not None else "human_question"
-            fields = {k: message.get(k) for k in _MESSAGE_FIELDS if message.get(k) is not None}
+            data = {**message, "images": images} if images else {k: v for k, v in message.items() if k != "images"}
+            fields = {k: data.get(k) for k in _MESSAGE_FIELDS if data.get(k) is not None}
             # Флаг «сразу в issue» — только true: другого значения провод не несёт, а любое другое
             # включило бы у агента заголовок отправки без черновика
             if fields.get("direct") is not True:
@@ -425,8 +545,8 @@ class Journal:
             return {k: v for k, v in ev.items() if k != "type"}
 
     def edit_human_message(self, message_id, text):
-        """Заменяет текст сообщения человека, которое агент ещё не получил."""
-        if not isinstance(text, str) or not text.strip():
+        """Заменяет текст сообщения человека, которое агент ещё не получил; вложения правка не трогает."""
+        if not isinstance(text, str):
             raise ValueError("пустой текст сообщения")
         with _journal_lock:
             msg = self.messages.get(message_id)
@@ -436,6 +556,8 @@ class Journal:
                 raise ValueError(f"сообщение #{message_id} уже отменён")
             if self.delivered >= message_id:
                 raise ValueError(f"сообщение #{message_id} агент уже получил — менять поздно")
+            if not text.strip() and not msg.get("images"):
+                raise ValueError("пустой текст сообщения")
             self._commit([{"type": "edit", "id": message_id, "text": text}])
 
     def cancel_human_message(self, message_id):

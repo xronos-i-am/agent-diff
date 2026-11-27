@@ -1,6 +1,6 @@
 // Боковая панель навигации: вкладки «Треды», «Порядок чтения» и «Дерево».
 import {useLayoutEffect, useRef} from 'preact/hooks';
-import {label, messageLinks, type PanelTab, TAB_LABELS} from '../format.ts';
+import {label, messageLinks, type PanelTab, previewText, TAB_LABELS} from '../format.ts';
 import type {ListingGroup, Thread} from '../talk.ts';
 import * as fileToc from '../toc.ts';
 import type {AnalysisFile, CategoryKey, PageData} from '../types.ts';
@@ -94,6 +94,8 @@ function PanelThreadItem({
   const {links, hidden} = messageLinks(thread);
   const totalMessages = thread.replies + 1;
   const rootUnread = thread.author === 'agent' && thread.id !== undefined && unreadIds.has(thread.id);
+  const rootItem = thread.items[0];
+  const rootImages = rootItem && rootItem.type !== 'wait' ? rootItem.images : undefined;
 
   return (
     <div>
@@ -110,7 +112,7 @@ function PanelThreadItem({
         <span class="flex gap-1.5 items-baseline">
           <span>{thread.author === 'agent' ? '🤖' : '👤'}</span>
           {pathText && <span class="flex-none font-mono text-base-content/60">{pathText}</span>}
-          <span class="flex-1 min-w-0 truncate">{thread.text}</span>
+          <span class="flex-1 min-w-0 truncate">{previewText(thread.text, rootImages)}</span>
           {unread > 0 ? (
             <span
               data-unread={unread}

@@ -1,6 +1,7 @@
 """Каталог разметки на временном каталоге: единый append-only journal.jsonl, сквозная нумерация #N,
 операции --annotate, статусы resolved.json по целому id и версия данных."""
 
+import base64
 import json
 import os
 import shutil
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
@@ -19,6 +21,13 @@ FILES = [
     {"status": "M", "old": "a.py", "new": "a.py", "category": "read", "patch": PATCH, "key": "k1"},
     {"status": "M", "old": "b.py", "new": "b.py", "category": "read", "patch": PATCH, "key": "k2"},
 ]
+
+# 1×1 PNG: сигнатура и структура настоящие, сервер их проверяет
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=")
+
+
+def image_item(data=PNG, mime="image/png", name="shot.png"):
+    return {"url": f"data:{mime};base64,{base64.b64encode(data).decode()}", "mime": mime, "name": name}
 
 
 class CatalogCase(unittest.TestCase):
@@ -354,6 +363,96 @@ class WaitAndServerFiles(CatalogCase):
         with catalog.open_log(self.dir) as f:
             f.write("лог\n")
         self.assertEqual(catalog.read_log(self.dir), "лог\n")
+
+
+class MessageImages(CatalogCase):
+    """Вложения сообщений: data-URI в запросе, отдельные файлы в images/ и ссылки в журнале."""
+
+    def test_image_only_message_stores_file_and_journal_reference(self):
+        j = catalog.Journal(self.dir)
+        message = j.add_human_message(
+            {"path": "a.py", "side": "new", "start": 1, "end": 1, "text": "", "images": [image_item()]}
+        )
+        self.assertEqual(message["text"], "")
+        (ref,) = message["images"]
+        self.assertRegex(ref["file"], r"^images/[0-9a-f]{16}\.png$")
+        self.assertEqual((ref["mime"], ref["name"]), ("image/png", "shot.png"))
+        with open(self.file(ref["file"]), "rb") as f:
+            self.assertEqual(f.read(), PNG)
+        # base64 остаётся в запросе, а не в каждой строке журнала
+        self.assertNotIn("base64", self.read("journal.jsonl"))
+        (stored,) = catalog.read_messages(self.dir)
+        self.assertEqual(stored["images"], [ref])
+        self.assertEqual(stored["text"], "")
+
+    def test_empty_message_without_images_is_refused(self):
+        j = catalog.Journal(self.dir)
+        for message in ({"text": "   "}, {"text": ""}, {}):
+            with self.assertRaisesRegex(ValueError, "нужен текст или изображение"):
+                j.add_human_message(message)
+        # Просьба о повторном анализе текста не несёт и остаётся допустимой
+        self.assertEqual(j.add_human_message({"kind": "reanalyze"})["kind"], "reanalyze")
+
+    def test_feedback_and_its_thread_accept_images(self):
+        j = catalog.Journal(self.dir)
+        feedback = j.add_human_message({"kind": "feedback", "text": "", "images": [image_item()]})
+        self.assertTrue(feedback["images"])
+        reply = j.add_human_message({"thread": feedback["id"], "text": "", "images": [image_item(name="ещё.png")]})
+        self.assertEqual(reply["images"][0]["name"], "ещё.png")
+
+    def test_edit_with_empty_text_keeps_images_and_plain_message_still_needs_text(self):
+        j = catalog.Journal(self.dir)
+        with_image = j.add_human_message({"text": "", "images": [image_item()]})
+        j.edit_human_message(with_image["id"], "")
+        self.assertEqual(catalog.read_messages(self.dir)[0]["images"], with_image["images"])
+        plain = j.add_human_message({"text": "вопрос"})
+        with self.assertRaisesRegex(ValueError, "пустой текст"):
+            j.edit_human_message(plain["id"], "")
+
+    def test_cancel_does_not_remove_saved_file(self):
+        j = catalog.Journal(self.dir)
+        message = j.add_human_message({"text": "", "images": [image_item()]})
+        name = self.file(message["images"][0]["file"])
+        j.cancel_human_message(message["id"])
+        self.assertTrue(os.path.exists(name))
+        self.assertEqual(catalog.read_messages(self.dir), [])
+
+    def test_mime_signature_and_limits_are_checked(self):
+        j = catalog.Journal(self.dir)
+        cases = [
+            (
+                {"url": "data:image/svg+xml;base64,PHN2Zz4=", "mime": "image/svg+xml", "name": "a.svg"},
+                "не поддерживается",
+            ),
+            (image_item(mime="image/jpeg"), "не похожи"),
+            ({"url": "data:image/png;base64,???", "mime": "image/png", "name": "bad.png"}, "битые base64"),
+        ]
+        for item, problem in cases:
+            with self.assertRaisesRegex(ValueError, problem):
+                j.add_human_message({"text": "", "images": [item]})
+        with self.assertRaisesRegex(ValueError, "не больше 10 файлов"):
+            j.add_human_message({"text": "", "images": [image_item() for _ in range(11)]})
+        with mock.patch.object(catalog, "MAX_IMAGE_BYTES", 10), self.assertRaisesRegex(ValueError, "больше"):
+            j.add_human_message({"text": "", "images": [image_item()]})
+        with mock.patch.object(catalog, "MAX_IMAGES_BYTES", 10), self.assertRaisesRegex(ValueError, "на сообщение"):
+            j.add_human_message({"text": "", "images": [image_item()]})
+
+    def test_image_paths_cannot_escape_images_dir(self):
+        os.makedirs(self.file("images"))
+        with open(self.file("images/shot.png"), "wb") as f:
+            f.write(PNG)
+        self.assertEqual(catalog.read_image(self.dir, "shot.png"), (PNG, "image/png"))
+        with self.assertRaises(OSError):
+            catalog.read_image(self.dir, "nope.png")
+        name = catalog.image_file(self.dir, "shot.png")
+        self.assertEqual(name, self.file("images/shot.png"))
+        for bad in ("../journal.jsonl", "a/b.png", "..", "", "a\\b.png"):
+            with self.assertRaisesRegex(ValueError, "недопустимое имя"):
+                catalog.image_file(self.dir, bad)
+        with self.assertRaisesRegex(ValueError, "недопустимая ссылка"):
+            catalog.stored_image_file(self.dir, "journal.jsonl")
+        self.assertEqual(catalog.image_mime("a.PNG"), "image/png")
+        self.assertIsNone(catalog.image_mime("a.txt"))
 
 
 if __name__ == "__main__":

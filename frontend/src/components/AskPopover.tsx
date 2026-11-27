@@ -9,10 +9,12 @@ import {
   shift,
 } from '@floating-ui/dom';
 import type {RefObject} from 'preact';
-import {useLayoutEffect, useRef} from 'preact/hooks';
+import {useLayoutEffect, useRef, useState} from 'preact/hooks';
+import {readAsDataUrl} from '../browser.ts';
 import {fileCardIndex, lineNum, rowCodeText} from '../diffDom.ts';
 import {fragmentOf, type SelectedSpan, type TalkApi} from '../talk.ts';
-import type {Side} from '../types.ts';
+import type {MessageImage, Side} from '../types.ts';
+import {ImageThumb} from './ImageThumb.tsx';
 
 export interface PickedSelection extends SelectedSpan {
   rows: HTMLTableRowElement[];
@@ -198,6 +200,36 @@ const DELETE_REQUEST_TEXT = 'Удали выделенный фрагмент';
 const SEND_BTN_CLS =
   'btn btn-sm btn-soft btn-primary border border-primary/40 bg-primary/20 text-primary dark:text-[color-mix(in_oklab,var(--color-primary)_60%,white)] hover:bg-primary/30 hover:border-primary/60 hover:shadow-none disabled:bg-base-content/10 disabled:text-base-content/20 text-base';
 
+// Те же типы и лимиты, что проверяет сервер: подсказка до отправки не расходится с отказом после неё
+const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const IMAGE_MIMES_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+};
+const MAX_IMAGE_FILES = 10;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGES_BYTES = 25 * 1024 * 1024;
+const megabytes = (bytes: number): string => `${Math.round(bytes / (1024 * 1024))} МБ`;
+
+// Скриншот из буфера иногда приходит без MIME: тип берём из расширения, а содержимое всё равно проверит сервер
+const mimeOf = (file: File): string =>
+  file.type || IMAGE_MIMES_BY_EXT[file.name.split('.').pop()?.toLowerCase() ?? ''] || '';
+
+// Размер уже прочитанной картинки по её data-URI: размер файла до вставки сервер считает сам
+const dataUrlBytes = (url: string): number => {
+  const comma = url.indexOf(',');
+  if (comma < 0) return 0;
+  const base64 = url.slice(comma + 1).replace(/\s/g, '');
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((base64.length * 3) / 4) - padding);
+};
+
+// Clipboard API нет в небезопасном контексте и старых браузерах — тогда остаётся событие paste от Ctrl+V
+const clipboardApi = (): Clipboard | undefined => (navigator as unknown as {clipboard?: Clipboard}).clipboard;
+
 export interface AskPopoverProps {
   buttonVisible: boolean;
   askOpen: boolean;
@@ -208,13 +240,15 @@ export interface AskPopoverProps {
   // Есть выделение, к которому относится просьба: у нового сообщения это строки, у ответа и правки — нет
   canRequestDelete?: boolean;
   // Правка уже отправленного сообщения: прежний текст в поле, кнопка «Сохранить» и подпись правки
-  edit?: {text: string} | null;
+  edit?: {text: string; images: MessageImage[]} | null;
   // Режим фидбека: поле стоит у кнопки тулбара, а не у выделенных строк
   feedback?: boolean;
   onOpenFromButton: () => void;
-  // direct — отправка фидбека сразу в issue, без черновика на просмотр
-  onSend: (text: string, opts?: {direct?: boolean}) => void;
+  // direct — отправка фидбека сразу в issue, без черновика на просмотр; images — вложения сообщения
+  onSend: (text: string, opts?: {direct?: boolean; images?: MessageImage[]}) => void;
   onCancel: () => void;
+  // Почему вставка не добавила картинку — сообщением в общем тосте страницы
+  onNotice?: (text: string) => void;
 }
 
 export function AskPopover({
@@ -230,11 +264,17 @@ export function AskPopover({
   onOpenFromButton,
   onSend,
   onCancel,
+  onNotice,
 }: AskPopoverProps) {
   const btnRef = useRef<HTMLButtonElement>(null);
   const askRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const initial = edit?.text ?? '';
+  const [pending, setPending] = useState<MessageImage[]>([]);
+  const pendingRef = useRef<MessageImage[]>([]);
+  // Shift+Insert обычно сам даёт paste; таймер — запасной путь, если браузер его не прислал
+  const shiftPasteTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pasteSeenRef = useRef(false);
 
   useFloatingPosition(buttonVisible && !askOpen, reference, btnRef, 'bottom-start');
   useFloatingPosition(askOpen, reference, askRef, 'bottom-start');
@@ -243,13 +283,112 @@ export function AskPopover({
     if (!askOpen || !taRef.current) return;
     taRef.current.value = initial;
     taRef.current.focus({preventScroll: true});
+    // Вложения принадлежат открытой форме: переход к другому треду начинает её с чистого листа
+    pendingRef.current = [];
+    setPending([]);
     // reference — якорь формы: переход к другому треду инициализирует поле заново, как у новой формы
+    return () => clearTimeout(shiftPasteTimerRef.current);
   }, [askOpen, title, initial, reference]);
 
   const submit = (direct = false) => {
     const trimmed = taRef.current?.value.trim() || '';
-    if (!trimmed || agentOff) return;
-    onSend(trimmed, direct ? {direct: true} : undefined);
+    const images = edit ? edit.images : pendingRef.current;
+    if ((!trimmed && !images.length) || agentOff) return;
+    onSend(trimmed, {direct: direct || undefined, images});
+  };
+
+  // Скриншот из буфера обмена: несколько файлов за вставку и несколько вставок подряд; в правке вложения
+  // только показываются, а у фидбека они нужны агенту, чтобы увидеть проблему
+  const addFiles = (files: File[]) => {
+    if (edit || !files.length) return;
+    const current = pendingRef.current;
+    let total = current.reduce((sum, image) => sum + dataUrlBytes(image.url), 0);
+    const accepted: Array<{file: File; mime: string}> = [];
+    const reasons: string[] = [];
+    for (const file of files) {
+      const mime = mimeOf(file);
+      if (!IMAGE_MIMES.has(mime)) {
+        reasons.push('подходят только PNG, JPEG, WebP и GIF');
+      } else if (current.length + accepted.length >= MAX_IMAGE_FILES) {
+        reasons.push(`не больше ${MAX_IMAGE_FILES} изображений`);
+        break;
+      } else if (file.size > MAX_IMAGE_BYTES) {
+        reasons.push(`файл больше ${megabytes(MAX_IMAGE_BYTES)}`);
+      } else if (total + file.size > MAX_IMAGES_BYTES) {
+        reasons.push(`всего больше ${megabytes(MAX_IMAGES_BYTES)}`);
+      } else {
+        total += file.size;
+        accepted.push({file, mime});
+      }
+    }
+    if (!accepted.length) {
+      onNotice?.(`Изображения не добавлены: ${[...new Set(reasons)].join('; ')}`);
+      return;
+    }
+    Promise.all(
+      accepted.map(({file, mime}) => {
+        // Пустой MIME у файла: читаем его как Blob объявленного типа, чтобы data-URI совпал с проверкой сервера
+        const typed = file.type === mime ? file : new File([file], file.name, {type: mime});
+        return readAsDataUrl(typed).then(url => ({url, mime, name: file.name || 'screenshot'}));
+      }),
+    )
+      .then(images => {
+        pendingRef.current = [...pendingRef.current, ...images];
+        setPending(pendingRef.current);
+        if (reasons.length) onNotice?.(`Вставлено не всё: ${[...new Set(reasons)].join('; ')}`);
+      })
+      .catch(() => onNotice?.('Изображение не прочитано из буфера обмена'));
+  };
+
+  const handlePaste = (e: ClipboardEvent) => {
+    // Браузер сам прислал paste по Shift+Insert: запасной путь не нужен
+    pasteSeenRef.current = true;
+    clearTimeout(shiftPasteTimerRef.current);
+    if (edit) return;
+    const files = [...(e.clipboardData?.items ?? [])]
+      .filter(item => item.kind === 'file')
+      .map(item => item.getAsFile())
+      .filter((file): file is File => file !== null);
+    if (!files.length) return;
+    // Текст из смешанного буфера дописываем в поле сами: preventDefault иначе потерял бы его
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    const ta = taRef.current;
+    if (text && ta) {
+      const start = ta.selectionStart ?? ta.value.length;
+      const end = ta.selectionEnd ?? start;
+      ta.setRangeText(text, start, end, 'end');
+    }
+    e.preventDefault();
+    addFiles(files);
+  };
+
+  // Shift+Insert браузер обычно превращает в тот же paste, но если не превращает — читаем буфер сами
+  const pasteFromClipboard = async () => {
+    const api = clipboardApi();
+    if (!api?.read) {
+      onNotice?.('Буфер обмена недоступен: вставьте скриншот через Ctrl+V');
+      return;
+    }
+    try {
+      const entries = await api.read();
+      const files: File[] = [];
+      for (const entry of entries) {
+        for (const type of entry.types) {
+          if (!IMAGE_MIMES.has(type)) continue;
+          const blob = await entry.getType(type);
+          const ext = type === 'image/jpeg' ? 'jpg' : type.split('/')[1];
+          files.push(new File([blob], `screenshot.${ext}`, {type}));
+        }
+      }
+      addFiles(files);
+    } catch {
+      onNotice?.('Буфер обмена недоступен: вставьте скриншот через Ctrl+V');
+    }
+  };
+
+  const removeImage = (index: number) => {
+    pendingRef.current = pendingRef.current.filter((_, i) => i !== index);
+    setPending(pendingRef.current);
   };
 
   // Кнопка подставляет просьбу, а не отправляет: человек дополняет её или жмёт ^ ⏎. Набранное не теряется —
@@ -284,10 +423,18 @@ export function AskPopover({
         class="card bg-base-100 border border-base-content/20 rounded-lg p-2.5 shadow-xl absolute z-[31] w-[min(560px,calc(100vw-32px))]"
         ref={askRef}
         style={{display: askOpen ? 'block' : 'none'}}
+        onPaste={handlePaste}
         onKeyDown={e => {
           if (submitHotkey.pressed(e)) {
             e.preventDefault();
             submit(feedback);
+          } else if (e.key === 'Insert' && e.shiftKey && !edit) {
+            // Обычно браузер сам превращает Shift+Insert в paste; если через мгновение его нет — читаем буфер
+            pasteSeenRef.current = false;
+            clearTimeout(shiftPasteTimerRef.current);
+            shiftPasteTimerRef.current = setTimeout(() => {
+              if (!pasteSeenRef.current) void pasteFromClipboard();
+            }, 100);
           } else if (e.key === 'Escape') {
             e.preventDefault();
             onCancel();
@@ -318,8 +465,45 @@ export function AskPopover({
           ref={taRef}
           data-ask-input="1"
           class="textarea w-full min-h-[70px] text-sm"
-          placeholder={feedback ? 'Опишите, что случилось' : 'Текст сообщения'}
+          placeholder={
+            feedback
+              ? 'Опишите, что случилось · Ctrl+V / Shift+Insert — скриншот'
+              : 'Текст сообщения · Ctrl+V / Shift+Insert — скриншот'
+          }
         />
+        {pending.length > 0 && (
+          <div class="flex flex-wrap gap-1.5 mt-1.5">
+            {pending.map((img, i) => (
+              <div key={`${img.url}-${i}`} class="relative">
+                <ImageThumb image={img} small dataAsk="pending" />
+                <button
+                  type="button"
+                  class="btn btn-xs btn-circle btn-error absolute -top-2 -right-2"
+                  data-a="remove-image"
+                  title="Убрать вложение"
+                  aria-label="Убрать вложение"
+                  onClick={() => removeImage(i)}
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {edit?.images.length ? (
+          <div class="flex flex-wrap gap-1.5 mt-1.5" data-ask-images-edit="1">
+            {edit.images.map((img, i) => (
+              <ImageThumb
+                key={`${img.url}-${i}`}
+                image={img}
+                small
+                dim
+                dataAsk="edit"
+                title="Вложения при правке текста не меняются"
+              />
+            ))}
+          </div>
+        ) : null}
         <div class="flex gap-2 items-center mt-1.5">
           <button
             type="button"

@@ -1,5 +1,5 @@
 // Браузерные операции страницы: запросы к серверу, буфер обмена и экспорт «живой» HTML-копии.
-import type {PageData} from './types.ts';
+import type {MessageImage, PageData} from './types.ts';
 
 interface SaveFileWritable {
   write(data: string): Promise<void>;
@@ -64,6 +64,54 @@ export function buildExportHtml(data: PageData): string {
   const clonedData = doc.querySelector('#data');
   if (clonedData) clonedData.textContent = JSON.stringify(data).replace(/<\//g, '<\\/');
   return `<!doctype html>\n${doc.outerHTML}`;
+}
+
+// Blob → data-URI: общий путь для вставки из буфера и встраивания картинок в сохранённый HTML
+export const readAsDataUrl = (blob: Blob): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+
+// Снимок для «Сохранить HTML»: вложения из images/ встраиваются data-URI, чтобы копия оставалась автономной
+export async function inlineImages(data: PageData): Promise<PageData> {
+  const cache = new Map<string, Promise<string>>();
+  const convert = (url: string): Promise<string> => {
+    if (url.startsWith('data:')) return Promise.resolve(url);
+    if (!cache.has(url)) {
+      cache.set(
+        url,
+        (async () => {
+          try {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error(`ответ ${response.status}`);
+            return await readAsDataUrl(await response.blob());
+          } catch {
+            // Одна не скачавшаяся картинка не отменяет сохранение: адрес остаётся как есть
+            return url;
+          }
+        })(),
+      );
+    }
+    return cache.get(url) as Promise<string>;
+  };
+  const images = (list: MessageImage[] | undefined): Promise<MessageImage[]> =>
+    Promise.all((list ?? []).map(async image => ({...image, url: await convert(image.url)})));
+  const discussions = await Promise.all(
+    (data.discussions ?? []).map(async discussion => ({
+      ...discussion,
+      ...(discussion.images?.length ? {images: await images(discussion.images)} : {}),
+      replies: await Promise.all(
+        (discussion.replies ?? []).map(async reply => ({
+          ...reply,
+          ...(reply.images?.length ? {images: await images(reply.images)} : {}),
+        })),
+      ),
+    })),
+  );
+  return {...data, discussions};
 }
 
 export async function saveExportedHtml(data: PageData, showToast: (msg: string) => void) {

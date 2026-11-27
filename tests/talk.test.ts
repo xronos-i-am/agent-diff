@@ -626,6 +626,70 @@ test('select: из индекса файла и стороны выводит п
   assert.deepEqual(again, {file: 0, path: 'old.py', ...span});
 });
 
+test('вложения: send, place, snapshot и pendingImages не теряют картинки', () => {
+  const image = (url: string, name: string) => ({url, mime: 'image/png', name});
+  const talk = createTalk({files: FILES});
+  const root = talk.send({
+    path: 'a.py',
+    side: 'new',
+    start: 1,
+    end: 1,
+    code: 'x',
+    text: '',
+    images: [image('data:image/png;base64,AA==', 'shot.png')],
+  });
+  assert.deepEqual(
+    root.payload.images?.map(i => i.name),
+    ['shot.png'],
+  );
+  const item = talk.thread(root.rootKey)?.items[0];
+  assert.equal(item?.type, 'sent');
+  if (item?.type === 'sent')
+    assert.deepEqual(
+      item.images?.map(i => i.name),
+      ['shot.png'],
+    );
+
+  talk.sent(root.key, {id: 1, delivered: false});
+  assert.deepEqual(
+    talk.pendingImages(1)?.map(i => i.name),
+    ['shot.png'],
+  );
+  assert.equal(talk.pendingText(1), '');
+  // Правка текста вложения не трогает
+  assert.equal(talk.edit(1, 'описание'), root.rootKey);
+  assert.deepEqual(
+    talk.pendingImages(1)?.map(i => i.name),
+    ['shot.png'],
+  );
+
+  // Сервер сохранил файл: страница получает относительный адрес, а не base64
+  const stored = image('images/aaaa.png', 'shot.png');
+  talk.place({
+    files: FILES,
+    delivered: 1,
+    discussions: [human(1, 'a.py', 1, 1, 'описание', {images: [stored]})],
+  });
+  const placed = talk.thread(root.rootKey)?.items[0];
+  assert.equal(placed?.type, 'sent');
+  if (placed?.type === 'sent') assert.deepEqual(placed.images, [stored]);
+
+  const replyImage = image('images/bbbb.png', 'reply.png');
+  talk.send({
+    path: 'a.py',
+    side: 'new',
+    start: 1,
+    end: 1,
+    code: 'x',
+    text: '',
+    thread: 1,
+    images: [replyImage],
+  });
+  const snap = JSON.parse(JSON.stringify(talk.snapshot()));
+  assert.deepEqual(snap[0].images, [stored]);
+  assert.deepEqual(snap[0].replies[0].images, [replyImage]);
+});
+
 test('send отдаёт payload для сервера: выделение, текст, тред и client_id', () => {
   const talk = createTalk({files: FILES});
   const {payload, client_id} = talk.send({

@@ -5,6 +5,7 @@ import type {
   DiscussionKind,
   DiscussionReply,
   DiscussionStatus,
+  MessageImage,
   ReplyState,
   ServerDiscussion,
   Side,
@@ -62,6 +63,7 @@ export interface SendInput {
   kind?: DiscussionKind;
   // Фидбек этого сообщения агент отправляет в issue сразу, не дожидаясь просмотра черновика
   direct?: true;
+  images?: MessageImage[];
   [extra: string]: unknown;
 }
 
@@ -71,6 +73,7 @@ export interface MessagePayload extends Selection {
   client_id: string;
   kind?: DiscussionKind;
   direct?: true;
+  images?: MessageImage[];
 }
 
 export interface SendResult {
@@ -81,8 +84,15 @@ export interface SendResult {
 }
 
 export type ThreadItem =
-  | {type: 'agent'; id: number; text: string}
-  | {type: 'sent'; state: ReplyState; id: number | undefined; text: string; err: string | undefined}
+  | {type: 'agent'; id: number; text: string; images?: MessageImage[]}
+  | {
+      type: 'sent';
+      state: ReplyState;
+      id: number | undefined;
+      text: string;
+      err: string | undefined;
+      images?: MessageImage[];
+    }
   | {type: 'wait'};
 
 // Непрочитанное сообщение агента: сквозной номер #id и место в треде, чтобы страница вела к нему экран
@@ -144,6 +154,8 @@ export interface TalkApi {
   edit(message: number, text: string): number | null;
   // Текст сообщения в очереди — его страница показывает в поповере правки
   pendingText(message: number): string | null;
+  // Вложения сообщения в очереди — в правке они только показываются, правка текста их не трогает
+  pendingImages(message: number): MessageImage[] | null;
   deliver(delivered: number): number[];
   setStatus(
     key: number,
@@ -179,6 +191,7 @@ interface HumanEntry {
   text: string;
   state: ReplyState;
   err: string | undefined;
+  images: MessageImage[];
 }
 
 interface AgentEntry {
@@ -187,6 +200,7 @@ interface AgentEntry {
   id: number;
   reply_to: number | undefined;
   text: string;
+  images: MessageImage[];
 }
 
 type InternalEntry = HumanEntry | AgentEntry;
@@ -300,9 +314,21 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     const items: ThreadItem[] = [];
     for (const entry of disc.entries) {
       if (entry.author === 'agent') {
-        items.push({type: 'agent', id: entry.id, text: entry.text});
+        items.push({
+          type: 'agent',
+          id: entry.id,
+          text: entry.text,
+          ...(entry.images.length ? {images: entry.images} : {}),
+        });
       } else {
-        items.push({type: 'sent', state: entry.state, id: entry.id, text: entry.text, err: entry.err});
+        items.push({
+          type: 'sent',
+          state: entry.state,
+          id: entry.id,
+          text: entry.text,
+          err: entry.err,
+          ...(entry.images.length ? {images: entry.images} : {}),
+        });
         if (entry.state === 'ok' && entry.id !== undefined && !answered.has(entry.id)) items.push({type: 'wait'});
       }
     }
@@ -356,6 +382,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       text: message.text,
       state: 'sending',
       err: undefined,
+      images: message.images ?? [],
     };
     let disc = message.thread ? byId(message.thread) : undefined;
     if (!disc) {
@@ -391,6 +418,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     };
     if (message.kind) payload.kind = message.kind;
     if (message.direct) payload.direct = true;
+    if (message.images?.length) payload.images = message.images;
     return {key, rootKey: disc.key, client_id, payload};
   }
 
@@ -430,6 +458,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   }
 
   const pendingText = (message: number) => pendingOf(message)?.entry.text ?? null;
+  const pendingImages = (message: number) => pendingOf(message)?.entry.images ?? null;
 
   function deliver(delivered: number): number[] {
     const changed: number[] = [];
@@ -462,6 +491,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         text: inc.text || '',
         client_id: inc.client_id,
         state: inc.state,
+        images: inc.images,
       },
     ];
     for (const item of inc.replies || []) out.push(item);
@@ -533,9 +563,17 @@ export function createTalk(initial?: TalkInitial): TalkApi {
           if (existing) {
             existing.text = item.text;
             existing.reply_to = item.reply_to;
+            existing.images = item.images ?? [];
             return existing;
           }
-          return {key: nextKey++, author: 'agent', id, reply_to: item.reply_to, text: item.text};
+          return {
+            key: nextKey++,
+            author: 'agent',
+            id,
+            reply_to: item.reply_to,
+            text: item.text,
+            images: item.images ?? [],
+          };
         }
         const existing = disc.entries.find(
           old =>
@@ -546,6 +584,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         if (existing) {
           existing.id = item.id;
           existing.text = item.text;
+          existing.images = item.images ?? [];
           return existing;
         }
         return {
@@ -556,6 +595,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
           text: item.text,
           state: item.state || (item.id !== undefined ? 'late' : 'sending'),
           err: undefined,
+          images: item.images ?? [],
         };
       });
       // Сохраняем локальные ещё не подтверждённые сервером (sending / fail) сообщения человека
@@ -666,17 +706,19 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   function snapshot(): ServerDiscussion[] {
     return discs.map(disc => {
       const [first, ...rest] = disc.entries;
-      const replies: DiscussionReply[] = rest.map(entry =>
-        entry.author === 'agent'
-          ? {id: entry.id, author: 'agent', text: entry.text, reply_to: entry.reply_to}
-          : {
-              id: entry.id,
-              author: 'human',
-              text: entry.text,
-              client_id: entry.client_id,
-              state: entry.state,
-            },
-      );
+      const replies: DiscussionReply[] = rest.map(entry => {
+        const reply =
+          entry.author === 'agent'
+            ? {id: entry.id, author: 'agent' as const, text: entry.text, reply_to: entry.reply_to}
+            : {
+                id: entry.id,
+                author: 'human' as const,
+                text: entry.text,
+                client_id: entry.client_id,
+                state: entry.state,
+              };
+        return entry.images.length ? {...reply, images: entry.images} : reply;
+      });
       const item: ServerDiscussion = {
         id: disc.id,
         author: disc.author,
@@ -690,6 +732,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         status: disc.status || 'open',
         replies,
       };
+      if (first?.images?.length) item.images = first.images;
       if (disc.kind) item.kind = disc.kind;
       if (disc.start_col !== null && disc.start_col !== undefined) item.start_col = disc.start_col;
       if (disc.end_col !== null && disc.end_col !== undefined) item.end_col = disc.end_col;
@@ -712,6 +755,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     cancel,
     edit,
     pendingText,
+    pendingImages,
     deliver,
     setStatus,
     place,

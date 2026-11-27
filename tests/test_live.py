@@ -1,6 +1,7 @@
 """Правки рабочего дерева после разбора: серые строки, перенос аннотации и сообщений
 и пересборка данных страницы на настоящем git."""
 
+import base64
 import json
 import os
 import shutil
@@ -189,6 +190,24 @@ class LiveTest(unittest.TestCase):
         # В journal.jsonl сообщение остаётся на своём снимке: агент читает код этого снимка
         with open(os.path.join(self.dir, "journal.jsonl")) as f:
             self.assertEqual(json.loads(f.readline())["start"], 3)
+
+    def test_message_images_follow_to_current_snapshot(self):
+        self.write("a.py", self.lines("line1 FIX line3"))
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII="
+        )
+        image = {
+            "url": f"data:image/png;base64,{base64.b64encode(png).decode()}",
+            "mime": "image/png",
+            "name": "shot.png",
+        }
+        self.message(self.prepare()["head"], "a.py", 3, 3, images=[image])
+        self.write("a.py", self.lines("NEW line1 FIX line3"))
+        live.refresh(self.dir)
+        d = page_data(self.dir)["discussions"][0]
+        self.assertEqual(d["anchor"]["start"], 4)
+        self.assertEqual([i["name"] for i in d["images"]], ["shot.png"])
+        self.assertRegex(d["images"][0]["url"], r"^images/[0-9a-f]{16}\.png$")
 
     def test_message_fragment_follows_current_snapshot(self):
         self.write("a.py", self.lines("line1 FIX line3"))

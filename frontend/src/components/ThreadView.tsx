@@ -1,7 +1,8 @@
 // Компоненты рендеринга тредов и статусов сообщений.
 import {plural} from '../format.ts';
 import type {Thread, ThreadItem} from '../talk.ts';
-import type {ReplyState} from '../types.ts';
+import type {MessageImage, ReplyState} from '../types.ts';
+import {ImageThumb} from './ImageThumb.tsx';
 import {Markdown} from './Markdown.tsx';
 
 export interface EntryStatusProps {
@@ -11,6 +12,8 @@ export interface EntryStatusProps {
   err?: string;
   view: boolean;
   rich?: boolean;
+  images?: MessageImage[];
+  onOpenImage?: (url: string) => void;
 }
 
 const STATUS_MARK_CLS = 'inline-block w-4 text-center font-bold';
@@ -48,6 +51,30 @@ function MessageNumLink({id}: {id: number}) {
   );
 }
 
+// Вложения сообщения: миниатюры фиксированной высоты, чтобы строки диффа и их невидимые копии не разъезжались,
+// пока картинка грузится. Клик открывает лайтбокс и не раскрывает свёрнутый решённый тред.
+function ImagePreviews({images, onOpen}: {images?: MessageImage[]; onOpen?: (url: string) => void}) {
+  if (!images?.length) return null;
+  return (
+    <div class="flex flex-wrap gap-1.5 my-1" data-thread-images="1">
+      {images.map((img, i) => (
+        <button
+          type="button"
+          key={`${img.url}-${i}`}
+          class="p-0 border-0 bg-transparent"
+          title={img.name || 'изображение'}
+          onClick={e => {
+            e.stopPropagation();
+            onOpen?.(img.url);
+          }}
+        >
+          <ImageThumb image={img} zoom />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function StatusIcon({state, err, view}: {state: ReplyState; err?: string; view: boolean}) {
   if (state === 'sending' && !view) {
     return <span class="loading loading-spinner loading-xs text-primary align-middle" title="отправляется" />;
@@ -71,9 +98,10 @@ function StatusIcon({state, err, view}: {state: ReplyState; err?: string; view: 
   );
 }
 
-export function StatusEntry({state, text, id, err, view, rich = false}: EntryStatusProps) {
+export function StatusEntry({state, text, id, err, view, rich = false, images, onOpenImage}: EntryStatusProps) {
   const numLink = id !== undefined ? <MessageNumLink id={id} /> : null;
   const errNode = state === 'fail' ? <span class="text-error"> ({err ?? ''})</span> : null;
+  const pictures = <ImagePreviews images={images} onOpen={onOpenImage} />;
   if (rich) {
     return (
       <div class="flex items-start">
@@ -83,6 +111,7 @@ export function StatusEntry({state, text, id, err, view, rich = false}: EntrySta
         <div class="min-w-0 flex-1">
           {numLink}
           <Markdown text={text} />
+          {pictures}
           {errNode}
         </div>
       </div>
@@ -96,6 +125,7 @@ export function StatusEntry({state, text, id, err, view, rich = false}: EntrySta
       {numLink}
       {numLink !== null && text !== '' ? <span class="text-base-content/60"> · </span> : null}
       {text}
+      {pictures}
       {errNode}
     </>
   );
@@ -112,6 +142,8 @@ export interface ThreadActions {
   onToReview?: (threadKey: number) => void;
   // Создание issue из черновика фидбека; undefined — кнопки нет
   onToIssue?: (threadKey: number) => void;
+  // Клик по превью вложения: страница открывает картинку в лайтбоксе
+  onOpenImage?: (url: string) => void;
 }
 
 export type ThreadSliceKind = 'sent' | 'agent' | 'wait' | 'resolved-message';
@@ -210,6 +242,8 @@ export function ThreadItemContent({
           err={item.err}
           view={view}
           rich={!slice.isFirst}
+          images={item.images}
+          onOpenImage={actions.onOpenImage}
         />
       ) : item.type === 'agent' ? (
         <div class="flex items-start">
@@ -224,6 +258,7 @@ export function ThreadItemContent({
           <div class="min-w-0 flex-1">
             {item.id > 0 && <MessageNumLink id={item.id} />}
             <Markdown text={item.text} />
+            <ImagePreviews images={item.images} onOpen={actions.onOpenImage} />
           </div>
         </div>
       ) : (

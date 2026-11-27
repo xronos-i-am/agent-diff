@@ -1,5 +1,6 @@
 """Треды: комментарии агента, описания групп, summary, вопросы и сообщения человека со сквозной нумерацией."""
 
+import base64
 import os
 import shutil
 import sys
@@ -12,6 +13,9 @@ import catalog
 from page import page_data
 
 PATCH = "@@ -1,2 +1,3 @@\n a\n-b\n+B\n+C\n"
+# 1×1 PNG: сигнатура и структура настоящие, проверка вложений идёт по ним
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=")
+IMAGE = {"url": f"data:image/png;base64,{base64.b64encode(PNG).decode()}", "mime": "image/png", "name": "shot.png"}
 
 
 class Discussions(unittest.TestCase):
@@ -172,6 +176,18 @@ class Discussions(unittest.TestCase):
             ],
         )
         self.assertEqual(found[0]["replies"], [])
+
+    def test_images_are_thread_urls_and_survive_in_replies(self):
+        root = self.j.add_human_message({"path": "a.py", "side": "new", "start": 2, "end": 2, "images": [IMAGE]})
+        self.j.add_human_message({"thread": root["id"], "images": [{**IMAGE, "name": "второй.png"}]})
+        (thread,) = self.discussions()
+        stored = thread["images"][0]
+        self.assertEqual(set(stored), {"url", "mime", "name"})
+        self.assertRegex(stored["url"], r"^images/[0-9a-f]{16}\.png$")
+        self.assertEqual(stored["name"], "shot.png")
+        self.assertEqual(thread["replies"][0]["images"][0]["name"], "второй.png")
+        # Адрес — относительный: страница отдаёт файл сама, байтов в данных нет
+        self.assertNotIn("base64", str(thread))
 
     def test_agent_can_reply_to_own_comment_and_delete_removes_whole_thread(self):
         self.j.apply_annotate(

@@ -15,7 +15,7 @@ import {isDoc, movedTitle, pairSide} from './format.ts';
 import {expand, expandable, gap, lineTargets, parsePatch} from './hunks.ts';
 import {esc, type HljsLike} from './markup.ts';
 import {markup} from './markupInstance.ts';
-import type {Thread} from './talk.ts';
+import type {Thread, ThreadItem} from './talk.ts';
 import type {AnalysisFile, MovePair, PageData, Side} from './types.ts';
 
 export const hljs = hljsCommon as unknown as HljsLike;
@@ -89,12 +89,14 @@ interface RenderedThreadMeta {
 const renderedThreads = new WeakMap<Element, Map<number, RenderedThreadMeta>>();
 
 export function threadSignature(t: Thread, view: boolean): string {
+  const images = (item: ThreadItem): string =>
+    item.type === 'wait' ? '' : (item.images ?? []).map(i => i.url).join(',');
   return `${view ? 1 : 0}:${t.key}:${t.resolved}:${t.canReply}:${t.id ?? ''}:${t.line}:${t.side}:${t.items
     .map(x =>
       x.type === 'sent'
-        ? `s:${x.state}:${x.id ?? ''}:${x.text}:${x.err ?? ''}`
+        ? `s:${x.state}:${x.id ?? ''}:${x.text}:${x.err ?? ''}:${images(x)}`
         : x.type === 'agent'
-          ? `a:${x.id}:${x.text}`
+          ? `a:${x.id}:${x.text}:${images(x)}`
           : 'w',
     )
     .join('|')}`;

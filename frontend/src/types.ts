@@ -9,6 +9,13 @@ export type DiscussionKind = 'feedback';
 
 export type ReplyState = 'sending' | 'late' | 'ok' | 'fail';
 
+// Вложение сообщения: url — data URI у вставленной картинки до отправки и относительный images/<имя> у сохранённой
+export interface MessageImage {
+  url: string;
+  mime: string;
+  name: string;
+}
+
 export interface AnalysisFile {
   status?: string;
   old: string | null;
@@ -80,6 +87,7 @@ export interface DiscussionReply {
   reply_to?: number;
   client_id?: string;
   state?: ReplyState;
+  images?: MessageImage[];
 }
 
 export interface ServerDiscussion {
@@ -102,6 +110,7 @@ export interface ServerDiscussion {
   status?: DiscussionStatus;
   // Вид обращения человека: «feedback» — претензия или пожелание владельцу скилла
   kind?: DiscussionKind;
+  images?: MessageImage[];
   replies?: DiscussionReply[];
 }
 

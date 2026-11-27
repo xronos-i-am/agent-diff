@@ -6,12 +6,14 @@ import {
   clampSplit,
   computeInitialOpen,
   docMode,
+  imagePlural,
   isDoc,
   label,
   mergeOpenState,
   messageLinks,
   movedTitle,
   plural,
+  previewText,
   stat,
   where,
 } from '../frontend/src/format.ts';
@@ -50,6 +52,19 @@ test('plural: склоняет слово «сообщение»', () => {
   assert.equal(plural(11), 'сообщений');
   assert.equal(plural(21), 'сообщение');
   assert.equal(plural(24), 'сообщения');
+});
+
+test('imagePlural и previewText: пустой текст с картинками показывается их числом', () => {
+  assert.equal(imagePlural(1), 'изображение');
+  assert.equal(imagePlural(2), 'изображения');
+  assert.equal(imagePlural(5), 'изображений');
+  assert.equal(imagePlural(11), 'изображений');
+  assert.equal(imagePlural(21), 'изображение');
+  const images = [{url: 'images/a.png', mime: 'image/png', name: 'a.png'}];
+  assert.equal(previewText('', images), '1 изображение');
+  assert.equal(previewText('', [...images, ...images]), '2 изображения');
+  assert.equal(previewText('сказано', images), 'сказано');
+  assert.equal(previewText('', []), '');
 });
 
 test('where: форматирует адресацию комментария', () => {
@@ -101,6 +116,19 @@ test('messageLinks: под тредом — до двух последних р�
   const failed: Thread['items'][number] = {type: 'sent', state: 'fail', id: undefined, text: 'не ушло', err: 'сеть'};
   assert.deepEqual(links([said(7, 'a'), failed]).links, [
     {index: 1, author: 'human', id: undefined, failed: true, text: 'не ушло'},
+  ]);
+  // Сообщение из одних картинок панель показывает их числом, а не пустой строкой
+  const picture = {url: 'images/a.png', mime: 'image/png', name: 'a.png'};
+  const withImage: Thread['items'][number] = {
+    type: 'sent',
+    state: 'ok',
+    id: 9,
+    text: '',
+    err: undefined,
+    images: [picture],
+  };
+  assert.deepEqual(links([said(7, 'a'), withImage]).links, [
+    {index: 1, author: 'human', id: 9, failed: false, text: '1 изображение'},
   ]);
   // Решённый тред свёрнут: сообщений в разметке нет, вести к ним некуда
   assert.deepEqual(links([said(7, 'a'), said(9, 'b')], true), {links: [], hidden: 0});

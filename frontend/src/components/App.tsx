@@ -2,7 +2,7 @@
 import type {ReferenceElement} from '@floating-ui/dom';
 import {Fragment} from 'preact';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'preact/hooks';
-import {copyText, postJson, saveExportedHtml} from '../browser.ts';
+import {copyText, inlineImages, postJson, saveExportedHtml} from '../browser.ts';
 import {
   alignRows,
   fileCardIndex,
@@ -29,10 +29,11 @@ import {MD_CODE_PENDING} from '../markup.ts';
 import {markup} from '../markupInstance.ts';
 import {createTalk, type TalkApi, type Thread, type UnreadMessage} from '../talk.ts';
 import * as fileToc from '../toc.ts';
-import type {CategoryKey, DiscussionKind, DiscussionStatus, PageData, Side} from '../types.ts';
+import type {CategoryKey, DiscussionKind, DiscussionStatus, MessageImage, PageData, Side} from '../types.ts';
 import {AskPopover, type PickedSelection, pickSelection, selectionReference} from './AskPopover.tsx';
 import type {DiffHandle} from './DiffIsland.tsx';
 import {FileCard, SCROLL_MT} from './FileCard.tsx';
+import {ImageLightbox} from './ImageLightbox.tsx';
 import {CODE_CLS, Markdown} from './Markdown.tsx';
 import {Panel} from './Panel.tsx';
 import {type ThreadActions, ThreadBox} from './ThreadView.tsx';
@@ -187,8 +188,8 @@ interface AskState {
   code: string;
   picked: PickedSelection | null;
   reference: ReferenceElement | null;
-  // Правка отправленного, но не полученного агентом сообщения: его номер и прежний текст
-  edit: {message: number; text: string} | null;
+  // Правка отправленного, но не полученного агентом сообщения: его номер, прежний текст и вложения
+  edit: {message: number; text: string; images: MessageImage[]} | null;
   // Фидбек: якорь — кнопка тулбара, а не выделение строк, и ждать слушающего агента не нужно
   feedback?: boolean;
 }
@@ -217,6 +218,8 @@ export function App({initialData, categories}: AppProps) {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [unreadToasts, setUnreadToasts] = useState<UnreadMessage[]>([]);
   const [ask, setAsk] = useState<AskState>(EMPTY_ASK);
+  // Адрес картинки, открытой в лайтбоксе; null — он закрыт
+  const [lightbox, setLightbox] = useState<string | null>(null);
 
   const initialOpen = useMemo(() => computeInitialOpen(initialData, categories), [initialData, categories]);
   const [openByKey, setOpenByKey] = useState<Map<string, boolean>>(() => initialOpen);
@@ -258,6 +261,8 @@ export function App({initialData, categories}: AppProps) {
     clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToastMsg(null), 3000);
   }, []);
+
+  const showImage = useCallback((url: string) => setLightbox(url), []);
 
   const removeUnreadToast = useCallback((id: number) => {
     const timer = unreadTimersRef.current.get(id);
@@ -799,6 +804,9 @@ export function App({initialData, categories}: AppProps) {
 
   // Поле открытой формы живёт в разметке поповера: спрашиваем его в одном месте
   const askInput = () => document.querySelector<HTMLTextAreaElement>('#ask [data-ask-input]');
+  // Черновик — и набранный текст, и уже прикреплённые картинки: его форма не закрывается при переходе к другому треду
+  const askHasDraft = () =>
+    Boolean(askInput()?.value.trim() || document.querySelector('#ask [data-ask-image="pending"]'));
 
   // Непустую открытую форму — черновик, который человек не должен потерять: возвращаем её в кадр
   const bringAskIntoView = useCallback(() => {
@@ -818,7 +826,7 @@ export function App({initialData, categories}: AppProps) {
       if (!t) return;
       // Повторный «ответить» в другом месте: пустую форму закрываем и открываем новую у своего треда,
       // а набранный черновик не трогаем — возвращаем его форму в кадр
-      if (askRef.current.open && askInput()?.value.trim()) {
+      if (askRef.current.open && askHasDraft()) {
         bringAskIntoView();
         return;
       }
@@ -838,12 +846,19 @@ export function App({initialData, categories}: AppProps) {
 
   // Отправка сообщения: локальная запись, POST серверу и отметка доставки — общая у вопроса и фидбека
   const postMessage = useCallback(
-    async (picked: PickedSelection, text: string, kind?: DiscussionKind, direct?: boolean) => {
+    async (
+      picked: PickedSelection,
+      text: string,
+      kind?: DiscussionKind,
+      images: MessageImage[] = [],
+      direct?: boolean,
+    ) => {
       const {key, rootKey, payload} = talk.send({
         ...picked,
         text,
         ...(kind ? {kind} : {}),
         ...(direct ? {direct: true as const} : {}),
+        ...(images.length ? {images} : {}),
       });
       bumpTalk();
       window.getSelection()?.removeAllRanges();
@@ -863,10 +878,10 @@ export function App({initialData, categories}: AppProps) {
   );
 
   const sendMessage = useCallback(
-    async (picked: PickedSelection, text: string) => {
-      if (!text || agentOffRef.current) return;
+    async (picked: PickedSelection, text: string, images: MessageImage[]) => {
+      if ((!text && !images.length) || agentOffRef.current) return;
       try {
-        await postMessage(picked, text);
+        await postMessage(picked, text, undefined, images);
       } catch (err) {
         showToast(`Комментарий не отправлен: ${(err as Error).message}`);
       }
@@ -913,7 +928,7 @@ export function App({initialData, categories}: AppProps) {
         code: '',
         picked: null,
         reference: anchorEl,
-        edit: {message, text},
+        edit: {message, text, images: talk.pendingImages(message) ?? []},
       });
     },
     [talk],
@@ -944,10 +959,10 @@ export function App({initialData, categories}: AppProps) {
   // Черновик фидбека уходит и без слушающего агента: сообщение ждёт в очереди, а человек получает ссылку
   // на форму — претензию можно оставить, даже когда агент уже не слушает. direct — сразу в issue, без черновика
   const sendFeedback = useCallback(
-    async (text: string, direct?: boolean) => {
+    async (text: string, images: MessageImage[], direct?: boolean) => {
       const picked: PickedSelection = {...talk.select({path: null}), rows: []};
       try {
-        const {rootKey, res} = await postMessage(picked, text, 'feedback', direct);
+        const {rootKey, res} = await postMessage(picked, text, 'feedback', images, direct);
         noteGeneralThread(rootKey);
         if (!res.delivered) showToast(`Агент не слушает — ${dataRef.current.feedback ?? AGENT_OFF}`);
       } catch (err) {
@@ -958,9 +973,10 @@ export function App({initialData, categories}: AppProps) {
   );
 
   const handleSend = useCallback(
-    async (text: string, opts?: {direct?: boolean}) => {
+    async (text: string, opts?: {direct?: boolean; images?: MessageImage[]}) => {
       const cur = askRef.current;
-      if (!text) return;
+      const images = opts?.images ?? [];
+      if (!text && !images.length) return;
       // Правку сохраняем и без слушающего агента: сообщение всё равно ждёт в очереди
       if (cur.edit) {
         const message = cur.edit.message;
@@ -971,13 +987,13 @@ export function App({initialData, categories}: AppProps) {
       // Фидбек не ждёт слушающего агента: его тред и ссылка на форму нужны человеку и без агента
       if (cur.feedback) {
         closeAsk();
-        await sendFeedback(text, opts?.direct);
+        await sendFeedback(text, images, opts?.direct);
         return;
       }
       const p = cur.picked;
       if (!p || agentOffRef.current) return;
       closeAsk();
-      await sendMessage(p, text);
+      await sendMessage(p, text, images);
     },
     [sendMessage, closeAsk, editSent, sendFeedback],
   );
@@ -991,7 +1007,7 @@ export function App({initialData, categories}: AppProps) {
       }
       const t = talk.thread(threadKey);
       if (!t || !fits(t)) return;
-      void sendMessage(threadPicked(talk, t), text);
+      void sendMessage(threadPicked(talk, t), text, []);
     },
     [talk, sendMessage, showToast],
   );
@@ -1018,6 +1034,7 @@ export function App({initialData, categories}: AppProps) {
       onToIssue: data.feedback ? handleToIssue : undefined,
       onEditMessage: handleEditMessage,
       onCancelMessage: message => void cancelSent(message),
+      onOpenImage: showImage,
     }),
     [
       handleReply,
@@ -1028,6 +1045,7 @@ export function App({initialData, categories}: AppProps) {
       data.feedback,
       handleEditMessage,
       cancelSent,
+      showImage,
     ],
   );
 
@@ -1066,7 +1084,12 @@ export function App({initialData, categories}: AppProps) {
         };
       }),
     };
-    await saveExportedHtml(snapshotData, showToast);
+    try {
+      // Картинки из images/ встраиваются data-URI: сохранённая копия остаётся автономной
+      await saveExportedHtml(await inlineImages(snapshotData), showToast);
+    } catch (err) {
+      showToast(`HTML не сохранён: ${(err as Error).message}`);
+    }
   }, [talk, showToast]);
 
   const handleExpandAll = useCallback((open: boolean) => {
@@ -1481,8 +1504,10 @@ export function App({initialData, categories}: AppProps) {
           onOpenFromButton={() => setAsk(cur => (cur.picked ? {...cur, buttonVisible: false, open: true} : cur))}
           onSend={(text, opts) => void handleSend(text, opts)}
           onCancel={closeAsk}
+          onNotice={showToast}
         />
       )}
+      <ImageLightbox url={lightbox} onClose={() => setLightbox(null)} />
       <Toast items={toastItems} />
     </>
   );

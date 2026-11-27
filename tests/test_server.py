@@ -1,7 +1,9 @@
 """Сервер страницы и --next: когда агент слушает, когда сервер гаснет, что нового у страницы,
 и живой обмен сообщениями, ответами и аннотацией через единый HTTP-сервер."""
 
+import base64
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -14,6 +16,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import ClassVar
 from unittest import mock
@@ -30,6 +33,7 @@ from server import (
     ENV,
     EVENTS_WAIT,
     LISTEN_TTL,
+    MAX_MESSAGE_BODY,
     NO_AGENT_IDLE,
     TAB_TTL,
     WINDOW_IDLE,
@@ -47,6 +51,9 @@ from server import (
 NOW = 1_000_000.0
 TOOL = os.path.abspath(os.path.join(SCRIPTS, "agent-diff"))
 PATCH = "@@ -1,3 +1,3 @@\n line1\n-old2\n+new2\n line3\n"
+# 1×1 PNG: сигнатура и структура настоящие, сервер их проверяет
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=")
+IMAGE = {"url": f"data:image/png;base64,{base64.b64encode(PNG).decode()}", "mime": "image/png", "name": "shot.png"}
 
 
 class ListeningTest(unittest.TestCase):
@@ -297,6 +304,74 @@ class ExchangeTest(unittest.TestCase):
             {k: payload["messages"][0][k] for k in ("start_col", "end_col", "fragment", "code")},
             {"start_col": 5, "end_col": 9, "fragment": "= 1", "code": "x = 1"},
         )
+
+    def test_image_message_saves_file_serves_it_and_next_reports_absolute_path(self):
+        nxt = self.next_()
+        payload = self.post("message", {**self.MESSAGE, "images": [IMAGE]})
+        self.assertEqual(payload, {"id": 1, "delivered": True})
+        out = json.loads(nxt.communicate(timeout=5)[0])
+        image_path = os.path.join(self.dir, "images")
+        names = os.listdir(image_path)
+        self.assertEqual(len(names), 1)
+        self.assertRegex(names[0], r"^[0-9a-f]{16}\.png$")
+        self.assertIn(f"  изображения:\n  {os.path.join(image_path, names[0])}\n", out["display"])
+        self.assertEqual(out["messages"][0]["images"], [os.path.join(image_path, names[0])])
+        with open(os.path.join(image_path, names[0]), "rb") as f:
+            self.assertEqual(f.read(), PNG)
+        # Файл отдаёт сам сервер: тип по расширению, без угадывания браузером и с вечным кешем
+        with urllib.request.urlopen(self.url + f"images/{names[0]}", timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            self.assertEqual(r.headers["Content-Type"], "image/png")
+            self.assertEqual(r.headers["X-Content-Type-Options"], "nosniff")
+            self.assertIn("immutable", r.headers["Cache-Control"])
+            self.assertEqual(r.read(), PNG)
+
+    def test_image_only_message_waits_for_reply_and_edit_keeps_images(self):
+        self.queue({"path": "a.py", "side": "new", "images": [IMAGE]})
+        # Правка текста не трогает вложения и разрешает оставить текст пустым
+        self.assertEqual(self.post("edit", {"id": 1, "text": ""}), {})
+        payload = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])
+        self.assertNotIn("комментарий:", payload["display"])
+        self.assertIn("  изображения:\n", payload["display"])
+        self.assertEqual(payload["messages"][0]["comment"], "")
+        self.assertIn("reply_cmd", payload["messages"][0])
+        self.assertEqual(unanswered(self.dir), [1])
+
+        self.assertEqual(self.post("deliver", {"id": 1}), {"delivered": 1})
+        self.assertEqual(next_messages(self.dir, wait=0.05)["state"], "empty")
+
+    def test_feedback_images_reach_agent_and_get_absolute_paths(self):
+        self.queue({"kind": "feedback", "text": "", "images": [IMAGE]})
+        self.queue({"thread": 1, "text": "ещё вот тут", "images": [IMAGE]})
+        out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])
+        self.assertIn("◆ agent-diff #1 · фидбек\n", out["display"])
+        self.assertIn("изображения:", out["display"])
+        self.assertEqual(len(out["messages"][0]["images"]), 1)
+        self.assertIn("◆ agent-diff #2 · фидбек · ответ в треде #1\n", out["display"])
+        self.assertEqual(len(out["messages"][1]["images"]), 1)
+
+    def test_image_route_refuses_traversal_and_unknown_names(self):
+        for path in ("images/../journal.jsonl", "images/%2e%2e%2fjournal.jsonl", "images/nope.png"):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(self.url + path, timeout=5)
+            with e.exception:
+                self.assertEqual(e.exception.code, 404)
+                e.exception.read()
+
+    def test_message_over_body_limit_is_refused_before_reading(self):
+        url = urllib.parse.urlparse(self.url)
+        conn = http.client.HTTPConnection(url.hostname, url.port, timeout=5)
+        try:
+            conn.putrequest("POST", f"{url.path}message")
+            conn.putheader("Content-Type", "application/json")
+            conn.putheader("Content-Length", str(MAX_MESSAGE_BODY + 1))
+            conn.endheaders()
+            response = conn.getresponse()
+            self.assertEqual(response.status, 413)
+            body = json.loads(response.read())
+            self.assertIn("слишком большое сообщение", body["error"])
+        finally:
+            conn.close()
 
     def test_queued_messages_come_in_one_batch(self):
         self.queue(self.MESSAGE, {**self.MESSAGE, "start": 7, "end": 9, "text": "а тут?"})

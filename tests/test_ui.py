@@ -71,6 +71,10 @@ def split_ratio(page, card_sel):
     )
 
 
+# 1×1 PNG: настоящая сигнатура, её проверяет сервер
+PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII="
+
+
 class PageUiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -159,6 +163,24 @@ class PageUiTest(unittest.TestCase):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             f.write(text)
+
+    def paste_images(self, page, files, text=None):
+        """Вставка файлов в #ask как из буфера обмена: ClipboardEvent с DataTransfer и необязательным текстом."""
+        page.evaluate(
+            """({files, text}) => {
+            const dt = new DataTransfer();
+            for (const spec of files) {
+                const raw = atob(spec.b64);
+                const bytes = Uint8Array.from(raw, c => c.charCodeAt(0));
+                dt.items.add(new File([bytes], spec.name, {type: spec.type}));
+            }
+            if (text) dt.setData('text/plain', text);
+            const ev = new ClipboardEvent('paste', {bubbles: true, cancelable: true});
+            Object.defineProperty(ev, 'clipboardData', {value: dt});
+            document.querySelector('#ask [data-ask-input]').dispatchEvent(ev);
+        }""",
+            {"files": files, "text": text},
+        )
 
     @contextlib.contextmanager
     def serve(self):
@@ -690,6 +712,161 @@ class PageUiTest(unittest.TestCase):
             )
             self.assertEqual(catalog.read_messages(self.review), [])
             page.close()
+
+    def test_paste_screenshot_preview_lightbox_edit_export_and_feedback(self):
+        # Решённый тред с картинкой в корне: его свёрнутая ветка проверяет клик по превью ниже
+        resolved = self.journal.add_human_message(
+            {
+                "path": "src/app.py",
+                "side": "new",
+                "start": 1,
+                "end": 1,
+                "images": [{"url": f"data:image/png;base64,{PNG_B64}", "mime": "image/png", "name": "resolved.png"}],
+            }
+        )
+        catalog.set_status(self.review, resolved["id"], "resolved")
+        with self.serve() as url:
+            page = self._context.new_page()
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 0}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            app_sel = '[data-file-card][data-path="src/app.py"]'
+
+            # В свёрнутом решённом треде клик по превью открывает картинку, а тред остаётся решённым
+            collapsed = page.locator(
+                '#app [data-cmt-row]:not([data-ghost])[data-resolved="1"]:has([data-thread-images] img)'
+            ).first
+            collapsed.wait_for()
+            resolved_mark = '#app [data-cmt-row]:not([data-ghost])[data-resolved="1"]:has-text("✓ решено")'
+            self.assertEqual(page.locator(resolved_mark).count(), 1)
+            collapsed.locator("[data-thread-images] img").first.click()
+            page.wait_for_function("() => document.querySelector('dialog[data-image-lightbox]').open")
+            self.assertEqual(page.locator(resolved_mark).count(), 1)
+            page.keyboard.press("Escape")
+            page.wait_for_function("() => !document.querySelector('dialog[data-image-lightbox]').open")
+
+            # Ответ в треде комментария агента: вставка двух картинок одной вставкой
+            page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-a="reply"]').first.click()
+            page.wait_for_selector("#ask", state="visible")
+            png = {"b64": PNG_B64, "type": "image/png"}
+
+            # Shift+Insert — второй путь вставки: буфер читается явно, без события paste
+            self._context.grant_permissions(["clipboard-read", "clipboard-write"], origin=url)
+            page.evaluate(
+                """async ({b64}) => {
+                const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+                await navigator.clipboard.write([
+                    new ClipboardItem({'image/png': new Blob([bytes], {type: 'image/png'})}),
+                ]);
+            }""",
+                {"b64": PNG_B64},
+            )
+            page.keyboard.press("Shift+Insert")
+            page.wait_for_function("() => document.querySelectorAll('#ask [data-ask-image=\"pending\"]').length === 1")
+            page.locator('#ask [data-a="remove-image"]').click()
+            page.wait_for_function("() => document.querySelectorAll('#ask [data-ask-image=\"pending\"]').length === 0")
+
+            # Смешанная вставка: текст не теряется, а файл без MIME узнаётся по расширению
+            self.paste_images(page, [{**png, "type": "", "name": "mixed.png"}], text="подпись")
+            page.wait_for_function("() => document.querySelectorAll('#ask [data-ask-image=\"pending\"]').length === 1")
+            self.assertEqual(page.input_value("#ask [data-ask-input]"), "подпись")
+            page.locator('#ask [data-a="remove-image"]').click()
+            page.wait_for_function("() => document.querySelectorAll('#ask [data-ask-image=\"pending\"]').length === 0")
+            page.fill("#ask [data-ask-input]", "")
+
+            self.paste_images(page, [{**png, "name": "first.png"}, {**png, "name": "second.png"}])
+            page.wait_for_function("() => document.querySelectorAll('#ask [data-ask-image=\"pending\"]').length === 2")
+            self.assertTrue(
+                page.locator('#ask [data-ask-image="pending"]').first.get_attribute("src").startswith("data:image/png")
+            )
+
+            # Смешанная вставка: картинка добавляется, о пропущенном файле говорит тост
+            self.paste_images(
+                page, [{**png, "name": "third.png"}, {"b64": "aGk=", "name": "note.txt", "type": "text/plain"}]
+            )
+            page.wait_for_selector("#toast", state="visible")
+            self.assertIn("Вставлено не всё", page.locator("#toast").text_content())
+            page.wait_for_function("() => document.querySelectorAll('#ask [data-ask-image=\"pending\"]').length === 3")
+
+            # Вложение снимается до отправки, а сообщение из одних картинок уходит
+            page.locator('#ask [data-a="remove-image"]').last.click()
+            page.wait_for_function("() => document.querySelectorAll('#ask [data-ask-image=\"pending\"]').length === 2")
+            page.click('#ask [data-a="send"]')
+            sent = page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost])[data-cmt-kind="sent"]').last
+            sent.wait_for()
+            sent.locator("[data-thread-images] img").first.wait_for()
+            self.assertEqual(sent.locator("[data-thread-images] img").count(), 2)
+            stored = next(
+                m
+                for m in catalog.Journal(self.review).messages.values()
+                if m.get("images") and m.get("thread") is not None
+            )
+            self.assertEqual((stored["text"], len(stored["images"])), ("", 2))
+            self.assertEqual([i["name"] for i in stored["images"]], ["first.png", "second.png"])
+
+            # Клик по превью открывает лайтбокс: Esc, фон и крестик закрывают его
+            sent.locator("[data-thread-images] img").first.click()
+            lightbox = page.locator("dialog[data-image-lightbox]")
+            page.wait_for_function("() => document.querySelector('dialog[data-image-lightbox]').open")
+            self.assertEqual(lightbox.locator("img").count(), 1)
+            page.keyboard.press("Escape")
+            page.wait_for_function("() => !document.querySelector('dialog[data-image-lightbox]').open")
+
+            sent.locator("[data-thread-images] img").first.click()
+            page.wait_for_function("() => document.querySelector('dialog[data-image-lightbox]').open")
+            lightbox.click(position={"x": 5, "y": 5})
+            page.wait_for_function("() => !document.querySelector('dialog[data-image-lightbox]').open")
+
+            sent.locator("[data-thread-images] img").first.click()
+            page.wait_for_function("() => document.querySelector('dialog[data-image-lightbox]').open")
+            page.click('dialog[data-image-lightbox] [data-a="close-image"]')
+            page.wait_for_function("() => !document.querySelector('dialog[data-image-lightbox]').open")
+
+            # Правка: вложения видны, но не добавляются и не удаляются, пустой текст сохраняется
+            sent.locator('[data-a="edit-message"]').click()
+            page.wait_for_selector("#ask", state="visible")
+            self.assertEqual(page.locator('#ask [data-ask-image="edit"]').count(), 2)
+            self.assertEqual(page.locator('#ask [data-ask-image="pending"]').count(), 0)
+            self.paste_images(page, [{**png, "name": "ignored.png"}])
+            self.assertEqual(page.locator('#ask [data-ask-image="pending"]').count(), 0)
+            page.click('#ask [data-a="send"]')
+            page.wait_for_selector("#ask", state="hidden")
+            self.assertEqual(
+                next(m for m in catalog.Journal(self.review).messages.values() if m["id"] == stored["id"])["text"], ""
+            )
+
+            # «Сохранить HTML» встраивает картинку data-URI: копия не зависит от сервера
+            with page.expect_download() as dl_info:
+                page.evaluate("() => { delete window.showSaveFilePicker; }")
+                page.click('#barhost [data-a="save-html"]')
+            exported_path = os.path.join(self.tmp, "images.html")
+            dl_info.value.save_as(exported_path)
+            with open(exported_path) as f:
+                exported_html = f.read()
+            self.assertIn("data:image/png;base64,", exported_html)
+            self.assertNotIn('"url":"images/', exported_html)
+
+            # Фидбек: картинка нужна агенту, чтобы увидеть проблему, и уходит вместе с обращением
+            page.click('#barhost [data-a="feedback"]')
+            page.wait_for_selector("#ask", state="visible")
+            self.paste_images(page, [{**png, "name": "problem.png"}])
+            page.wait_for_function("() => document.querySelectorAll('#ask [data-ask-image=\"pending\"]').length === 1")
+            page.fill("#ask [data-ask-input]", "кнопка съехала")
+            page.click('#ask [data-a="send"]')
+            feedback = page.locator('#general [data-sent-file]:has-text("кнопка съехала")')
+            feedback.wait_for()
+            feedback.locator("[data-thread-images] img").wait_for()
+            note = max(catalog.Journal(self.review).messages.values(), key=lambda m: m["id"])
+            self.assertEqual((note["kind"], len(note["images"])), ("feedback", 1))
+            page.close()
+            self.assertEqual(errors, [])
 
     def test_panel_links_lead_to_messages_and_show_total_counter(self):
         # 5 сообщений в треде (#4 корень, #5 ответ агента, #6 человек, #7 агент, #8 человек ждёт ответа):

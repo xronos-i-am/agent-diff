@@ -143,16 +143,12 @@ export function buildReadingList(groups: PageData['ann']['groups']): ReadingList
   return out;
 }
 
-// Ключ хранения состояния открытости файла при пересборке (rebuild)
-export const fileOpenKey = (f: Pick<AnalysisFile, 'old' | 'new' | 'key'>, fallbackIdx: number): string =>
-  f.key || `${fileToc.filePath(f)}:${fallbackIdx}`;
+// Ключ карточки файла и состояния открытости: стабилен по пути файла, чтобы правка содержимого не размонтировала карточку
+export const fileOpenKey = (f: Pick<AnalysisFile, 'old' | 'new'>, fallbackIdx: number): string =>
+  fileToc.filePath(f) || `:${fallbackIdx}`;
 
-export function computeInitialOpen(
-  data: PageData,
-  categories: Record<CategoryKey, string>,
-): {openByKey: Map<string, boolean>; patchByPath: Map<string, {patch: string | undefined; open: boolean}>} {
+export function computeInitialOpen(data: PageData, categories: Record<CategoryKey, string>): Map<string, boolean> {
   const openByKey = new Map<string, boolean>();
-  const patchByPath = new Map<string, {patch: string | undefined; open: boolean}>();
   const placed = new Set<number>();
 
   for (const g of data.ann.groups) {
@@ -162,14 +158,28 @@ export function computeInitialOpen(
       if (!f) continue;
       const open = f.open !== undefined ? f.open : x.role !== 'same';
       openByKey.set(fileOpenKey(f, x.file), open);
-      patchByPath.set(fileToc.filePath(f), {patch: f.patch, open});
     }
   }
   data.files.forEach((f, i) => {
     if (placed.has(i) || !((f.category || '') in categories)) return;
     const open = f.open !== undefined ? f.open : false;
     openByKey.set(fileOpenKey(f, i), open);
-    patchByPath.set(fileToc.filePath(f), {patch: f.patch, open});
   });
-  return {openByKey, patchByPath};
+  return openByKey;
+}
+
+// Перенос состояния открытости при пересборке (rebuild): ручное сворачивание и раскрытие сохраняются даже при смене patch
+export function mergeOpenState(
+  prevOpen: Map<string, boolean>,
+  nextData: PageData,
+  categories: Record<CategoryKey, string>,
+): Map<string, boolean> {
+  const defaults = computeInitialOpen(nextData, categories);
+  const nextOpen = new Map<string, boolean>();
+  nextData.files.forEach((f, i) => {
+    const k = fileOpenKey(f, i);
+    if (prevOpen.has(k)) nextOpen.set(k, prevOpen.get(k) as boolean);
+    else nextOpen.set(k, defaults.get(k) ?? (f.open !== undefined ? f.open : true));
+  });
+  return nextOpen;
 }

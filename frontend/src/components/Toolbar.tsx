@@ -39,7 +39,7 @@ export interface ToolbarProps {
   onOpenThinking: (message: number) => void;
 }
 
-const TOOLBAR_BTN_CLS = 'btn btn-sm text-base';
+const TOOLBAR_BTN_CLS = 'btn btn-sm text-base shrink-0 whitespace-nowrap';
 const FEEDBACK_TITLE = 'Претензия или пожелание о работе скилла agent-diff';
 
 // Значок GitHub рисуется в самой странице: внешних картинок у неё нет
@@ -101,7 +101,7 @@ export function Toolbar({
     <div id="barhost" class="sticky top-0 z-20">
       <div
         data-toolbar="1"
-        class="bg-base-100 px-4 py-2 border-b border-base-content/15 flex gap-2 items-center flex-wrap"
+        class="bg-base-100 px-4 py-2 border-b border-base-content/15 flex gap-2 items-center flex-nowrap overflow-hidden"
         ref={barRef}
       >
         {/* Счётчики тредов, ожидающих и непрочитанных — одна кнопка: это числа об одном и том же разговоре */}
@@ -161,7 +161,7 @@ export function Toolbar({
                 <button type="submit">закрыть</button>
               </form>
             </dialog>
-            <span id="re-state" class="text-sm">
+            <span id="re-state" class="text-sm shrink-0 whitespace-nowrap">
               {reask ? <StatusEntry state={reask.state} text="" id={reask.id} err={reask.err} view={view} /> : null}
             </span>
           </>
@@ -177,51 +177,57 @@ export function Toolbar({
             💾 Сохранить HTML
           </button>
         )}
-        <span class="flex flex-wrap gap-1.5 text-sm text-base-content/60">
+        <span class="flex flex-nowrap gap-1.5 text-sm text-base-content/60 flex-1 min-w-0 overflow-hidden whitespace-nowrap">
           {!view && (
-            <span class="inline-block px-1.5 rounded" style={{background: 'var(--mine)'}}>
+            <span class="inline-block px-1.5 rounded truncate min-w-0" style={{background: 'var(--mine)'}}>
               выделите строки — 💬 агенту
             </span>
           )}
           {hasFresh && (
-            <span class="inline-block px-1.5 rounded" style={{background: 'var(--fresh)'}}>
+            <span class="inline-block px-1.5 rounded truncate min-w-0" style={{background: 'var(--fresh)'}}>
               изменено
             </span>
           )}
         </span>
-        <span id="agent-state" class="text-error font-semibold text-sm" hidden={!agentOff}>
+        <span id="agent-state" class="text-error font-semibold text-sm min-w-0 truncate" hidden={!agentOff}>
           {agentOff || ''}
         </span>
         {(Boolean(feedback) || !view) && (
-          <div class="ml-auto flex items-center gap-2 flex-wrap justify-end" hidden={!showThinking && !feedback}>
+          <div
+            class="ml-auto flex items-center gap-2 flex-nowrap justify-end min-w-0 shrink"
+            hidden={!showThinking && !feedback}
+          >
             {!view && (
               <span
                 id="thinking"
-                class="text-primary font-semibold text-sm inline-flex items-center gap-1.5"
+                class="text-primary font-semibold text-sm inline-flex items-center gap-1.5 min-w-0 overflow-hidden whitespace-nowrap"
                 hidden={!showThinking}
               >
-                <span class="loading loading-spinner loading-xs" /> Агент{' '}
-                {hasThinking && (
-                  <>
-                    думает над{' '}
-                    {thinkingIds.map((id, at) => (
-                      <Fragment key={id}>
-                        {at > 0 ? ', ' : null}
-                        <button
-                          type="button"
-                          class="link font-mono border-0 bg-transparent p-0"
-                          data-thinking-id={id}
-                          title={`перейти к сообщению #${id}`}
-                          onClick={() => onOpenThinking(id)}
-                        >
-                          #{id}
-                        </button>
-                      </Fragment>
-                    ))}
-                  </>
-                )}
-                {hasThinking && reasking ? ' и ' : null}
-                {reasking ? 'разбирает заново' : null}
+                <span class="loading loading-spinner loading-xs shrink-0" />
+                <span class="truncate">
+                  Агент{' '}
+                  {hasThinking && (
+                    <>
+                      думает над{' '}
+                      {thinkingIds.map((id, at) => (
+                        <Fragment key={id}>
+                          {at > 0 ? ', ' : null}
+                          <button
+                            type="button"
+                            class="link font-mono border-0 bg-transparent p-0"
+                            data-thinking-id={id}
+                            title={`перейти к сообщению #${id}`}
+                            onClick={() => onOpenThinking(id)}
+                          >
+                            #{id}
+                          </button>
+                        </Fragment>
+                      ))}
+                    </>
+                  )}
+                  {hasThinking && reasking ? ' и ' : null}
+                  {reasking ? 'разбирает заново' : null}
+                </span>
               </span>
             )}
             {feedback &&

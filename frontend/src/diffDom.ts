@@ -80,8 +80,28 @@ function addRow(
   return rows;
 }
 
-export function cleanupCommentRows(el: Element) {
-  for (const row of el.querySelectorAll('[data-cmt-row]:not([data-mv-link])')) {
+interface RenderedThreadMeta {
+  sig: string;
+  side: Side;
+  line: number;
+}
+
+const renderedThreads = new WeakMap<Element, Map<number, RenderedThreadMeta>>();
+
+export function threadSignature(t: Thread, view: boolean): string {
+  return `${view ? 1 : 0}:${t.key}:${t.resolved}:${t.canReply}:${t.id ?? ''}:${t.line}:${t.side}:${t.items
+    .map(x =>
+      x.type === 'sent'
+        ? `s:${x.state}:${x.id ?? ''}:${x.text}:${x.err ?? ''}`
+        : x.type === 'agent'
+          ? `a:${x.id}:${x.text}`
+          : 'w',
+    )
+    .join('|')}`;
+}
+
+function unmountAndRemoveRows(rows: NodeListOf<Element>) {
+  for (const row of rows) {
     if (!row.hasAttribute('data-ghost')) {
       const body = row.querySelector('[data-cmt-body]');
       if (body) render(null, body);
@@ -90,8 +110,24 @@ export function cleanupCommentRows(el: Element) {
   }
 }
 
-function drawThreadRows(t: Thread, tr: Element, other: Element, view: boolean, actions: ThreadActions) {
+function removeThreadRows(el: Element, key: number) {
+  unmountAndRemoveRows(el.querySelectorAll(`[data-cmt-row][data-sent="${key}"]`));
+}
+
+export function cleanupCommentRows(el: Element) {
+  renderedThreads.delete(el);
+  unmountAndRemoveRows(el.querySelectorAll('[data-cmt-row]:not([data-mv-link])'));
+}
+
+function drawThreadRows(
+  t: Thread,
+  tr: Element,
+  other: Element,
+  view: boolean,
+  actions: ThreadActions,
+): Array<[HTMLTableRowElement, HTMLTableRowElement]> {
   const slices = buildThreadSlices(t);
+  const created: Array<[HTMLTableRowElement, HTMLTableRowElement]> = [];
   for (let idx = slices.length - 1; idx >= 0; idx -= 1) {
     const slice = slices[idx];
     const [realRow, ghostRow] = addRow(tr, other, {
@@ -119,7 +155,19 @@ function drawThreadRows(t: Thread, tr: Element, other: Element, view: boolean, a
     if (!view && t.resolved) {
       realRow.addEventListener('click', () => actions.onReopen(t.key));
     }
+    created.push([realRow, ghostRow]);
   }
+  return created;
+}
+
+function alignRowPairs(pairs: Array<[HTMLTableRowElement, HTMLTableRowElement]>) {
+  if (!pairs.length) return;
+  const heights = pairs.map(([a, b]) => [a.getBoundingClientRect().height, b.getBoundingClientRect().height]);
+  pairs.forEach(([a, b], k) => {
+    const [ha, hb] = heights[k];
+    if (ha < hb) a.style.height = `${hb}px`;
+    else if (hb < ha) b.style.height = `${ha}px`;
+  });
 }
 
 export interface LostThread {
@@ -132,44 +180,124 @@ export function syncThreadsInDiff(
   threads: Thread[],
   view: boolean,
   actions: ThreadActions,
+  align = true,
 ): LostThread[] {
-  cleanupCommentRows(el);
   const sides = el.querySelectorAll('[data-diff-pane]');
+  const lineThreads = threads.filter(t => t.line !== null && t.line !== undefined);
   if (sides.length < 2) {
-    return threads
-      .filter(t => t.line !== null && t.line !== undefined)
-      .map(t => ({thread: t, label: `${t.side}:${t.line}`}));
+    cleanupCommentRows(el);
+    return lineThreads.map(t => ({thread: t, label: `${t.side}:${t.line}`}));
   }
   const L = [...sides[0].querySelectorAll('[data-diff-row]')];
   const R = [...sides[1].querySelectorAll('[data-diff-row]')];
-  const lost: LostThread[] = [];
-  for (const t of threads) {
-    if (t.line === null || t.line === undefined) continue;
-    const rows = t.side === 'old' ? L : R;
-    const idx = rows.findIndex(tr => lineNum(tr) === t.line);
-    if (idx >= 0) {
-      drawThreadRows(t, below(rows[idx]), below((t.side === 'old' ? R : L)[idx]), view, actions);
-    } else {
-      lost.push({thread: t, label: `${t.side}:${t.line}`});
-    }
+  const prev = renderedThreads.get(el) ?? new Map<number, RenderedThreadMeta>();
+  const next = new Map<number, RenderedThreadMeta>();
+  const nextKeys = new Set(lineThreads.map(t => t.key));
+
+  for (const key of prev.keys()) {
+    if (!nextKeys.has(key)) removeThreadRows(el, key);
   }
+
+  const lost: LostThread[] = [];
+  const toAlign: Array<[HTMLTableRowElement, HTMLTableRowElement]> = [];
+
+  for (const t of lineThreads) {
+    const line = t.line as number;
+    const side = t.side as Side;
+    const sig = threadSignature(t, view);
+    const oldMeta = prev.get(t.key);
+    const rows = side === 'old' ? L : R;
+    const others = side === 'old' ? R : L;
+    const idx = rows.findIndex(tr => lineNum(tr) === line);
+
+    if (idx < 0) {
+      if (oldMeta) removeThreadRows(el, t.key);
+      lost.push({thread: t, label: `${side}:${line}`});
+      continue;
+    }
+
+    if (oldMeta && oldMeta.sig === sig && oldMeta.side === side && oldMeta.line === line) {
+      next.set(t.key, oldMeta);
+      continue;
+    }
+
+    let anchorReal: Element | null = null;
+    let anchorGhost: Element | null = null;
+    if (oldMeta && oldMeta.side === side && oldMeta.line === line) {
+      const existing = [...el.querySelectorAll(`[data-cmt-row][data-sent="${t.key}"]`)];
+      const firstReal = existing.find(r => !r.hasAttribute('data-ghost'));
+      const firstGhost = existing.find(r => r.hasAttribute('data-ghost'));
+      if (firstReal?.previousElementSibling && firstGhost?.previousElementSibling) {
+        anchorReal = firstReal.previousElementSibling;
+        anchorGhost = firstGhost.previousElementSibling;
+      }
+    }
+    if (oldMeta) removeThreadRows(el, t.key);
+
+    const targetReal = anchorReal ?? below(rows[idx]);
+    const targetGhost = anchorGhost ?? below(others[idx]);
+    const created = drawThreadRows(t, targetReal, targetGhost, view, actions);
+    toAlign.push(...created);
+    next.set(t.key, {sig, side, line});
+  }
+
+  renderedThreads.set(el, next);
+  if (align && toAlign.length) alignRowPairs(toAlign);
   return lost;
 }
 
-// Колонки — две таблицы, и перенесённая строка одной выше своей пары в другой: пара встаёт на высоту большей
+// Колонки — две таблицы, и перенесённая строка одной выше своей пары в другой: пара встаёт на высоту большей.
+// Временный minHeight держит высоту контейнера во время сброса высот строк, чтобы документ не сжимался и не обрезал scrollY
 export function alignRows(el: Element) {
   const sides = el.querySelectorAll('[data-diff-tbody]');
   if (sides.length < 2) return;
   const [L, R] = [...sides].map(tb => [...(tb as HTMLTableSectionElement).rows]);
   if (L.length !== R.length) return;
-  for (const tr of [...L, ...R]) tr.style.height = '';
-  const height = (tr: HTMLTableRowElement) => tr.getBoundingClientRect().height;
-  const hl = L.map(height);
-  const hr = R.map(height);
-  L.forEach((tr, k) => {
-    if (hl[k] < hr[k]) tr.style.height = `${hr[k]}px`;
-    else if (hr[k] < hl[k]) R[k].style.height = `${hl[k]}px`;
-  });
+  const box = el as HTMLElement;
+  const prevHeight = box.offsetHeight;
+  const prevMinHeight = box.style.minHeight;
+  if (prevHeight > 0) box.style.minHeight = `${prevHeight}px`;
+  for (const tr of [...L, ...R]) {
+    if (tr.style.height) tr.style.height = '';
+  }
+  alignRowPairs(L.map((tr, k) => [tr, R[k]]));
+  if (prevHeight > 0) box.style.minHeight = prevMinHeight;
+}
+
+// Первая видимая строка диффа ниже barBottom внутри открытой отрисованной карточки файла
+export function firstVisibleDiffRow(cardEl: Element, barBottom: number): Element | null {
+  const pane = cardEl.querySelector('[data-diff-pane="new"]') ?? cardEl.querySelector('[data-diff-pane="old"]');
+  if (!pane) return null;
+  const rows = pane.querySelectorAll('[data-diff-row]');
+  if (!rows.length) return null;
+  let lo = 0;
+  let hi = rows.length - 1;
+  let found: Element | null = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const rect = rows[mid].getBoundingClientRect();
+    if (rect.bottom > barBottom) {
+      found = rows[mid];
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return found && found.getBoundingClientRect().height > 0 ? found : null;
+}
+
+// Точечное обновление отметок fresh на номерах строк без перерисовки diff2html
+export function syncFreshInDiff(el: HTMLElement, fresh?: number[]) {
+  const rightPane = el.querySelectorAll('[data-diff-pane]')[1];
+  if (!rightPane) return;
+  const fr = new Set(fresh || []);
+  for (const tr of rightPane.querySelectorAll('[data-diff-row]')) {
+    const ln = tr.querySelector<HTMLElement>('.d2h-code-side-linenumber');
+    if (!ln) continue;
+    const n = lineNum(tr);
+    if (n !== null && fr.has(n)) ln.dataset.fresh = '1';
+    else delete ln.dataset.fresh;
+  }
 }
 
 function tagDiffStructure(el: Element) {
@@ -222,14 +350,7 @@ function decorateMovesAndFresh(
   const R = [...sides[1].querySelectorAll('[data-diff-row]')];
   const mo = new Set(f.moved_old || []);
   const mn = new Set(f.moved_new || []);
-  const fr = new Set(f.fresh || []);
-  if (fr.size) {
-    for (const tr of R) {
-      const n = lineNum(tr);
-      const ln = n !== null && fr.has(n) ? tr.querySelector<HTMLElement>('.d2h-code-side-linenumber') : null;
-      if (ln) ln.dataset.fresh = '1';
-    }
-  }
+  if (f.fresh?.length) syncFreshInDiff(el, f.fresh);
   for (const tr of L) {
     const n = lineNum(tr);
     if (n !== null && mo.has(n) && tr.querySelector('.d2h-del')) {
@@ -345,15 +466,16 @@ export function drawDiff(
   onRedraw: () => void,
   onJump: (pairIndex: number, side: Side) => void,
 ): LostThread[] {
-  cleanupCommentRows(el);
-  el.innerHTML = '';
   if (!file.patch?.includes('@@')) {
+    cleanupCommentRows(el);
     el.innerHTML = `<div class="${FILE_CMTS_CLS}">${file.binary ? 'бинарный файл' : 'текст не изменился'}</div>`;
     return [];
   }
+  // Строим новый дифф вне DOM и атомарно подменяем содержимое el за один кадр без промежуточного пустого состояния
+  const staging = document.createElement('div');
   file.view = file.view || file.patch;
   const ui = new Diff2HtmlUI(
-    el,
+    staging,
     file.view.replaceAll('\r', '␍'),
     {
       outputFormat: 'side-by-side',
@@ -369,19 +491,26 @@ export function drawDiff(
   );
   ui.draw();
   ui.highlightCode();
-  tagDiffStructure(el);
-  if (isDoc(file, data)) renderDoc(file, el);
-  decorateMovesAndFresh(file, data.pairs, el, onJump);
-  expandControls(file, el, onBeforeExpand, onRedraw);
-  const lost = syncThreadsInDiff(el, threads, view, actions);
-  alignRows(el);
+  tagDiffStructure(staging);
+  if (isDoc(file, data)) renderDoc(file, staging);
+  decorateMovesAndFresh(file, data.pairs, staging, onJump);
+  expandControls(file, staging, onBeforeExpand, onRedraw);
+  const lost = syncThreadsInDiff(staging, threads, view, actions, false);
   if (file.truncated) {
-    el.insertAdjacentHTML(
+    staging.insertAdjacentHTML(
       'beforeend',
       `<div class="${FILE_CMTS_CLS}">Показано не всё: ещё ${file.truncated.hunks} ханков, ${file.truncated.lines} строк патча — ` +
         'файл сгенерирован, остальное смотрите в git diff</div>',
     );
   }
+  const meta = renderedThreads.get(staging);
+  cleanupCommentRows(el);
+  el.replaceChildren(...staging.childNodes);
+  if (meta) {
+    renderedThreads.set(el, meta);
+    renderedThreads.delete(staging);
+  }
+  alignRows(el);
   return lost;
 }
 

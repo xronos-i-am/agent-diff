@@ -7,6 +7,7 @@ import {
   docMode,
   isDoc,
   label,
+  mergeOpenState,
   messageLinks,
   movedTitle,
   plural,
@@ -175,9 +176,54 @@ test('computeInitialOpen: роль same и механика свёрнуты, я
       ],
     },
   };
-  const {openByKey} = computeInitialOpen(data, CATEGORIES);
-  assert.equal(openByKey.get('k0'), true);
-  assert.equal(openByKey.get('k1'), false);
-  assert.equal(openByKey.get('k2'), false);
-  assert.equal(openByKey.get('k3'), false);
+  const openByKey = computeInitialOpen(data, CATEGORIES);
+  assert.equal(openByKey.get('a.py'), true);
+  assert.equal(openByKey.get('b.py'), false);
+  assert.equal(openByKey.get('c.py'), false);
+  assert.equal(openByKey.get('d.lock'), false);
+});
+
+test('mergeOpenState: сохраняет ручное сворачивание при смене patch и применяет дефолты для новых файлов', () => {
+  const prev = new Map<string, boolean>([
+    ['a.py', false],
+    ['b.py', true],
+  ]);
+  const nextData: PageData = {
+    title: 't',
+    repo: 'r',
+    old: '1',
+    head: '3',
+    version: '2',
+    titles: {general: 'Общие', group: 'Группы', out: 'Вне диффа'},
+    pairs: [],
+    files: [
+      {old: 'a.py', new: 'a.py', key: 'k0-new', patch: '@@ -1 +1 @@\n-x\n+y', category: 'read'},
+      {old: 'b.py', new: 'b.py', key: 'k1-new', patch: '@@ -1 +1 @@\n-a\n+b', category: 'read'},
+      {old: null, new: 'new.py', key: 'k2', category: 'read'},
+      {old: null, new: 'same.py', key: 'k3', category: 'read'},
+      {old: null, new: 'gen.lock', key: 'k4', category: 'generated'},
+    ],
+    ann: {
+      summary: '',
+      groups: [
+        {
+          title: 'G',
+          files: [
+            {file: 0, role: 'read'},
+            {file: 1, role: 'same'},
+            {file: 2, role: 'read'},
+            {file: 3, role: 'same'},
+          ],
+        },
+      ],
+    },
+  };
+  const merged = mergeOpenState(prev, nextData, CATEGORIES);
+  // Ручное сворачивание a.py и раскрытие b.py сохранились несмотря на новые key и patch
+  assert.equal(merged.get('a.py'), false);
+  assert.equal(merged.get('b.py'), true);
+  // Новые файлы получили начальное состояние по своей роли/категории
+  assert.equal(merged.get('new.py'), true);
+  assert.equal(merged.get('same.py'), false);
+  assert.equal(merged.get('gen.lock'), false);
 });

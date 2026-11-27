@@ -1,7 +1,15 @@
 // Изолированный остров diff2html: ленивый рендер (IntersectionObserver), вычитка, expand и треды под строками.
 import type {RefObject} from 'preact';
-import {useEffect, useMemo, useRef, useState} from 'preact/hooks';
-import {alignRows, cleanupCommentRows, drawDiff, type LostThread, syncThreadsInDiff} from '../diffDom.ts';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'preact/hooks';
+import {
+  alignRows,
+  cleanupCommentRows,
+  drawDiff,
+  type LostThread,
+  syncFreshInDiff,
+  syncThreadsInDiff,
+  threadSignature,
+} from '../diffDom.ts';
 import type {Thread} from '../talk.ts';
 import type {AnalysisFile, PageData, Side} from '../types.ts';
 import {type ThreadActions, ThreadBox} from './ThreadView.tsx';
@@ -43,21 +51,17 @@ export interface DiffIslandProps {
   onRegister: (index: number, handle: DiffHandle | null) => void;
 }
 
-function threadsSignature(threads: Thread[]): string {
+const freshSignature = (fresh?: number[]): string => (fresh || []).join(',');
+
+function clearFindCopy(detailsEl: HTMLElement) {
+  detailsEl.querySelector('[data-find-copy]')?.remove();
+  delete detailsEl.dataset.copy;
+}
+
+function threadsSignature(threads: Thread[], view: boolean): string {
   return threads
     .filter(t => t.line !== null && t.line !== undefined)
-    .map(
-      t =>
-        `${t.key}:${t.resolved}:${t.canReply}:${t.id ?? ''}:${t.line}:${t.side}:${t.items
-          .map(x =>
-            x.type === 'sent'
-              ? `s:${x.state}:${x.id ?? ''}:${x.text}:${x.err ?? ''}`
-              : x.type === 'agent'
-                ? `a:${x.id}:${x.text}`
-                : 'w',
-          )
-          .join('|')}`,
-    )
+    .map(t => threadSignature(t, view))
     .join(';');
 }
 
@@ -76,10 +80,14 @@ export function DiffIsland({
 }: DiffIslandProps) {
   const diffRef = useRef<HTMLDivElement>(null);
   const drawnRef = useRef(false);
+  const renderedPatchRef = useRef<string | null>(null);
+  const renderedFreshRef = useRef<string>('');
   const [lostThreads, setLostThreads] = useState<LostThread[]>([]);
 
+  const patch = file.patch || '';
+  const freshKey = freshSignature(file.fresh);
   const lineThreads = useMemo(() => threads.filter(t => t.line !== null && t.line !== undefined), [threads]);
-  const sig = useMemo(() => threadsSignature(lineThreads), [lineThreads]);
+  const sig = useMemo(() => threadsSignature(lineThreads, view), [lineThreads, view]);
 
   const latestRef = useRef({file, data, lineThreads, view, actions, open, onBeforeExpand, onJump});
   latestRef.current = {file, data, lineThreads, view, actions, open, onBeforeExpand, onJump};
@@ -99,6 +107,8 @@ export function DiffIsland({
       redrawDiff,
       cur.onJump,
     );
+    renderedPatchRef.current = cur.file.patch || '';
+    renderedFreshRef.current = freshSignature(cur.file.fresh);
     setLostThreads(lost);
   };
 
@@ -131,6 +141,40 @@ export function DiffIsland({
     return () => onRegister(index, null);
   }, [index, onRegister]);
 
+  // Смена patch у уже отрисованного файла: открытый подменяем атомарно в useLayoutEffect (до paint),
+  // свёрнутый сбрасываем до следующего раскрытия
+  useLayoutEffect(() => {
+    const detailsEl = detailsRef.current;
+    const diffEl = diffRef.current;
+    if (!detailsEl || !diffEl) return;
+    if (!drawnRef.current) {
+      if (renderedPatchRef.current !== null && renderedPatchRef.current !== patch) clearFindCopy(detailsEl);
+      renderedPatchRef.current = patch;
+      return;
+    }
+    if (renderedPatchRef.current === patch) return;
+    if (!open) {
+      drawnRef.current = false;
+      delete detailsEl.dataset.drawn;
+      clearFindCopy(detailsEl);
+      cleanupCommentRows(diffEl);
+      diffEl.innerHTML = '';
+      renderedPatchRef.current = patch;
+      return;
+    }
+    latestRef.current.file.view = undefined;
+    redrawDiff();
+  }, [patch, open]);
+
+  // Смена только fresh-отметок без смены patch: обновляем атрибуты номеров строк без перерисовки diff2html
+  useLayoutEffect(() => {
+    const diffEl = diffRef.current;
+    if (!diffEl || !drawnRef.current) return;
+    if (renderedFreshRef.current === freshKey) return;
+    renderedFreshRef.current = freshKey;
+    syncFreshInDiff(diffEl, latestRef.current.file.fresh);
+  }, [freshKey]);
+
   useEffect(() => {
     const detailsEl = detailsRef.current;
     const diffEl = diffRef.current;
@@ -140,21 +184,22 @@ export function DiffIsland({
       return;
     }
     if (lazyObserver) {
-      const patch = latestRef.current.file.patch || '';
-      if (patch.includes('@@')) diffEl.style.minHeight = `${patch.split('\n').length * ROW_PX}px`;
+      const curPatch = latestRef.current.file.patch || '';
+      if (curPatch.includes('@@')) diffEl.style.minHeight = `${curPatch.split('\n').length * ROW_PX}px`;
       lazyObserver.observe(detailsEl);
     } else {
       requestAnimationFrame(drawNow);
     }
   }, [open]);
 
-  useEffect(() => {
+  // Точечная синхронизация тредов до paint: выполняется раньше useLayoutEffect родительского App,
+  // чтобы App компенсировал итоговый сдвиг прокрутки за один кадр
+  useLayoutEffect(() => {
     const diffEl = diffRef.current;
     if (!diffEl || !drawnRef.current) return;
     const cur = latestRef.current;
-    const lost = syncThreadsInDiff(diffEl, cur.lineThreads, cur.view, cur.actions);
+    const lost = syncThreadsInDiff(diffEl, cur.lineThreads, cur.view, cur.actions, cur.open);
     setLostThreads(lost);
-    if (cur.open) alignRows(diffEl);
   }, [sig, view]);
 
   return (

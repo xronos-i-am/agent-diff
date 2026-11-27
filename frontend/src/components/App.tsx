@@ -1,14 +1,24 @@
 // Корневой компонент страницы: состояние данных, переписка, панель, поповеры и живая связь с сервером.
 import type {ReferenceElement} from '@floating-ui/dom';
 import {Fragment} from 'preact';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'preact/hooks';
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'preact/hooks';
 import {copyText, postJson, saveExportedHtml} from '../browser.ts';
-import {alignRows, fileCardIndex, flash, hljs, jumpToMoveRows, queueFindCopies, showMatch} from '../diffDom.ts';
+import {
+  alignRows,
+  fileCardIndex,
+  firstVisibleDiffRow,
+  flash,
+  hljs,
+  jumpToMoveRows,
+  queueFindCopies,
+  showMatch,
+} from '../diffDom.ts';
 import {
   buildReadingList,
   computeInitialOpen,
   docMode,
   fileOpenKey,
+  mergeOpenState,
   type PanelTab,
   pairSide,
   sidePath,
@@ -35,6 +45,44 @@ const TO_REVIEW_TEXT = 'Отправь итог этого треда комме
 const TO_ISSUE_TEXT = 'Создай issue из этого черновика фидбека.';
 // Сколько живёт тост непрочитанного сообщения агента
 const UNREAD_TOAST_MS = 8000;
+
+// Якорь позиции чтения для синхронного удержания экрана при rebuild
+interface ScrollAnchor {
+  el: Element;
+  top: number;
+  fallbackEl?: Element;
+  fallbackTop?: number;
+}
+
+function captureScrollAnchor(): ScrollAnchor | null {
+  if (window.scrollY <= 0) return null;
+  const barBottom = document.getElementById('barhost')?.getBoundingClientRect().bottom ?? 0;
+  const main = document.getElementById('app');
+  if (!main) return null;
+  const blocks = main.querySelectorAll<HTMLElement>('[data-file-card], [data-section-heading], #general, #env, #out');
+  for (const block of blocks) {
+    const rect = block.getBoundingClientRect();
+    if (rect.height <= 0 || rect.bottom <= barBottom) continue;
+    if (
+      block.hasAttribute('data-file-card') &&
+      block.hasAttribute('data-open') &&
+      block.hasAttribute('data-drawn') &&
+      rect.top < barBottom
+    ) {
+      const row = firstVisibleDiffRow(block, barBottom);
+      if (row) {
+        return {
+          el: row,
+          top: row.getBoundingClientRect().top,
+          fallbackEl: block,
+          fallbackTop: rect.top,
+        };
+      }
+    }
+    return {el: block, top: rect.top};
+  }
+  return null;
+}
 
 // Начало сообщения в кадре: по нему сообщение считается прочитанным. Панель тредов — навигация, её блоки
 // адреса непрочитанного не несут и сюда не попадают
@@ -170,8 +218,8 @@ export function App({initialData, categories}: AppProps) {
   const [ask, setAsk] = useState<AskState>(EMPTY_ASK);
 
   const initialOpen = useMemo(() => computeInitialOpen(initialData, categories), [initialData, categories]);
-  const [openByKey, setOpenByKey] = useState<Map<string, boolean>>(() => initialOpen.openByKey);
-  const patchByPathRef = useRef(initialOpen.patchByPath);
+  const [openByKey, setOpenByKey] = useState<Map<string, boolean>>(() => initialOpen);
+  const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
 
   const talkRef = useRef<TalkApi>(createTalk(initialData));
   const talk = talkRef.current;
@@ -269,7 +317,6 @@ export function App({initialData, categories}: AppProps) {
     const f = dataRef.current.files[index];
     if (!f) return;
     const key = fileOpenKey(f, index);
-    patchByPathRef.current.set(fileToc.filePath(f), {patch: f.patch, open});
     setOpenByKey(prev => {
       if (prev.get(key) === open) return prev;
       const next = new Map(prev);
@@ -312,33 +359,23 @@ export function App({initialData, categories}: AppProps) {
       }
       pendingDataRef.current = null;
       setAsk(EMPTY_ASK);
+      scrollAnchorRef.current = captureScrollAnchor();
 
       const curData = dataRef.current;
-      // Файл, который у страницы уже есть, сервер присылает одним ключом: прежний объект хранит и раскрытые строки
-      const known = new Map(curData.files.map(f => [f.key, f]));
-      nextData.files = nextData.files.map(f => (f.key ? known.get(f.key) : undefined) || f);
-
-      const prevOpen = openByKeyRef.current;
-      const prevPatches = patchByPathRef.current;
-      const nextOpen = new Map<string, boolean>();
-      const nextPatches = new Map<string, {patch: string | undefined; open: boolean}>();
-
-      nextData.files.forEach((f, i) => {
-        const k = fileOpenKey(f, i);
-        const path = fileToc.filePath(f);
-        let open: boolean;
-        if (prevOpen.has(k)) {
-          open = prevOpen.get(k) as boolean;
-        } else {
-          const was = prevPatches.get(path);
-          if (was && was.patch === f.patch) open = was.open;
-          else open = f.open !== undefined ? f.open : true;
-        }
-        nextOpen.set(k, open);
-        nextPatches.set(path, {patch: f.patch, open});
+      // Файл, который у страницы уже есть, сервер присылает одним ключом: прежний объект хранит и раскрытые строки.
+      // Если обновился только fresh без смены patch — тоже переносим раскрытый контекст view
+      const knownByKey = new Map(curData.files.map(f => [f.key, f]));
+      const knownByPath = new Map(curData.files.map(f => [fileToc.filePath(f), f]));
+      nextData.files = nextData.files.map(f => {
+        const sameKey = f.key ? knownByKey.get(f.key) : undefined;
+        if (sameKey) return sameKey;
+        const samePath = knownByPath.get(fileToc.filePath(f));
+        if (samePath?.view && samePath.patch === f.patch) return {...f, view: samePath.view};
+        return f;
       });
 
-      patchByPathRef.current = nextPatches;
+      const nextOpen = mergeOpenState(openByKeyRef.current, nextData, categories);
+
       talk.place(nextData);
       dataRef.current = nextData;
       (window as WindowWithContract).D = nextData;
@@ -354,10 +391,25 @@ export function App({initialData, categories}: AppProps) {
       });
       bumpTalk();
     },
-    [talk, bumpTalk],
+    [talk, bumpTalk, categories],
   );
 
   rebuildRef.current = rebuild;
+
+  // Синхронное удержание позиции чтения после rebuild и всех дочерних useLayoutEffect (DiffIsland), до paint
+  useLayoutEffect(() => {
+    const anchor = scrollAnchorRef.current;
+    if (!anchor) return;
+    scrollAnchorRef.current = null;
+    const target = anchor.el.isConnected
+      ? {el: anchor.el, top: anchor.top}
+      : anchor.fallbackEl?.isConnected && anchor.fallbackTop !== undefined
+        ? {el: anchor.fallbackEl, top: anchor.fallbackTop}
+        : null;
+    if (!target) return;
+    const delta = target.el.getBoundingClientRect().top - target.top;
+    if (Math.abs(delta) >= 0.5) window.scrollBy(0, delta);
+  }, [data, talkTick]);
 
   // Контракт bench/bench.py: window.D и window.rebuild
   useEffect(() => {
@@ -942,9 +994,7 @@ export function App({initialData, categories}: AppProps) {
     setOpenByKey(prev => {
       const next = new Map(prev);
       dataRef.current.files.forEach((f, i) => {
-        const k = fileOpenKey(f, i);
-        next.set(k, open);
-        patchByPathRef.current.set(fileToc.filePath(f), {patch: f.patch, open});
+        next.set(fileOpenKey(f, i), open);
       });
       return next;
     });

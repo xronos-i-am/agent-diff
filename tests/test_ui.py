@@ -841,6 +841,303 @@ class PageUiTest(unittest.TestCase):
         page.close()
         self.assertEqual(errors, [])
 
+    def test_live_rebuild_keeps_scroll_card_collapse_threads_and_toolbar_height(self):
+        # Длинные файлы, чтобы страница прокручивалась и можно было проверять удержание позиции чтения
+        self.write("src/top.py", "".join(f"top_{i} = {i}\n" for i in range(1, 50)))
+        self.write("src/bottom.py", "".join(f"bot_{i} = {i}\n" for i in range(1, 50)))
+        review = os.path.join(self.tmp, "review-live")
+        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", review, cwd=self.repo)
+        m = catalog.read_analysis(review)
+        journal = catalog.Journal(review)
+        journal.apply_annotate(
+            [
+                {"op": "summary", "text": "Резюме"},
+                {
+                    "op": "groups",
+                    "groups": [
+                        {
+                            "title": "Файлы",
+                            "files": [
+                                {"path": "src/top.py", "role": "read"},
+                                {"path": "src/bottom.py", "role": "read"},
+                                {"path": "src/app.py", "role": "same"},
+                                {"path": "docs/guide.md", "role": "same"},
+                                {"path": "src/extra.py", "role": "same"},
+                            ],
+                        }
+                    ],
+                },
+                {"op": "comment", "path": "src/bottom.py", "side": "new", "line": 10, "text": "Тред 1"},
+                {"op": "comment", "path": "src/bottom.py", "side": "new", "line": 35, "text": "Тред 2"},
+            ],
+            m["files"],
+            m.get("head"),
+        )
+        self.review = review
+
+        with self.serve() as url:
+            page = self._context.new_page()
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 999}'
+                ),
+            )
+            page.goto(url, wait_until="load")
+            page.wait_for_selector('[data-file-card][data-path="src/top.py"][data-drawn]')
+            # Прокручиваем к src/bottom.py, чтобы он тоже отрисовался
+            page.locator('[data-file-card][data-path="src/bottom.py"]').scroll_into_view_if_needed()
+            page.wait_for_selector('[data-file-card][data-path="src/bottom.py"][data-drawn]')
+
+            # 1. При scrollY > 0 ответ агента выше экрана (в #general и в верхнем треде) не сдвигает читаемую строку
+            #    и не пересоздаёт DOM нетронутого треда в том же файле
+            anchor_before = page.evaluate(
+                """() => {
+                const card = document.querySelector('[data-file-card][data-path="src/bottom.py"]');
+                const rows = [...card.querySelectorAll('[data-diff-pane="new"] [data-diff-row]')];
+                const target = rows.find(r => (r.querySelector('.d2h-code-side-linenumber')?.textContent || '').trim() === '25');
+                target.scrollIntoView({block: 'center'});
+                window.__t1 = card.querySelector('[data-cmt-row][data-sent]:not([data-ghost])');
+                window.__topCard = document.querySelector('[data-file-card][data-path="src/top.py"]');
+                window.__botCard = card;
+                window.__botRow25 = target;
+                return {top: target.getBoundingClientRect().top, scrollY: window.scrollY};
+            }"""
+            )
+            self.assertGreater(anchor_before["scrollY"], 0)
+
+            page.evaluate(
+                """() => {
+                const next = structuredClone(window.D);
+                next.version = String(Number(next.version || 0) + 1);
+                next.discussions = next.discussions || [];
+                next.discussions.push({
+                    id: 100,
+                    author: 'agent',
+                    origin: 'human',
+                    anchor: {path: null, side: null, start: null, end: null},
+                    text: 'Длинный ответ в общих\\n\\nСтрока 1\\n\\nСтрока 2\\n\\nСтрока 3\\n\\nСтрока 4',
+                    status: 'open',
+                    replies: [],
+                });
+                const t2 = next.discussions.find(d => d.anchor?.end === 35);
+                t2.replies = [...(t2.replies || []), {id: 101, author: 'agent', text: 'Ответ во втором треде'}];
+                window.rebuild(next);
+            }"""
+            )
+            after_reply = page.evaluate(
+                """() => {
+                const card = document.querySelector('[data-file-card][data-path="src/bottom.py"]');
+                const curT1 = card.querySelector('[data-cmt-row][data-sent]:not([data-ghost])');
+                return {
+                    top: window.__botRow25.getBoundingClientRect().top,
+                    t1Same: curT1 === window.__t1,
+                    rowSame: window.__botRow25.isConnected,
+                    hasReply: (card.textContent || '').includes('Ответ во втором треде'),
+                };
+            }"""
+            )
+            self.assertTrue(after_reply["rowSame"])
+            self.assertTrue(after_reply["t1Same"])
+            self.assertTrue(after_reply["hasReply"])
+            self.assertLess(abs(after_reply["top"] - anchor_before["top"]), 2.0)
+
+            # 1b. Ответ агента строго ниже видимой области не сдвигает экран (читаем верхний файл, ответ в нижнем)
+            below_before = page.evaluate(
+                """() => {
+                const topCard = document.querySelector('[data-file-card][data-path="src/top.py"]');
+                const rows = [...topCard.querySelectorAll('[data-diff-pane="new"] [data-diff-row]')];
+                const row15 = rows.find(r => (r.querySelector('.d2h-code-side-linenumber')?.textContent || '').trim() === '15');
+                row15.scrollIntoView({block: 'center'});
+                window.__topRow15 = row15;
+                return {top: row15.getBoundingClientRect().top, scrollY: window.scrollY};
+            }"""
+            )
+            page.evaluate(
+                """() => {
+                const next = structuredClone(window.D);
+                next.version = String(Number(next.version || 0) + 1);
+                const t2 = next.discussions.find(d => d.anchor?.end === 35);
+                t2.replies = [...(t2.replies || []), {id: 104, author: 'agent', text: 'Ответ ниже экрана'}];
+                window.rebuild(next);
+            }"""
+            )
+            below_after = page.evaluate("() => ({top: window.__topRow15.getBoundingClientRect().top})")
+            self.assertLess(abs(below_after["top"] - below_before["top"]), 2.0)
+
+            # 2. В самом низу страницы обновление треда не обрезает scrollY вверх и держит верх видимой области на месте
+            bottom_before = page.evaluate(
+                """() => {
+                window.scrollTo(0, document.documentElement.scrollHeight);
+                const card = document.querySelector('[data-file-card][data-path="src/bottom.py"]');
+                const rows = [...card.querySelectorAll('[data-diff-pane="new"] [data-diff-row]')];
+                const topVisible = rows.find(r => r.getBoundingClientRect().top > 60);
+                window.__topVisibleBottom = topVisible;
+                return {top: topVisible.getBoundingClientRect().top, scrollY: window.scrollY};
+            }"""
+            )
+            page.evaluate(
+                """() => {
+                const next = structuredClone(window.D);
+                next.version = String(Number(next.version || 0) + 1);
+                const t2 = next.discussions.find(d => d.anchor?.end === 35);
+                t2.replies = [...(t2.replies || []), {id: 102, author: 'agent', text: 'Ещё ответ\\n\\nАбзац'}];
+                window.rebuild(next);
+            }"""
+            )
+            bottom_after = page.evaluate(
+                "() => ({top: window.__topVisibleBottom.getBoundingClientRect().top, scrollY: window.scrollY})"
+            )
+            self.assertGreaterEqual(bottom_after["scrollY"], bottom_before["scrollY"])
+            self.assertLess(abs(bottom_after["top"] - bottom_before["top"]), 2.0)
+
+            # 3. При scrollY === 0 страница остаётся в самом верху
+            page.evaluate("() => window.scrollTo(0, 0)")
+            page.evaluate(
+                """() => {
+                const next = structuredClone(window.D);
+                next.version = String(Number(next.version || 0) + 1);
+                next.discussions.push({
+                    id: 103,
+                    author: 'agent',
+                    origin: 'human',
+                    anchor: {path: null, side: null, start: null, end: null},
+                    text: 'Ещё общий ответ',
+                    status: 'open',
+                    replies: [],
+                });
+                window.rebuild(next);
+            }"""
+            )
+            self.assertEqual(page.evaluate("() => window.scrollY"), 0)
+
+            # 4. Вручную свёрнутый файл не раскрывается при смене patch; открытый обновляется без размонтирования карточки;
+            #    обновление только fresh не перерисовывает diff2html
+            page.locator('[data-file-card][data-path="src/top.py"] summary').click()
+            self.assertEqual(page.locator('[data-file-card][data-path="src/top.py"][open]').count(), 0)
+            page.evaluate(
+                """() => {
+                const next = structuredClone(window.D);
+                next.version = String(Number(next.version || 0) + 1);
+                const topF = next.files.find(f => f.new === 'src/top.py');
+                topF.key = 'top-v2';
+                topF.patch = topF.patch + '+top_extra = 999\\n';
+                const botF = next.files.find(f => f.new === 'src/bottom.py');
+                botF.key = 'bot-fresh-only';
+                botF.fresh = [25];
+                window.rebuild(next);
+            }"""
+            )
+            card_check = page.evaluate(
+                """() => {
+                const topCard = document.querySelector('[data-file-card][data-path="src/top.py"]');
+                const botCard = document.querySelector('[data-file-card][data-path="src/bottom.py"]');
+                const freshLn = window.__botRow25.querySelector('.d2h-code-side-linenumber');
+                return {
+                    topSame: topCard === window.__topCard,
+                    topOpen: topCard.open,
+                    botSame: botCard === window.__botCard,
+                    botRowSame: window.__botRow25.isConnected,
+                    freshAttr: freshLn?.dataset.fresh || '',
+                };
+            }"""
+            )
+            self.assertTrue(card_check["topSame"])
+            self.assertFalse(card_check["topOpen"])
+            self.assertTrue(card_check["botSame"])
+            self.assertTrue(card_check["botRowSame"])
+            self.assertEqual(card_check["freshAttr"], "1")
+
+            # 4b. Смена patch у открытого уже отрисованного файла при scrollY > 0 обновляет diff атомарно
+            #     без размонтирования карточки и удерживает саму карточку на месте (fallbackEl)
+            card_top_before = page.evaluate(
+                """() => {
+                window.__botRow25.scrollIntoView({block: 'center'});
+                return window.__botCard.getBoundingClientRect().top;
+            }"""
+            )
+            page.evaluate(
+                """() => {
+                const next = structuredClone(window.D);
+                next.version = String(Number(next.version || 0) + 1);
+                next.discussions.push({
+                    id: 105,
+                    author: 'agent',
+                    origin: 'human',
+                    anchor: {path: null, side: null, start: null, end: null},
+                    text: 'Сдвиг выше экрана одновременно с правкой patch\\n\\nСтрока A\\n\\nСтрока B',
+                    status: 'open',
+                    replies: [],
+                });
+                const botF = next.files.find(f => f.new === 'src/bottom.py');
+                botF.key = 'bot-v2';
+                botF.patch = botF.patch.replace('@@ -0,0 +1,49 @@', '@@ -0,0 +1,50 @@') + '+bot_live_added = 500\\n';
+                window.rebuild(next);
+            }"""
+            )
+            open_patch_check = page.evaluate(
+                """() => {
+                const botCard = document.querySelector('[data-file-card][data-path="src/bottom.py"]');
+                const diffView = botCard.querySelector('[data-diff-view]');
+                return {
+                    botSame: botCard === window.__botCard,
+                    minHeight: diffView.style.minHeight,
+                    hasNewLine: (diffView.textContent || '').includes('bot_live_added = 500'),
+                    cardTop: botCard.getBoundingClientRect().top,
+                };
+            }"""
+            )
+            self.assertTrue(open_patch_check["botSame"])
+            self.assertEqual(open_patch_check["minHeight"], "")
+            self.assertTrue(open_patch_check["hasNewLine"])
+            self.assertLess(abs(open_patch_check["cardTop"] - card_top_before), 2.0)
+
+            # 5. На узком/среднем окне появление и исчезновение #thinking не меняет высоту #barhost
+            page.set_viewport_size({"width": 1150, "height": 800})
+            bar_without = page.evaluate("() => document.getElementById('barhost').offsetHeight")
+            page.evaluate(
+                """() => {
+                const next = structuredClone(window.D);
+                next.version = String(Number(next.version || 0) + 1);
+                next.delivered = 999;
+                for (const id of [201, 202, 203, 204, 205]) {
+                    next.discussions.push({
+                        id,
+                        author: 'human',
+                        origin: 'human',
+                        anchor: {path: null, side: null, start: null, end: null},
+                        text: 'Вопрос ' + id,
+                        state: 'ok',
+                        status: 'open',
+                        replies: [],
+                    });
+                }
+                window.rebuild(next);
+            }"""
+            )
+            page.wait_for_selector("#thinking", state="visible")
+            bar_with = page.evaluate("() => document.getElementById('barhost').offsetHeight")
+            self.assertEqual(bar_with, bar_without)
+            page.evaluate(
+                """() => {
+                const next = structuredClone(window.D);
+                next.version = String(Number(next.version || 0) + 1);
+                for (const id of [201, 202, 203, 204, 205]) {
+                    const disc = next.discussions.find(d => d.id === id);
+                    disc.replies = [{id: id + 100, author: 'agent', text: 'Ответ', reply_to: id}];
+                }
+                window.rebuild(next);
+            }"""
+            )
+            page.wait_for_selector("#thinking", state="hidden")
+            bar_after = page.evaluate("() => document.getElementById('barhost').offsetHeight")
+            self.assertEqual(bar_after, bar_without)
+
+            page.close()
+            self.assertEqual(errors, [])
+
 
 if __name__ == "__main__":
     unittest.main()

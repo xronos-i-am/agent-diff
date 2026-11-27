@@ -196,7 +196,7 @@ const submitHotkey = {
 const DELETE_REQUEST_TEXT = 'Удали выделенный фрагмент';
 
 // Отправка в мягкой primary-заливке с рамкой: голубой текст держит цвет кнопки, а в тёмной теме светлеет
-// ради контраста; рамка отличает её от подсказки хоткея и делает кнопкой, а не надписью
+// ради контраста; рамка делает её кнопкой, а не надписью, а подсказка хоткея идёт без своей плашки
 const SEND_BTN_CLS =
   'btn btn-sm btn-soft btn-primary border border-primary/40 bg-primary/20 text-primary dark:text-[color-mix(in_oklab,var(--color-primary)_60%,white)] hover:bg-primary/30 hover:border-primary/60 hover:shadow-none disabled:bg-base-content/10 disabled:text-base-content/20 text-base';
 
@@ -514,11 +514,7 @@ export function AskPopover({
             onClick={() => submit(feedback)}
           >
             {feedback ? 'Создать issue' : edit ? 'Сохранить' : 'Отправить агенту'}
-            <span
-              data-ask-keys="1"
-              class="rounded-md bg-base-100 px-1.5 py-0.5 font-mono text-sm leading-none"
-              aria-hidden="true"
-            >
+            <span data-ask-keys="1" class="px-1.5 py-0.5 font-mono text-sm leading-none" aria-hidden="true">
               {submitHotkey.label}
             </span>
           </button>

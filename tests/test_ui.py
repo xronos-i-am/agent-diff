@@ -453,7 +453,10 @@ class PageUiTest(unittest.TestCase):
             self.assertGreaterEqual(ask_box["y"], 0)
             self.assertLessEqual(ask_box["x"] + ask_box["width"], 1280)
             self.assertLessEqual(ask_box["y"] + ask_box["height"], 800)
-            self.assertEqual(page.locator('#ask [data-a="send"] [data-ask-keys]').inner_text().strip(), "^ ⏎")
+            keys = page.locator('#ask [data-a="send"] [data-ask-keys]')
+            self.assertEqual(keys.inner_text().strip(), "^ ⏎")
+            # Подсказка прозрачна: белая плашка выбивалась из мягкой заливки кнопки (#113)
+            self.assertEqual(keys.evaluate("el => getComputedStyle(el).backgroundColor"), "rgba(0, 0, 0, 0)")
 
             page.fill("#ask [data-ask-input]", "Вопрос по строке")
             page.click('#ask [data-a="send"]')

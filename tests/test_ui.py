@@ -234,6 +234,10 @@ class PageUiTest(unittest.TestCase):
                 (msg["start"], msg["end"], msg["start_col"], msg["end_col"], msg["fragment"]),
                 (1, 2, 5, 10, "f():\n    return"),
             )
+            # Номер сообщения в заголовке блока отделён от текста: иначе они читаются одним словом
+            row = page.locator(f'{app_sel} [data-cmt-row][data-cmt-kind="sent"]:not([data-ghost])').first
+            row.locator("[data-msg-num]").wait_for()
+            self.assertIn(f"#{msg['id']} · Две строки", row.text_content())
             page.close()
 
     def test_splitter_drag_resizes_columns_across_files_and_keeps_comments_aligned(self):

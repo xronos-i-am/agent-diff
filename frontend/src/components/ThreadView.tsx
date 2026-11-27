@@ -40,7 +40,7 @@ function MessageNumLink({id}: {id: number}) {
     <a
       href={`#m${id}`}
       data-msg-num={id}
-      class="font-mono text-[13px] text-base-content/60 hover:text-primary hover:underline mr-1"
+      class="font-mono text-[13px] text-base-content/60 hover:text-primary hover:underline"
       onClick={e => e.stopPropagation()}
     >
       #{id}
@@ -94,6 +94,7 @@ export function StatusEntry({state, text, id, err, view, rich = false}: EntrySta
         <StatusIcon state={state} err={err} view={view} />
       </span>{' '}
       {numLink}
+      {numLink !== null && text !== '' ? <span class="text-base-content/60"> · </span> : null}
       {text}
       {errNode}
     </>

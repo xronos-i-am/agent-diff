@@ -204,8 +204,9 @@ const cancelHotkey: Hotkey = {
   pressed: e => e.key === 'Escape',
 };
 
-// Плашка хоткея внутри кнопки: у отправки и отмены она одного вида
-const KEY_HINT_CLS = 'px-1.5 py-0.5 font-mono text-sm leading-none';
+// Плашка хоткея внутри кнопки: у отправки и отмены она одного вида; рамка отделяет значок
+// от заливки кнопки, а заливки у подсказки нет — она выбивалась из мягкой кнопки (#113, #114)
+const KEY_HINT_CLS = 'px-1.5 py-0.5 font-mono text-sm leading-none rounded border border-current/30';
 
 function KeyHint({hotkey}: {hotkey: Hotkey}) {
   return (
@@ -219,7 +220,7 @@ function KeyHint({hotkey}: {hotkey: Hotkey}) {
 const DELETE_REQUEST_TEXT = 'Удали выделенный фрагмент';
 
 // Отправка в мягкой primary-заливке с рамкой: голубой текст держит цвет кнопки, а в тёмной теме светлеет
-// ради контраста; рамка делает её кнопкой, а не надписью, а подсказка хоткея идёт без своей плашки
+// ради контраста; рамка делает её кнопкой, а не надписью
 const SEND_BTN_CLS =
   'btn btn-sm btn-soft btn-primary border border-primary/40 bg-primary/20 text-primary dark:text-[color-mix(in_oklab,var(--color-primary)_60%,white)] hover:bg-primary/30 hover:border-primary/60 hover:shadow-none disabled:bg-base-content/10 disabled:text-base-content/20 text-base';
 

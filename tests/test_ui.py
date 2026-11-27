@@ -470,6 +470,13 @@ class PageUiTest(unittest.TestCase):
             # Хоткей отмены подписан на самой кнопке, а кнопка прижата к правому краю формы
             cancel = page.locator('#ask [data-a="cancel"]')
             self.assertEqual(cancel.locator("[data-ask-keys]").inner_text().strip(), "Esc")
+            # Тонкая рамка отделяет подсказку от заливки кнопки, а приглушённый цвет текста не даёт
+            # значку слиться с ней (#114); плашки отправки и отмены одного вида
+            for hint in (keys, cancel.locator("[data-ask-keys]")):
+                self.assertEqual(hint.evaluate("el => getComputedStyle(el).borderTopWidth"), "1px")
+                border = hint.evaluate("el => getComputedStyle(el).borderTopColor")
+                self.assertNotEqual(border, "rgba(0, 0, 0, 0)")
+                self.assertNotEqual(border, hint.evaluate("el => getComputedStyle(el).color"))
             self.assertNotIn("Esc — отмена", page.locator("#ask").inner_text())
             cancel_box = cancel.bounding_box()
             self.assertIsNotNone(cancel_box)

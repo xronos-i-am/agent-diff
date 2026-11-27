@@ -58,6 +58,8 @@ export async function copyText(text: string): Promise<boolean> {
 
 export function buildExportHtml(data: PageData): string {
   const doc = document.documentElement.cloneNode(true) as HTMLElement;
+  // #layout живёт внутри #root, поэтому пропорция снимается до очистки: копия открывается с равными колонками
+  doc.querySelector<HTMLElement>('#layout')?.style.removeProperty('--diff-split');
   doc.querySelector('#root')?.replaceChildren();
   const clonedData = doc.querySelector('#data');
   if (clonedData) clonedData.textContent = JSON.stringify(data).replace(/<\//g, '<\\/');

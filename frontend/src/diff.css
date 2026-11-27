@@ -45,6 +45,35 @@
 .__ad-diff-view .d2h-file-side-diff {
   overflow-x: hidden;
 }
+/* Ширина колонок: старая — доля --diff-split, новая забирает остаток. Пропорция одна на страницу */
+.__ad-diff-view .d2h-file-side-diff[data-diff-pane="old"] {
+  flex: 0 0 var(--diff-split, 50%);
+  width: var(--diff-split, 50%);
+}
+.__ad-diff-view .d2h-file-side-diff[data-diff-pane="new"] {
+  flex: 1 1 0%;
+  width: auto;
+  min-width: 0;
+}
+/* Разделитель колонок: линия в 1 px внутри зоны захвата 7 px, чтобы её было легко поймать мышью */
+.__ad-diff-view [data-diff-splitter] {
+  flex: 0 0 7px;
+  align-self: stretch;
+  box-sizing: border-box;
+  padding: 0 3px;
+  cursor: col-resize;
+  touch-action: none;
+  background: color-mix(in oklab, var(--color-base-content) 18%, transparent) content-box;
+}
+.__ad-diff-view [data-diff-splitter]:hover,
+#layout[data-resizing] [data-diff-splitter] {
+  background: var(--color-primary) content-box;
+}
+#layout[data-resizing],
+#layout[data-resizing] * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
 .__ad-diff-view td.d2h-code-side-linenumber {
   position: static;
   display: table-cell;
@@ -93,7 +122,7 @@ td.d2h-code-side-linenumber[data-fresh] {
   border-left: 3px solid var(--cmt-edge);
   padding: 6px 10px;
 }
-/* Обе панели одной ширины, поэтому текст и его невидимая копия переносятся одинаково */
+/* Текст и его невидимая копия живут в колонках разной ширины: копия пуста, а её высоту задаёт alignRows */
 .__ad-cmt-body {
   margin-left: 4.5em;
   white-space: normal;

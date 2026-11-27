@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
   buildReadingList,
+  clampSplit,
   computeInitialOpen,
   docMode,
   isDoc,
@@ -117,6 +118,17 @@ test('docMode: вычитка включается только настройк
   assert.equal(docMode({live: {doc: []}}), true);
   assert.equal(docMode({live: {doc: null}}), false);
   assert.equal(docMode({live: null}), false);
+});
+
+test('clampSplit: доля левой колонки в 15–85% с шагом 0.1% и округлением', () => {
+  assert.equal(clampSplit(500, 0, 1000), 50);
+  assert.equal(clampSplit(477.77, 100, 1000), 37.8);
+  // Указатель за пределами полосы упирается в ближний предел
+  assert.equal(clampSplit(-500, 100, 1000), 15);
+  assert.equal(clampSplit(2000, 100, 1000), 85);
+  // Нулевая и отрицательная ширина не дают NaN: остаётся равная пропорция
+  assert.equal(clampSplit(500, 100, 0), 50);
+  assert.equal(clampSplit(500, 100, -10), 50);
 });
 
 test('movedTitle: берёт адрес парного блока и падает на общий текст вне пар', () => {

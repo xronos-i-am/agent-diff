@@ -147,11 +147,7 @@ function drawThreadRows(
     ghostRow.setAttribute('aria-hidden', 'true');
     ghostRow.inert = true;
     const realBody = realRow.querySelector<HTMLElement>('[data-cmt-body]');
-    const ghostBody = ghostRow.querySelector<HTMLElement>('[data-cmt-body]');
-    if (realBody) {
-      render(h(ThreadItemContent, {thread: t, slice, view, actions}), realBody);
-      if (ghostBody) ghostBody.innerHTML = realBody.innerHTML;
-    }
+    if (realBody) render(h(ThreadItemContent, {thread: t, slice, view, actions}), realBody);
     if (!view && t.resolved) {
       realRow.addEventListener('click', () => actions.onReopen(t.key));
     }
@@ -162,9 +158,17 @@ function drawThreadRows(
 
 function alignRowPairs(pairs: Array<[HTMLTableRowElement, HTMLTableRowElement]>) {
   if (!pairs.length) return;
+  // Высоты всех пар читаются до простановки: правка одной пары не должна влиять на замер следующей
   const heights = pairs.map(([a, b]) => [a.getBoundingClientRect().height, b.getBoundingClientRect().height]);
   pairs.forEach(([a, b], k) => {
     const [ha, hb] = heights[k];
+    const ghostA = a.hasAttribute('data-ghost');
+    if (ghostA || b.hasAttribute('data-ghost')) {
+      // Строка-копия пуста: её высота — высота видимой строки, а не перенос её собственного текста
+      if (ghostA) a.style.height = `${hb}px`;
+      else b.style.height = `${ha}px`;
+      return;
+    }
     if (ha < hb) a.style.height = `${hb}px`;
     else if (hb < ha) b.style.height = `${ha}px`;
   });
@@ -247,7 +251,9 @@ export function syncThreadsInDiff(
 }
 
 // Колонки — две таблицы, и перенесённая строка одной выше своей пары в другой: пара встаёт на высоту большей.
-// Временный minHeight держит высоту контейнера во время сброса высот строк, чтобы документ не сжимался и не обрезал scrollY
+// У строки-копии (data-ghost) содержимого нет: ей задаётся высота видимой строки, иначе перенос текста в узкой
+// колонке раздувал бы видимую строку на другой стороне. Временный minHeight держит высоту контейнера во время
+// сброса высот строк, чтобы документ не сжимался и не обрезал scrollY
 export function alignRows(el: Element) {
   const sides = el.querySelectorAll('[data-diff-tbody]');
   if (sides.length < 2) return;
@@ -309,6 +315,18 @@ function tagDiffStructure(el: Element) {
     for (const tr of pane.querySelectorAll('tbody tr')) {
       (tr as HTMLElement).dataset.diffRow = '1';
     }
+  });
+  // Разделитель между колонками тянется мышью; он один на обёртку файла
+  el.querySelectorAll('.d2h-files-diff').forEach(group => {
+    const panes = group.querySelectorAll(':scope > .d2h-file-side-diff');
+    if (panes.length !== 2 || group.querySelector(':scope > [data-diff-splitter]')) return;
+    const splitter = document.createElement('div');
+    splitter.dataset.diffSplitter = '1';
+    splitter.setAttribute('role', 'separator');
+    splitter.setAttribute('aria-orientation', 'vertical');
+    splitter.setAttribute('aria-label', 'ширина колонок');
+    splitter.title = 'перетащите, чтобы изменить ширину колонок';
+    panes[0].after(splitter);
   });
 }
 
@@ -379,10 +397,9 @@ function decorateMovesAndFresh(
       });
       const lbl = `${side === 'old' ? '↳ в' : '↰ из'} ${opath}:${ostart}–${oend}`;
       if (idx >= 0) {
-        const [realRow, ghostRow] = addRow(rows[idx], others[idx], {kind: 'mv-link'}, true);
+        const [realRow] = addRow(rows[idx], others[idx], {kind: 'mv-link'}, true);
         const linkHtml = `<a href="#" data-jump="${k}" data-side="${other}">${esc(lbl)}</a>`;
         const rb = realRow.querySelector('[data-cmt-body]');
-        const gb = ghostRow.querySelector('[data-cmt-body]');
         if (rb) {
           rb.innerHTML = linkHtml;
           rb.querySelector('[data-jump]')?.addEventListener('click', e => {
@@ -390,7 +407,6 @@ function decorateMovesAndFresh(
             onJump(k, other);
           });
         }
-        if (gb) gb.innerHTML = linkHtml;
       }
     }
   });

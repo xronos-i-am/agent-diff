@@ -78,6 +78,13 @@ export function where(p: {
 // Вычитка: страница показывает документы целиком, а не правки
 export const docMode = (d: Pick<PageData, 'live'>): boolean => d.live?.doc != null;
 
+// Доля левой колонки диффа по положению указателя: 15–85% с шагом 0.1%, за полосой — ближний предел
+export function clampSplit(clientX: number, rectLeft: number, rectWidth: number): number {
+  if (!(rectWidth > 0)) return 50;
+  const pct = ((clientX - rectLeft) / rectWidth) * 100;
+  return Math.round(Math.min(85, Math.max(15, pct)) * 10) / 10;
+}
+
 // Вычитка: файл markdown, а не правка
 export const isDoc = (f: AnalysisFile, d: Pick<PageData, 'live'>): boolean =>
   docMode(d) && /\.(md|markdown)$/i.test(f.new || '') && (f.lines?.length ?? 0) > 0;

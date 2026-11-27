@@ -15,6 +15,7 @@ import {
 } from '../diffDom.ts';
 import {
   buildReadingList,
+  clampSplit,
   computeInitialOpen,
   docMode,
   fileOpenKey,
@@ -236,6 +237,9 @@ export function App({initialData, categories}: AppProps) {
   reaskRef.current = reask;
   const panelOpenRef = useRef(panelOpen);
   panelOpenRef.current = panelOpen;
+  const layoutRef = useRef<HTMLDivElement>(null);
+  // Идёт перетаскивание разделителя колонок: mouseup под ним не открывает кнопку «агенту»
+  const splitDragRef = useRef(false);
 
   const pendingDataRef = useRef<PageData | null>(null);
   const versionRef = useRef(initialData.version);
@@ -539,6 +543,7 @@ export function App({initialData, categories}: AppProps) {
   useEffect(() => {
     if (view) return;
     const onMouseUp = (e: MouseEvent) => {
+      if (splitDragRef.current) return;
       const tgt = e.target as Node | null;
       const askEl = document.getElementById('ask');
       const btnEl = document.getElementById('ask-btn');
@@ -564,6 +569,75 @@ export function App({initialData, categories}: AppProps) {
     document.addEventListener('mouseup', onMouseUp);
     return () => document.removeEventListener('mouseup', onMouseUp);
   }, [view, talk]);
+
+  // Разделитель колонок диффа: одна пропорция на страницу. Во время перетаскивания живьём выравниваются
+  // открытые файлы в кадре, по отпусканию — все открытые: иначе невидимые строки-копии разъедутся по высоте
+  useEffect(() => {
+    const layout = layoutRef.current;
+    if (!layout) return;
+    let drag: {splitter: HTMLElement; left: number; width: number} | null = null;
+    let frame = 0;
+
+    const views = () => [...layout.querySelectorAll<HTMLElement>('[data-file-card][data-open] [data-diff-view]')];
+    const alignVisible = () => {
+      frame = 0;
+      const vh = window.innerHeight || document.documentElement.clientHeight;
+      for (const v of views()) {
+        const r = v.getBoundingClientRect();
+        if (r.bottom > 0 && r.top < vh) alignRows(v);
+      }
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      const splitter = (e.target as Element | null)?.closest?.('[data-diff-splitter]') as HTMLElement | null;
+      const group = splitter?.parentElement;
+      if (!splitter || !group || !layout.contains(splitter)) return;
+      const rect = group.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      e.preventDefault();
+      drag = {splitter, left: rect.left, width: rect.width};
+      splitDragRef.current = true;
+      splitter.setPointerCapture?.(e.pointerId);
+      layout.dataset.resizing = '1';
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!drag) return;
+      layout.style.setProperty('--diff-split', `${clampSplit(e.clientX, drag.left, drag.width)}%`);
+      if (!frame) frame = requestAnimationFrame(alignVisible);
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!drag) return;
+      // На pointercancel захват мог уже сняться сам: без проверки releasePointerCapture бросил бы,
+      // и страница осталась бы в режиме перетаскивания
+      if (drag.splitter.hasPointerCapture?.(e.pointerId)) drag.splitter.releasePointerCapture(e.pointerId);
+      drag = null;
+      delete layout.dataset.resizing;
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      views().forEach(alignRows);
+      // mouseup приходит следом за pointerup в той же задаче: кнопку «агенту» он уже не открывает
+      setTimeout(() => {
+        splitDragRef.current = false;
+      }, 0);
+    };
+
+    layout.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      layout.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+  }, []);
 
   // Ctrl+F по неотрисованным файлам
   useEffect(() => {
@@ -1241,7 +1315,7 @@ export function App({initialData, categories}: AppProps) {
         onFeedback={handleFeedback}
         onOpenThinking={handleOpenThinking}
       />
-      <div id="layout" class="flex items-start" data-doc-view={docPage ? '1' : undefined}>
+      <div id="layout" ref={layoutRef} class="flex items-start" data-doc-view={docPage ? '1' : undefined}>
         <Panel
           open={panelOpen}
           tab={panelTab}

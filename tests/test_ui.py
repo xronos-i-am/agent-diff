@@ -34,6 +34,43 @@ def sh(*args, cwd=None):
     return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
+def drag_splitter(page, card_sel, fraction):
+    """Тянет разделитель колонок файла до доли ширины группы и ждёт, пока пропорция уляжется."""
+    splitter = page.locator(f"{card_sel} [data-diff-splitter]")
+    splitter.scroll_into_view_if_needed()
+    box = splitter.bounding_box()
+    group = page.eval_on_selector(
+        f"{card_sel} .d2h-files-diff",
+        "el => { const r = el.getBoundingClientRect(); return {x: r.x, width: r.width}; }",
+    )
+    y = box["y"] + min(box["height"] / 2, 40)
+    page.mouse.move(box["x"] + box["width"] / 2, y)
+    page.mouse.down()
+    page.mouse.move(group["x"] + group["width"] * fraction, y, steps=5)
+    page.mouse.up()
+    # За краем полосы доля упирается в 15 или 85%
+    want = min(85.0, max(15.0, fraction * 100))
+    page.wait_for_function(
+        "(want) => {"
+        " const v = document.querySelector('#layout').style.getPropertyValue('--diff-split');"
+        " return v !== '' && Math.abs(parseFloat(v) - want) < 0.2;"
+        "}",
+        arg=want,
+    )
+
+
+def split_ratio(page, card_sel):
+    """Доля ширины группы, которую занимает левая колонка файла."""
+    return page.eval_on_selector(
+        card_sel,
+        """el => {
+        const group = el.querySelector('.d2h-files-diff').getBoundingClientRect();
+        const old = el.querySelector('[data-diff-pane="old"]').getBoundingClientRect();
+        return old.width / group.width;
+    }""",
+    )
+
+
 class PageUiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -198,6 +235,77 @@ class PageUiTest(unittest.TestCase):
                 (1, 2, 5, 10, "f():\n    return"),
             )
             page.close()
+
+    def test_splitter_drag_resizes_columns_across_files_and_keeps_comments_aligned(self):
+        with self.serve() as url:
+            page = self._context.new_page()
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 0}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            app_sel = '[data-file-card][data-path="src/app.py"]'
+            guide_sel = '[data-file-card][data-path="docs/guide.md"]'
+            extra_sel = '[data-file-card][data-path="src/extra.py"]'
+            page.locator(f"{app_sel} [data-diff-splitter]").wait_for()
+
+            drag_splitter(page, app_sel, 0.25)
+            self.assertAlmostEqual(split_ratio(page, app_sel), 0.25, delta=0.01)
+            # Пропорция общая: другой уже открытый файл перестроился вместе с текущим
+            self.assertAlmostEqual(split_ratio(page, guide_sel), 0.25, delta=0.01)
+            # Файл, раскрытый позже, тоже встаёт в выбранную пропорцию
+            page.click(f"{extra_sel} > [data-file-summary]")
+            page.wait_for_selector(f'{extra_sel}[data-open][data-drawn="1"]')
+            self.assertAlmostEqual(split_ratio(page, extra_sel), 0.25, delta=0.01)
+            # Перетаскивание разделителя не открывает кнопку «агенту»
+            self.assertTrue(page.locator("#ask-btn").is_hidden())
+
+            # Пределы 15–85%: указатель за краем группы упирается в ближнюю границу
+            drag_splitter(page, app_sel, 1.5)
+            self.assertAlmostEqual(split_ratio(page, app_sel), 0.85, delta=0.01)
+            drag_splitter(page, app_sel, -0.5)
+            self.assertAlmostEqual(split_ratio(page, app_sel), 0.15, delta=0.01)
+
+            # Узкая левая колонка: невидимая строка-копия пуста и берёт высоту видимой строки,
+            # а не раздувает её своим переносом
+            pairs = page.eval_on_selector(
+                app_sel,
+                """el => {
+                const groups = new Map();
+                for (const row of el.querySelectorAll('[data-cmt-row][data-sent]')) {
+                    const k = row.dataset.sent;
+                    if (!groups.has(k)) groups.set(k, []);
+                    groups.get(k).push(row);
+                }
+                return [...groups.values()].map(rows => {
+                    const real = rows.find(r => !r.hasAttribute('data-ghost'));
+                    const ghosts = rows.filter(r => r.hasAttribute('data-ghost'));
+                    return {
+                        heights: rows.map(r => r.getBoundingClientRect().height),
+                        realHeight: real.style.height,
+                        ghosts: ghosts.length,
+                        ghostText: ghosts.map(r => r.querySelector('[data-cmt-body]').textContent).join(''),
+                    };
+                });
+            }""",
+            )
+            self.assertGreaterEqual(len(pairs), 1)
+            for pair in pairs:
+                self.assertEqual(len(pair["heights"]), 2)
+                self.assertEqual(pair["ghosts"], 1)
+                # Пустая копия: перенос её текста не участвует в высоте пары
+                self.assertEqual(pair["ghostText"], "")
+                # Видимой строке высоту не навязывают — она остаётся собственной
+                self.assertEqual(pair["realHeight"], "")
+                self.assertAlmostEqual(pair["heights"][0], pair["heights"][1], delta=1)
+
+            page.close()
+            self.assertEqual(errors, [])
 
     def test_preact_ui_interactions_floating_and_export(self):
         with self.serve() as url:
@@ -366,6 +474,7 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual(page.locator('[data-mode="live"]').count(), 1)
 
             # Проверка живого экспорта HTML
+            page.evaluate("() => document.querySelector('#layout').style.setProperty('--diff-split', '70%')")
             with page.expect_download() as dl_info:
                 page.evaluate("() => { delete window.showSaveFilePicker; }")
                 page.click('#barhost [data-a="save-html"]')
@@ -384,6 +493,11 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual(view_page.locator('#barhost [data-a="save-html"]').count(), 0)
             view_page.click(f"{app_sel} > [data-file-summary]")
             view_page.wait_for_selector(f'{app_sel}[data-open][data-drawn="1"]')
+            # Сохранённая копия не наследует пропорцию: открывается с равными колонками
+            self.assertEqual(
+                view_page.eval_on_selector("#layout", "el => el.style.getPropertyValue('--diff-split')"), ""
+            )
+            self.assertAlmostEqual(split_ratio(view_page, app_sel), 0.5, delta=0.01)
             self.assertEqual(
                 view_page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost])[data-cmt-kind="sent"]').count(), 2
             )
@@ -822,6 +936,12 @@ class PageUiTest(unittest.TestCase):
         self.assertGreaterEqual(text_px, 16)
         self.assertGreater(h1_px, text_px)
         self.assertGreater(text_px, code_px)
+
+        # Разделитель колонок работает и в вычитке: markdown слева, исходник справа
+        self.assertEqual(page.locator(f"{doc_sel} [data-diff-splitter]").count(), 1)
+        drag_splitter(page, doc_sel, 0.7)
+        self.assertAlmostEqual(split_ratio(page, doc_sel), 0.7, delta=0.01)
+
         page.evaluate(
             """(sel) => {
             const cell = document.querySelector(sel + ' [data-doc-row] [data-doc-cell]');

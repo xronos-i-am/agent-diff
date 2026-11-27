@@ -457,6 +457,23 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual(keys.inner_text().strip(), "^ ⏎")
             # Подсказка прозрачна: белая плашка выбивалась из мягкой заливки кнопки (#113)
             self.assertEqual(keys.evaluate("el => getComputedStyle(el).backgroundColor"), "rgba(0, 0, 0, 0)")
+            # Хоткей отмены подписан на самой кнопке, а кнопка прижата к правому краю формы
+            cancel = page.locator('#ask [data-a="cancel"]')
+            self.assertEqual(cancel.locator("[data-ask-keys]").inner_text().strip(), "Esc")
+            self.assertNotIn("Esc — отмена", page.locator("#ask").inner_text())
+            cancel_box = cancel.bounding_box()
+            self.assertIsNotNone(cancel_box)
+            self.assertLessEqual(abs((cancel_box["x"] + cancel_box["width"]) - (ask_box["x"] + ask_box["width"])), 16)
+            # На узком экране строка кнопок переносится, и «Отмена» остаётся внутри формы
+            page.set_viewport_size({"width": 360, "height": 800})
+            page.wait_for_function(
+                "() => {"
+                " const a = document.querySelector('#ask').getBoundingClientRect();"
+                " const c = document.querySelector('#ask [data-a=cancel]').getBoundingClientRect();"
+                " return a.width <= 328 && c.left >= a.left - 1 && c.right <= a.right + 1;"
+                "}"
+            )
+            page.set_viewport_size({"width": 1280, "height": 800})
 
             page.fill("#ask [data-ask-input]", "Вопрос по строке")
             page.click('#ask [data-a="send"]')
@@ -561,12 +578,12 @@ class PageUiTest(unittest.TestCase):
             button.click()
             page.wait_for_selector("#ask", state="visible")
             self.assertEqual(page.locator('#ask [data-a="delete-selection"]').count(), 0)
-            # В режиме фидбека две отправки: основная сразу создаёт issue, а «Черновик» присылает текст на просмотр
+            # В режиме фидбека две отправки: основная сразу создаёт issue, а «Показать черновик» присылает текст на просмотр
             send = page.locator('#ask [data-a="send"]')
             draft = page.locator('#ask [data-a="draft"]')
             self.assertIn("Создать issue", send.text_content())
             self.assertIn("^ ⏎", send.text_content())
-            self.assertEqual(draft.text_content().strip(), "Черновик")
+            self.assertEqual(draft.text_content().strip(), "Показать черновик")
             page.fill("#ask [data-ask-input]", "кнопка не работает")
             page.click('#ask [data-a="send"]')
             self.assertEqual(posts[-1]["kind"], "feedback")
@@ -639,7 +656,7 @@ class PageUiTest(unittest.TestCase):
             draft = page.locator('#ask [data-a="draft"]')
             self.assertIn("Создать issue", send.text_content())
             self.assertIn("^ ⏎", send.text_content())
-            self.assertEqual(draft.text_content().strip(), "Черновик")
+            self.assertEqual(draft.text_content().strip(), "Показать черновик")
             # Без слушающего агента обе кнопки доступны: сообщение встаёт в очередь, а не теряется
             self.assertFalse(send.is_disabled())
             self.assertFalse(draft.is_disabled())

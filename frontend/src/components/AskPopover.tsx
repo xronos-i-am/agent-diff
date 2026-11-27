@@ -186,11 +186,34 @@ function useFloatingPosition(
   }, [active, reference, placement]);
 }
 
-// Хоткей отправки одной записью: плашка в кнопке и обработчик клавиш не разойдутся
-const submitHotkey = {
+// Хоткей одной записью: плашка в кнопке, aria-имя и обработчик клавиш не разойдутся
+interface Hotkey {
+  label: string;
+  aria: string;
+  pressed: (e: KeyboardEvent) => boolean;
+}
+
+const submitHotkey: Hotkey = {
   label: '^ ⏎',
-  pressed: (e: KeyboardEvent) => e.key === 'Enter' && (e.ctrlKey || e.metaKey),
+  aria: 'Control+Enter Meta+Enter',
+  pressed: e => e.key === 'Enter' && (e.ctrlKey || e.metaKey),
 };
+const cancelHotkey: Hotkey = {
+  label: 'Esc',
+  aria: 'Escape',
+  pressed: e => e.key === 'Escape',
+};
+
+// Плашка хоткея внутри кнопки: у отправки и отмены она одного вида
+const KEY_HINT_CLS = 'px-1.5 py-0.5 font-mono text-sm leading-none';
+
+function KeyHint({hotkey}: {hotkey: Hotkey}) {
+  return (
+    <span data-ask-keys="1" class={KEY_HINT_CLS} aria-hidden="true">
+      {hotkey.label}
+    </span>
+  );
+}
 
 // Просьба, которую кнопка подставляет в поле: одно и то же действие не набирают руками
 const DELETE_REQUEST_TEXT = 'Удали выделенный фрагмент';
@@ -435,7 +458,7 @@ export function AskPopover({
             shiftPasteTimerRef.current = setTimeout(() => {
               if (!pasteSeenRef.current) void pasteFromClipboard();
             }, 100);
-          } else if (e.key === 'Escape') {
+          } else if (cancelHotkey.pressed(e)) {
             e.preventDefault();
             onCancel();
           }
@@ -504,19 +527,17 @@ export function AskPopover({
             ))}
           </div>
         ) : null}
-        <div class="flex gap-2 items-center mt-1.5">
+        <div class="flex flex-wrap gap-2 items-center mt-1.5">
           <button
             type="button"
             class={SEND_BTN_CLS}
             data-a="send"
-            aria-keyshortcuts="Control+Enter Meta+Enter"
+            aria-keyshortcuts={submitHotkey.aria}
             disabled={Boolean(agentOff)}
             onClick={() => submit(feedback)}
           >
             {feedback ? 'Создать issue' : edit ? 'Сохранить' : 'Отправить агенту'}
-            <span data-ask-keys="1" class="px-1.5 py-0.5 font-mono text-sm leading-none" aria-hidden="true">
-              {submitHotkey.label}
-            </span>
+            <KeyHint hotkey={submitHotkey} />
           </button>
           {feedback && (
             <button
@@ -526,13 +547,19 @@ export function AskPopover({
               disabled={Boolean(agentOff)}
               onClick={() => submit()}
             >
-              Черновик
+              Показать черновик
             </button>
           )}
-          <button type="button" class="btn btn-sm text-base" data-a="cancel" onClick={onCancel}>
+          <button
+            type="button"
+            class="btn btn-sm text-base ml-auto"
+            data-a="cancel"
+            aria-keyshortcuts={cancelHotkey.aria}
+            onClick={onCancel}
+          >
             Отмена
+            <KeyHint hotkey={cancelHotkey} />
           </button>
-          <span class="ml-auto text-xs text-base-content/60">Esc — отмена</span>
         </div>
       </div>
     </>

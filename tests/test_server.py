@@ -530,6 +530,68 @@ class ExchangeTest(unittest.TestCase):
         out = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])["display"]
         self.assertIn(f"  разобрать заново: cd '{root}' && {TOOL} -M 50 --min-lines 5 --prepare {self.dir}", out)
 
+    def test_reanalyze_clears_page_and_next_annotation_starts_from_scratch(self):
+        ann = self.post(
+            "annotate",
+            {
+                "ops": [
+                    {"op": "summary", "text": "старое summary"},
+                    {
+                        "op": "groups",
+                        "groups": [{"title": "G", "description": "старое описание", "files": [{"path": "a.py"}]}],
+                    },
+                    {"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "старый комментарий"},
+                ]
+            },
+        )
+        self.assertEqual(ann["ids"], [1, 2, 3])
+        self.assertEqual(self.post("ask", {"text": "старый вопрос?"})["id"], 4)
+        self.post("resolve", {"id": 3, "status": "resolved"})
+        self.queue({**self.MESSAGE, "text": "старое сообщение"})
+        self.assertEqual(self.post("deliver", {"id": 5}), {"delivered": 5})
+        self.assertEqual(unanswered(self.dir), [5])
+        version = catalog.data_version(self.dir)
+
+        request = self.post("message", {"kind": "reanalyze", "snapshot": "h"})
+        self.assertEqual(request, {"id": 6, "delivered": False})
+
+        # Страница сразу получает очищенные данные: ни аннотации, ни тредов, ни статусов
+        ev = self.post("events", {"version": version})
+        self.assertEqual(ev["data"]["ann"]["summary"], "")
+        self.assertEqual(
+            ev["data"]["ann"]["groups"],
+            [
+                {
+                    "title": "Читать",
+                    "description": "",
+                    "theme": "",
+                    "placeholder": False,
+                    "files": [{"file": 0, "role": "read", "note": ""}],
+                }
+            ],
+        )
+        self.assertEqual(ev["data"]["discussions"], [])
+        self.assertEqual(catalog.read_resolved(self.dir), {})
+        self.assertEqual(unanswered(self.dir), [])
+
+        # Новая аннотация продолжает сквозную нумерацию и пишется на чистую страницу
+        fresh = self.post("annotate", {"ops": [{"op": "summary", "text": "новое summary"}]})
+        self.assertEqual(fresh["ids"], [7])
+        ev = self.post("events", {"version": ev["data"]["version"]})
+        self.assertEqual(ev["data"]["ann"]["summary"], "новое summary")
+        self.assertEqual([d["id"] for d in ev["data"]["discussions"]], [7])
+
+    def test_reanalyze_hides_old_undelivered_messages_from_next(self):
+        self.queue({**self.MESSAGE, "text": "старое сообщение"})
+        self.queue({"kind": "reanalyze"})
+
+        payload = json.loads(self.tool("--next", self.dir).communicate(timeout=5)[0])
+        self.assertEqual([m["id"] for m in payload["messages"]], [2])
+        self.assertEqual(payload["messages"][0]["kind"], "reanalyze")
+        self.assertIn("повторный анализ", payload["display"])
+        self.assertNotIn("старое сообщение", payload["display"])
+        self.assertEqual(unanswered(self.dir), [])
+
     def test_reply_to_unknown_or_deleted_message_fails(self):
         self.post("ask", {"text": "вопрос?"})
         self.post("delete", {"id": 1})

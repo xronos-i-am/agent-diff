@@ -456,6 +456,67 @@ test('непрочитанное: по id сообщения агента, вк�
   assert.deepEqual(talk.unread(), []);
 });
 
+test('повторный анализ очищает треды и непрочитанное, новая аннотация снова непрочитана', () => {
+  const talk = createTalk({
+    files: FILES,
+    delivered: 3,
+    discussions: [summary(1, 'старое summary'), group(2, 0, 'старое описание'), human(3, 'a.py', 4, 4, 'вопрос')],
+  });
+  // Ответ #4, новое summary #5 и описание группы #6 пришли при открытой странице
+  talk.place({
+    files: FILES,
+    delivered: 3,
+    discussions: [
+      summary(5, 'новое summary'),
+      group(6, 0, 'новое описание'),
+      human(3, 'a.py', 4, 4, 'вопрос', {replies: [{id: 4, author: 'agent', text: 'ответ', reply_to: 3}]}),
+    ],
+  });
+  assert.deepEqual(
+    talk.unread().map(m => m.id),
+    [5, 6, 4],
+  );
+
+  // Повторный анализ: сервер удалил все прежние треды, в discussions остаётся только сама просьба, которую не показывают
+  talk.place({files: FILES, delivered: 7, discussions: []});
+  assert.deepEqual(talk.unread(), []);
+  // Отметки исчезнувших #N сняты вместе с тредами, а не просто отфильтрованы на выдаче
+  assert.equal(talk.markRead(5), false);
+  assert.equal(talk.markRead(6), false);
+  assert.equal(talk.markRead(4), false);
+
+  // Новая аннотация приходит с бо́льшими #N и снова становится непрочитанной
+  talk.place({
+    files: FILES,
+    delivered: 7,
+    discussions: [
+      summary(8, 'свежее summary'),
+      group(9, 0, 'свежее описание'),
+      agent(10, 'a.py', 2, 'новый комментарий'),
+    ],
+  });
+  assert.deepEqual(
+    talk.unread().map(m => m.id),
+    [8, 9, 10],
+  );
+  assert.equal(talk.fileThreads(0)[0].text, 'новый комментарий');
+});
+
+test('clearDrafts убирает не дошедшие до сервера сообщения, принятые оставляет', () => {
+  const talk = createTalk({files: FILES, delivered: 1, discussions: [human(1, 'a.py', 1, 1, 'старый')]});
+  const failed = talk.send({path: 'a.py', side: 'new', start: 2, end: 2, code: 'x', text: 'не дошло'});
+  talk.fail(failed.key, 'сервер недоступен');
+  const queued = talk.send({path: 'a.py', side: 'new', start: 3, end: 3, code: 'y', text: 'в очереди'});
+  talk.sent(queued.key, {id: 2, delivered: false});
+
+  talk.clearDrafts();
+  // Принятые сервером #1 и #2 остаются, а неудачная отправка после очистки страницы не переживает её
+  assert.deepEqual(
+    talk.fileThreads(0).map(t => t.text),
+    ['старый', 'в очереди'],
+  );
+});
+
 test('listing: файл вне порядка чтения не теряется', () => {
   const talk = createTalk({
     files: [

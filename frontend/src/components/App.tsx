@@ -47,6 +47,15 @@ function atTopInFrame(id: number): boolean {
   return startInFrame(el.getBoundingClientRect().top);
 }
 
+// Сообщения аннотации на странице: повторный анализ пишет её заново, и новые #N гасят спиннер даже без смены снимка
+const ANNOTATION_ORIGINS = new Set(['annotation', 'annotation_summary', 'annotation_group']);
+
+function annotationMessageIds(data: PageData): number[] {
+  return (data.discussions ?? []).flatMap(disc =>
+    disc.author === 'agent' && disc.id !== undefined && ANNOTATION_ORIGINS.has(disc.origin) ? [disc.id] : [],
+  );
+}
+
 // Выделение для сообщения в существующем треде: код автора треда не шлётся — его контекст и так в треде,
 // а своего фрагмента у ответа нет: он берёт выделение корня
 function threadPicked(talk: TalkApi, t: Thread): PickedSelection {
@@ -335,7 +344,14 @@ export function App({initialData, categories}: AppProps) {
       (window as WindowWithContract).D = nextData;
       setData(nextData);
       setOpenByKey(nextOpen);
-      setReask(cur => (cur && cur.analyzed !== nextData.analyzed ? null : cur));
+      setReask(cur => {
+        if (!cur) return cur;
+        if (cur.analyzed !== nextData.analyzed) return null;
+        // Повторный анализ пишет аннотацию заново: её новые #N приходят и без смены снимка рабочего дерева
+        const requestId = cur.id;
+        if (requestId !== undefined && annotationMessageIds(nextData).some(id => id > requestId)) return null;
+        return cur;
+      });
       bumpTalk();
     },
     [talk, bumpTalk],
@@ -417,6 +433,14 @@ export function App({initialData, categories}: AppProps) {
     announceUnread();
     readVisibleUnread();
   }, [talkTick, announceUnread, readVisibleUnread]);
+
+  // Повторный анализ уносит сообщения, о которых висят тосты: их снимаем вместе с таймерами
+  useEffect(() => {
+    const live = new Set(talk.unread().map(item => item.id));
+    for (const item of unreadToasts) {
+      if (!live.has(item.id)) removeUnreadToast(item.id);
+    }
+  }, [talkTick, unreadToasts, talk, removeUnreadToast]);
 
   // Прокрутка и ресайз меняют кадр без новых сообщений: прочитанное в нём снимается здесь
   useEffect(() => {
@@ -878,17 +902,24 @@ export function App({initialData, categories}: AppProps) {
 
   const handleReanalyze = useCallback(async () => {
     const curRe = reaskRef.current;
-    if (agentOffRef.current || (curRe && curRe.state === 'sending')) return;
+    if (agentOffRef.current) return;
+    if (curRe && curRe.state === 'sending') {
+      showToast('Повторный анализ уже отправлен');
+      return;
+    }
     const next: ReaskState = {state: 'sending', analyzed: dataRef.current.analyzed};
     setReask(next);
     try {
       const res = await postJson('message', {kind: 'reanalyze', snapshot: dataRef.current.head});
+      // Сервер уже очистил журнал: неотправленные черновики страницы убираем здесь, иначе они переживут очистку
+      talk.clearDrafts();
       setReask({...next, id: res.id, state: res.delivered ? 'ok' : 'late'});
+      bumpTalk();
       if (!res.delivered) scheduleHeartbeat(5000);
     } catch (err) {
       setReask({...next, state: 'fail', err: (err as Error).message});
     }
-  }, [scheduleHeartbeat]);
+  }, [scheduleHeartbeat, showToast, talk, bumpTalk]);
 
   const handleSaveHtml = useCallback(async () => {
     const cur = dataRef.current;

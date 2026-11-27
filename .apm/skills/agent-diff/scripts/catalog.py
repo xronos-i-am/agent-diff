@@ -200,6 +200,14 @@ def read_resolved(path):
     return out
 
 
+def _write_resolved(path, statuses):
+    """Пишет resolved.json атомарно: страница читает файл, пока его пишут, и видит прежний или новый целиком."""
+    name = _file(path, _RESOLVED)
+    with open(name + ".tmp", "w") as f:
+        json.dump(statuses, f, ensure_ascii=False, indent=1)
+    os.replace(name + ".tmp", name)
+
+
 def set_status(path, discussion, status):
     """Ставит треду discussion (целый номер корневого сообщения) статус status; иначе ValueError."""
     if status not in STATUSES:
@@ -212,11 +220,17 @@ def set_status(path, discussion, status):
         if statuses.get(discussion, "open") == status:
             return
         statuses[discussion] = status
-        # Страница читает файл, пока его пишут: она видит или прежний, или новый целиком
-        name = _file(path, _RESOLVED)
-        with open(name + ".tmp", "w") as f:
-            json.dump({str(k): v for k, v in statuses.items()}, f, ensure_ascii=False, indent=1)
-        os.replace(name + ".tmp", name)
+        _write_resolved(path, {str(k): v for k, v in statuses.items()})
+
+
+def clear_resolved(path):
+    """Стирает статусы «решено»: после повторного анализа ни один прежний тред не решён.
+
+    Между процессами — flock на resolved.lock, как у set_status."""
+    with _resolved_lock, open(_file(path, _RESOLVED_LOCK), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if os.path.exists(_file(path, _RESOLVED)):
+            _write_resolved(path, {})
 
 
 def _read_jsonl(path, name):
@@ -319,6 +333,12 @@ class Journal:
             msg = self.messages.get(ev["id"])
             if msg is not None:
                 msg["deleted"] = True
+        elif kind == "clear":
+            # Повторный анализ: прежние сообщения и снимок групп уходят, а сквозная нумерация и delivered —
+            # общие для жизни каталога, и новая аннотация получает следующие номера
+            for msg in self.messages.values():
+                msg["deleted"] = True
+            self.groups = None
         elif kind == "groups":
             self.groups = copy.deepcopy(ev.get("groups", []))
         elif kind == "delivered":
@@ -381,6 +401,7 @@ class Journal:
         # Новое сообщение человека в треде снова открывает решённый тред
         if thread is not None and not message.get("kind"):
             set_status(self.path, thread, "open")
+        reanalyze = message.get("kind") == discussions.REANALYZE
         with _journal_lock:
             mid = self.next_id
             origin = "human_reply" if thread is not None else "human_question"
@@ -390,7 +411,12 @@ class Journal:
                 for key in ("start_col", "end_col", "fragment"):
                     fields.pop(key, None)
             ev = {"type": "message", "id": mid, "author": "human", "origin": origin, **fields}
-            self._commit([ev])
+            # Просьба о повторном анализе одной записью очищает страницу и оставляет в журнале саму просьбу:
+            # якоря и треды прежнего разбора больше не нужны, а новый разбор запишет аннотацию с нуля
+            events = [{"type": "clear"}, ev] if reanalyze else [ev]
+            self._commit(events)
+            if reanalyze:
+                clear_resolved(self.path)
             return {k: v for k, v in ev.items() if k != "type"}
 
     def edit_human_message(self, message_id, text):

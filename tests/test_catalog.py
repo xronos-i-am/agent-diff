@@ -210,6 +210,68 @@ class AnnotateAndDelete(CatalogCase):
             j.delete_message(2)
 
 
+class ClearOnReanalyze(CatalogCase):
+    """Просьба о повторном анализе очищает страницу одной записью журнала, не трогая сквозную нумерацию."""
+
+    def test_reanalyze_clears_messages_groups_and_resolved_but_keeps_numbering(self):
+        j = catalog.Journal(self.dir)
+        j.apply_annotate(
+            [
+                {"op": "summary", "text": "старое summary"},
+                {
+                    "op": "groups",
+                    "groups": [
+                        {
+                            "title": "G",
+                            "description": "старое описание",
+                            "files": [{"path": "a.py"}, {"path": "b.py"}],
+                        }
+                    ],
+                },
+                {"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "старый комментарий"},
+            ],
+            FILES,
+            "h",
+        )
+        j.add_question("старый вопрос?")
+        j.add_human_message({"text": "почему?"})
+        j.add_reply(5, "потому")
+        j.add_human_message({"kind": "feedback", "text": "фидбек"})
+        j.add_human_message({"text": "ответ в фидбеке", "thread": 7})
+        j.mark_delivered(8)
+        catalog.set_status(self.dir, 1, "resolved")
+        catalog.set_status(self.dir, 7, "resolved")
+        self.assertIsNotNone(j.groups)
+
+        request = j.add_human_message({"kind": "reanalyze", "snapshot": "head1"})
+        self.assertEqual(request["id"], 9)
+        self.assertEqual([m["id"] for m in j.active_messages()], [9])
+        self.assertTrue(all(j.is_deleted(mid) for mid in range(1, 9)))
+        self.assertIsNone(j.groups)
+        self.assertEqual(j.next_id, 10)
+        self.assertEqual(j.delivered, 8)
+        self.assertEqual(catalog.read_resolved(self.dir), {})
+        # Клиент разбора не является тредом: его не видно среди обсуждений
+        self.assertEqual(j.messages[9]["kind"], "reanalyze")
+        # Очистка — append-only: в журнале пара clear + сама просьба
+        self.assertEqual([e["type"] for e in self.events()][-2:], ["clear", "message"])
+        self.assertEqual(self.events()[-1]["id"], 9)
+
+        reloaded = catalog.load_journal(self.dir)
+        self.assertEqual(reloaded.next_id, 10)
+        self.assertEqual(reloaded.delivered, 8)
+        self.assertIsNone(reloaded.groups)
+        self.assertEqual([m["id"] for m in reloaded.active_messages()], [9])
+
+    def test_clear_resolved_without_file_and_repeated(self):
+        catalog.clear_resolved(self.dir)
+        self.assertEqual(catalog.read_resolved(self.dir), {})
+        catalog.set_status(self.dir, 3, "resolved")
+        catalog.clear_resolved(self.dir)
+        catalog.clear_resolved(self.dir)
+        self.assertEqual(catalog.read_resolved(self.dir), {})
+
+
 class AnalysisAndLive(CatalogCase):
     def test_new_analysis_replaces_files_and_drops_live_data(self):
         self.write("live.json", "{}")

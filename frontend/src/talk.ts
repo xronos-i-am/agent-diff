@@ -163,6 +163,8 @@ export interface TalkApi {
   // Сообщение попало в кадр: с него снимается отметка непрочитанного
   markRead(id: number): boolean;
   hasLate(): boolean;
+  // Очистка страницы повторным анализом уносит и не дошедшие до сервера сообщения человека
+  clearDrafts(): void;
   snapshot(): ServerDiscussion[];
 }
 
@@ -564,6 +566,9 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       ...fromServer,
       ...discs.filter(disc => !fromServer.includes(disc) && disc.origin === 'human_question' && disc.id === undefined),
     ];
+    // Очистка страницы повторным анализом уносит и непрочитанные сообщения: отметки исчезнувших #N не копятся,
+    // и markRead по ним уже не срабатывает
+    unreadIds = unreadIds.filter(id => messageAt(id) !== null);
     const changed = deliver(data.delivered || 0);
     return [...changed, ...statusChanged.filter(key => !changed.includes(key))];
   }
@@ -607,6 +612,16 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     if (at < 0) return false;
     unreadIds.splice(at, 1);
     return true;
+  };
+
+  // Повторный анализ очищает журнал на сервере; здесь исчезают сообщения, которых сервер ещё не знает,
+  // иначе неудачная отправка пережила бы «чистую» страницу
+  const clearDrafts = () => {
+    for (const disc of discs) {
+      disc.entries = disc.entries.filter(entry => entry.author !== 'human' || entry.id !== undefined);
+    }
+    discs = discs.filter(disc => disc.entries.length > 0);
+    unreadIds = unreadIds.filter(id => messageAt(id) !== null);
   };
 
   // Шапка файла и потерявшие строку — раньше остальных, остальные — по номеру строки; равные номера — как пришли
@@ -708,6 +723,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     unread,
     markRead,
     hasLate,
+    clearDrafts,
     snapshot,
   };
 }

@@ -71,6 +71,7 @@ export function Toolbar({
   onOpenThinking,
 }: ToolbarProps) {
   const barRef = useRef<HTMLDivElement>(null);
+  const confirmRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const bar = barRef.current;
@@ -81,6 +82,12 @@ export function Toolbar({
     ro.observe(bar);
     return () => ro.disconnect();
   }, []);
+
+  // Повторный анализ необратимо уносит прежние аннотации и переписку: сначала спрашиваем подтверждение
+  const confirmReanalyze = () => {
+    confirmRef.current?.close();
+    onReanalyze();
+  };
 
   const reasking = Boolean(reask && reask.state === 'ok');
   const hasThinking = thinkingIds.length > 0;
@@ -129,11 +136,31 @@ export function Toolbar({
               class={TOOLBAR_BTN_CLS}
               data-a="reanalyze"
               hidden={Boolean(agentOff)}
-              title="Агент разберёт текущее рабочее дерево заново"
-              onClick={onReanalyze}
+              title="Агент разберёт текущее рабочее дерево заново и запишет аннотацию с нуля, очистив прежние"
+              onClick={() => confirmRef.current?.showModal()}
             >
               🔄 Повторный анализ
             </button>
+            <dialog ref={confirmRef} class="modal" data-a="reanalyze-confirm">
+              <div class="modal-box">
+                <h3 class="text-lg font-bold">Очистить страницу и разобрать заново?</h3>
+                <p class="py-3 text-sm">
+                  Прежние аннотации исчезнут: summary, описания групп, комментарии к строкам, вопросы агента, все треды
+                  и ответы — вместе с пометками «решено». Агент запишет аннотацию заново с нуля.
+                </p>
+                <div class="modal-action">
+                  <button type="button" class="btn btn-sm" onClick={() => confirmRef.current?.close()}>
+                    Отмена
+                  </button>
+                  <button type="button" class="btn btn-sm btn-error" onClick={confirmReanalyze}>
+                    Очистить и разобрать заново
+                  </button>
+                </div>
+              </div>
+              <form method="dialog" class="modal-backdrop">
+                <button type="submit">закрыть</button>
+              </form>
+            </dialog>
             <span id="re-state" class="text-sm">
               {reask ? <StatusEntry state={reask.state} text="" id={reask.id} err={reask.err} view={view} /> : null}
             </span>

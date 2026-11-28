@@ -14,7 +14,7 @@ from unittest import mock
 
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
-SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
+SCRIPTS = os.path.join(os.path.dirname(__file__), "..", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
 # Паузы опроса сервера — ожидание без проверки: в тестах их нет
 os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")

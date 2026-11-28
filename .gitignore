@@ -1,12 +1,16 @@
 __pycache__/
 .claude/
-.agents/
+.agents/*
+# Маркетплейс Codex — исходник пакета, а не копия из apm install
+!.agents/plugins/
 # в worktree apm_modules — симлинк, а образец со слешем, который ждёт apm install, ловит только каталог
 apm_modules/
 apm_modules
 apm.lock.yaml
 # worktree задач /task
 .worktrees/
+# копия skills/ для apm install: собирает make setup, правится исходник в skills/
+.apm/
 .venv/
 frontend/node_modules/
 .pnpm-store/

@@ -1,0 +1,21 @@
+{
+  "name": "agent-diff",
+  "interface": {
+    "displayName": "agent-diff"
+  },
+  "plugins": [
+    {
+      "name": "agent-diff",
+      "description": "MR, PR и коммиты в браузере side-by-side с механикой и комментариями агента к строкам",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

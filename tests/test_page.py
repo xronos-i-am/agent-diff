@@ -12,7 +12,7 @@ from unittest import mock
 
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
-SKILL = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff")
+SKILL = os.path.join(os.path.dirname(__file__), "..", "skills", "agent-diff")
 sys.path.insert(0, os.path.join(SKILL, "scripts"))
 import annotate
 import catalog

@@ -1,0 +1,4 @@
+interface:
+  display_name: "setup-agent-diff"
+  short_description: "Копии правил agent-diff и проверка необязательных утилит"
+  default_prompt: "Настрой правила agent-diff под этот проект или под меня."

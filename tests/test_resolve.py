@@ -11,7 +11,7 @@ from unittest import mock
 
 # __pycache__ рядом с resolve.py попал бы в установленный скилл
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "skills", "agent-diff", "scripts"))
 import gitcmd
 import resolve
 

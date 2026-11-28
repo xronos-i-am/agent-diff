@@ -25,7 +25,7 @@ path = "apm.yml"
 pattern = "^version: *(?P<version>[0-9]+\\.[0-9]+\\.[0-9]+) *$"
 
 [tool.hatch.build.targets.sdist]
-include = ["/.apm/skills/agent-diff", "/cli", "/apm.yml", "/README.md"]
+include = ["/skills/agent-diff", "/cli", "/apm.yml", "/README.md"]
 
 [tool.hatch.build.targets.wheel]
 bypass-selection = true
@@ -34,8 +34,8 @@ bypass-selection = true
 # Новый каталог скилла, нужный команде, добавляется сюда
 [tool.hatch.build.targets.wheel.force-include]
 "cli/agent_diff.py" = "agent_diff/__init__.py"
-".apm/skills/agent-diff/scripts" = "agent_diff/scripts"
-".apm/skills/agent-diff/assets" = "agent_diff/assets"
+"skills/agent-diff/scripts" = "agent_diff/scripts"
+"skills/agent-diff/assets" = "agent_diff/assets"
 
 # make lint и pre-commit: ruff check и ruff format. Длинные строки — русские комментарии, их не переносят:
 # формат держит код в 120 знаках, а E501 вне набора правил по умолчанию
@@ -43,7 +43,7 @@ bypass-selection = true
 target-version = "py39"
 line-length = 120
 # Точка входа скилла — скрипт без .py: ruff сам его не берёт
-extend-include = [".apm/skills/agent-diff/scripts/agent-diff"]
+extend-include = ["skills/agent-diff/scripts/agent-diff"]
 
 [tool.ruff.lint]
 # Набор по умолчанию. Не та форма map.json и journal.jsonl — ValueError: по нему вызывающие

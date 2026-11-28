@@ -6,7 +6,7 @@ pre-commit:
   piped: true
   jobs:
     - name: ruff
-      glob: ["*.py", ".apm/skills/agent-diff/scripts/agent-diff"]
+      glob: ["*.py", "skills/agent-diff/scripts/agent-diff"]
       stage_fixed: true
       run: ruff check --fix --force-exclude {staged_files} && ruff format --force-exclude {staged_files}
     - name: biome
@@ -18,4 +18,4 @@ pre-commit:
       run: pnpm --dir frontend exec tsc --noEmit
     - name: build-assets
       glob: ["frontend/src/**", "frontend/scripts/**", "frontend/package.json", "frontend/pnpm-lock.yaml"]
-      run: make build-assets && git add .apm/skills/agent-diff/assets/page.js .apm/skills/agent-diff/assets/page.css .apm/skills/agent-diff/assets/importmap.json
+      run: make build-assets && git add skills/agent-diff/assets/page.js skills/agent-diff/assets/page.css skills/agent-diff/assets/importmap.json

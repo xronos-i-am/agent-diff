@@ -1,0 +1,4 @@
+interface:
+  display_name: "agent-diff"
+  short_description: "MR, PR и коммиты side-by-side с механикой и комментариями агента"
+  default_prompt: "Разбери мои изменения на странице agent-diff: суть, группы файлов и комментарии к строкам."

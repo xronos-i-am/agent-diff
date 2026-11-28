@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 sys.dont_write_bytecode = True
-SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
+SCRIPTS = os.path.join(os.path.dirname(__file__), "..", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
 import annotate
 import catalog

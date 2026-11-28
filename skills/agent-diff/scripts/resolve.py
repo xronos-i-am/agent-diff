@@ -473,8 +473,8 @@ def resolve_worktree(root, review_mode=False):
     return Target(wt.old, head, f"Ветка {wt.branch}", f"{wt.base_name}...{wt.branch} + незакоммиченное")
 
 
-# Что вычитывать без аргументов: *.md из корня и рекурсивно из docs/ и .apm/
-DOC_DEFAULTS = (":(glob)*.md", ":(glob)docs/**/*.md", ":(glob).apm/**/*.md")
+# Что вычитывать без аргументов: *.md из корня и рекурсивно из docs/ и skills/
+DOC_DEFAULTS = (":(glob)*.md", ":(glob)docs/**/*.md", ":(glob)skills/**/*.md")
 GLOB_CHARS = re.compile(r"[*?\[]")
 
 
@@ -546,7 +546,7 @@ def resolve_doc(root, specs):
     строки попадают в дифф как добавленные."""
     files = doc_files(root, specs)
     if not files:
-        raise GitError("нет файлов для вычитки: без аргументов берутся *.md из корня, docs/ и .apm/", USAGE)
+        raise GitError("нет файлов для вычитки: без аргументов берутся *.md из корня, docs/ и skills/", USAGE)
     head = doc_snapshot(root, files)
     title = f"Вычитка: {files[0]}" if len(files) == 1 else f"Вычитка: файлов {len(files)}"
     return Target(empty_tree(root), head, title, f"файлов {len(files)}, рабочее дерево")

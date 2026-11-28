@@ -1,0 +1,4 @@
+interface:
+  display_name: "agent-read-doc"
+  short_description: "Вычитка README, docs/*.md и SKILL.md на странице agent-diff"
+  default_prompt: "Вычитай документы проекта и покажи замечания к строкам на странице."

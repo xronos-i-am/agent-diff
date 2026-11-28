@@ -5,10 +5,18 @@ KIT := apm_modules/xronos-i-am/skill-kit/kit
 # Корень Claude для apm install -g: ~/.claude/skills и rules — симлинки сюда, а сквозь симлинк apm не пишет
 APM_GLOBAL_ENV := CLAUDE_CONFIG_DIR=$(HOME)/.claude-profiles/shared
 
-ASSETS_OUT := $(CURDIR)/.apm/skills/agent-diff/assets
+ASSETS_OUT := $(CURDIR)/skills/agent-diff/assets
 
-.PHONY: install setup build-assets test lint bench release
-install:
+.PHONY: install setup apm-skills build-assets test lint bench release
+
+# apm разворачивает скиллы самого пакета только из .apm/skills: каталог собирается из skills/, где лежит
+# единственный исходник, а симлинк apm не обходит. Копия не коммитится: её пересобирают make install и make setup
+apm-skills:
+	rm -rf .apm/skills
+	mkdir -p .apm/skills
+	cp -R skills/. .apm/skills/
+
+install: apm-skills
 	@tag=$$(git ls-remote --tags --sort=-v:refname origin 'v*' | sed -n '1s#.*refs/tags/\(v[^^]*\).*#\1#p'); \
 	[ -n "$$tag" ] || { echo "make install: у origin нет тега vX.Y.Z — выпустите версию: make release" >&2; exit 1; }; \
 	cd ~/.apm && $(APM_GLOBAL_ENV) apm install -g xronos-i-am/agent-diff#$$tag
@@ -21,6 +29,7 @@ setup:
 	mise trust --quiet
 	mise install
 	pnpm --dir frontend install --frozen-lockfile
+	$(MAKE) --no-print-directory apm-skills
 	apm install
 	$(KIT)/bump-kit.sh
 	lefthook install
@@ -32,14 +41,14 @@ build-assets:
 	pnpm --dir frontend exec esbuild src/page.ts --bundle --format=esm --packages=external --target=es2022 --minify --outfile="$(ASSETS_OUT)/page.js"
 	pnpm --dir frontend exec tailwindcss -i src/page.css -o "$(ASSETS_OUT)/page.css" --minify
 
-# Тесты лежат вне .apm/skills, поэтому в установленный скилл не попадают
+# Тесты лежат вне skills, поэтому в установленный скилл не попадают
 test:
 	@for t in node pnpm uv; do command -v $$t >/dev/null || { echo "make test: нет $$t — поставьте его: make setup" >&2; exit 1; }; done
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	$(MAKE) --no-print-directory build-assets ASSETS_OUT="$$tmp" >/dev/null; \
 	for f in page.js page.css importmap.json; do \
-		cmp -s "$$tmp/$$f" ".apm/skills/agent-diff/assets/$$f" || { \
-			echo "make test: .apm/skills/agent-diff/assets/$$f устарел — пересоберите: make build-assets" >&2; \
+		cmp -s "$$tmp/$$f" "skills/agent-diff/assets/$$f" || { \
+			echo "make test: skills/agent-diff/assets/$$f устарел — пересоберите: make build-assets" >&2; \
 			exit 1; \
 		}; \
 	done

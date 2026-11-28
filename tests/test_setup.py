@@ -1,4 +1,4 @@
-"""agent-diff-setup: копирует образцы правил и не заменяет существующую копию без согласия."""
+"""setup-agent-diff: копирует образцы правил и не заменяет существующую копию без согласия."""
 
 import os
 import shutil
@@ -8,10 +8,10 @@ import tempfile
 import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-SETUP = os.path.join(ROOT, ".apm", "skills", "agent-diff-setup", "scripts", "agent-diff-setup")
-SAMPLE = os.path.join(ROOT, ".apm", "skills", "agent-diff", "assets", "rules.md")
-READ_SAMPLE = os.path.join(ROOT, ".apm", "skills", "agent-diff-read", "assets", "rules.md")
-REVIEW_SAMPLE = os.path.join(ROOT, ".apm", "skills", "agent-diff-review", "assets", "rules.md")
+SETUP = os.path.join(ROOT, "skills", "setup-agent-diff", "scripts", "setup-agent-diff")
+SAMPLE = os.path.join(ROOT, "skills", "agent-diff", "assets", "rules.md")
+READ_SAMPLE = os.path.join(ROOT, "skills", "agent-read-doc", "assets", "rules.md")
+REVIEW_SAMPLE = os.path.join(ROOT, "skills", "agent-review-diff", "assets", "rules.md")
 
 
 class Setup(unittest.TestCase):
@@ -39,8 +39,8 @@ class Setup(unittest.TestCase):
     def test_project_copy_of_each_sample(self):
         for skill, sample, dest in (
             ("agent-diff", SAMPLE, "docs/agents/agent-diff-rules.md"),
-            ("agent-diff-read", READ_SAMPLE, "docs/agents/agent-diff-read-rules.md"),
-            ("agent-diff-review", REVIEW_SAMPLE, "docs/agents/agent-diff-review-rules.md"),
+            ("agent-read-doc", READ_SAMPLE, "docs/agents/agent-diff-read-rules.md"),
+            ("agent-review-diff", REVIEW_SAMPLE, "docs/agents/agent-diff-review-rules.md"),
         ):
             out = self.run_setup("copy-rules", "--from", skill, "--to", "project")
             self.assertEqual(out.returncode, 0, out.stderr)
@@ -49,8 +49,8 @@ class Setup(unittest.TestCase):
     def test_personal_copy(self):
         for skill, sample, dest in (
             ("agent-diff", SAMPLE, "agent-diff/rules.md"),
-            ("agent-diff-read", READ_SAMPLE, "agent-diff-read/rules.md"),
-            ("agent-diff-review", REVIEW_SAMPLE, "agent-diff-review/rules.md"),
+            ("agent-read-doc", READ_SAMPLE, "agent-diff-read/rules.md"),
+            ("agent-review-diff", REVIEW_SAMPLE, "agent-diff-review/rules.md"),
         ):
             out = self.run_setup("copy-rules", f"--from={skill}", "--to=personal")
             self.assertEqual(out.returncode, 0, out.stderr)

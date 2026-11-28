@@ -15,7 +15,7 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPTS = os.path.join(ROOT, ".apm", "skills", "agent-diff", "scripts")
+SCRIPTS = os.path.join(ROOT, "skills", "agent-diff", "scripts")
 TOOL = os.path.join(SCRIPTS, "agent-diff")
 sys.dont_write_bytecode = True
 sys.path.insert(0, SCRIPTS)

@@ -1,5 +1,5 @@
 ---
-name: agent-diff-review
+name: agent-review-diff
 description: Проверяет текущую ветку по правилам ревью (по умолчанию скилл code-review) по стандартам и спеке и показывает замечания с ⚠ на странице agent-diff.
 argument-hint: "[путь к спеке, ссылка на issue или указания для ревью]"
 ---
@@ -16,9 +16,9 @@ argument-hint: "[путь к спеке, ссылка на issue или указ
 - Скилл ревьюит только текущую ветку от её базы: аргументы вызова уходят в ревьюер как указание на спеку или фокус проверки, а скрипту `agent-diff` передаётся только ключ `--review` без цели.
 
 ```
-✓ /agent-diff-review docs/spec.md → agent-diff --review --prepare
+✓ /agent-review-diff docs/spec.md → agent-diff --review --prepare
 # в скрипт идёт пустая цель, а docs/spec.md уходит в ревьюер
-✗ /agent-diff-review docs/spec.md → agent-diff --review docs/spec.md --prepare
+✗ /agent-review-diff docs/spec.md → agent-diff --review docs/spec.md --prepare
 # agent-diff: error: --review проверяет только текущую ветку, без цели
 ```
 

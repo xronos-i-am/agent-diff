@@ -24,19 +24,21 @@ CHANGES = Kind(
     os.path.join(SKILLS, "agent-diff", "assets", "rules.md"),
     "agent-diff",
 )
-# Вычитка файлов: замечания к тексту, а не к правкам, поэтому свои правила
+# Вычитка файлов: замечания к тексту, а не к правкам, поэтому свои правила.
+# Скилл переименован в agent-read-doc, а проектный и личный пути остались прежними: копии правил
+# у людей уже лежат по этим путям, и переименование не должно их терять
 READING = Kind(
     "docs/agents/agent-diff-read-rules.md",
     "agent-diff-read/rules.md",
-    os.path.join(SKILLS, "agent-diff-read", "assets", "rules.md"),
-    "agent-diff-read",
+    os.path.join(SKILLS, "agent-read-doc", "assets", "rules.md"),
+    "agent-read-doc",
 )
 # Ревью ветки: чем ревьюить и как подавать Находки, поэтому свои правила
 REVIEW = Kind(
     "docs/agents/agent-diff-review-rules.md",
     "agent-diff-review/rules.md",
-    os.path.join(SKILLS, "agent-diff-review", "assets", "rules.md"),
-    "agent-diff-review",
+    os.path.join(SKILLS, "agent-review-diff", "assets", "rules.md"),
+    "agent-review-diff",
 )
 
 

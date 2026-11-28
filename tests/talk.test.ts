@@ -106,7 +106,7 @@ test('переходы состояний: sending → late → ok и sending �
     {type: 'sent', state: 'late', id: 1, text: 'вопрос', err: undefined},
   ]);
 
-  assert.deepEqual(talk.deliver(1), [first.rootKey]);
+  assert.deepEqual(talk.deliver(1), {threads: [first.rootKey], reask: false});
   assert.equal(talk.hasLate(), false);
   assert.deepEqual(talk.thinking(), [1]);
   assert.deepEqual(talk.thread(first.rootKey)?.items, [
@@ -1033,4 +1033,133 @@ test('фидбек сразу в issue несёт direct в payload, а черн
   const draft = talk.send({path: null, text: 'ещё одно замечание', kind: 'feedback'});
   assert.equal(draft.payload.kind, 'feedback');
   assert.equal(draft.payload.direct, undefined);
+});
+
+test('правила треда: решение, публикация в PR/MR и issue выведены из одного места', () => {
+  const talk = createTalk({
+    files: FILES,
+    delivered: 2,
+    discussions: [
+      agent(1, 'a.py', 3, 'строка'),
+      human(2, null, null, null, 'общий фидбек', {
+        kind: 'feedback',
+        replies: [{id: 3, author: 'agent', text: 'черновик', reply_to: 2}],
+      }),
+      agent(4, 'gone.py', 1, 'вне диффа'),
+    ],
+  });
+  const [line] = talk.fileThreads(0);
+  const [feedback] = talk.general();
+  const [out] = talk.outOfDiff();
+  assert.deepEqual(
+    [line.canResolve, line.canToReview, line.canToIssue, line.awaitingAgent],
+    [true, true, false, false],
+  );
+  assert.deepEqual(
+    [feedback.canResolve, feedback.canToReview, feedback.canToIssue, feedback.awaitingAgent],
+    [true, false, true, false],
+  );
+  assert.deepEqual([out.canResolve, out.canToReview, out.canToIssue], [true, false, false]);
+
+  // Пока ход у агента, решать нечего: отправленное сообщение и ответ агента ждут своей очереди
+  const asked = talk.send({...talk.select(line), text: 'почему?', thread: line.id as number});
+  assert.deepEqual([talk.thread(line.key)?.awaitingAgent, talk.thread(line.key)?.canResolve], [true, false]);
+  talk.fail(asked.key, 'нет сервера');
+  assert.deepEqual([talk.thread(line.key)?.awaitingAgent, talk.thread(line.key)?.canResolve], [false, true]);
+
+  // Решённый тред не решают снова и не продолжают
+  talk.setStatus(line.key, 'resolved');
+  assert.deepEqual(
+    [talk.thread(line.key)?.canResolve, talk.thread(line.key)?.canToReview, talk.thread(line.key)?.canReply],
+    [false, false, false],
+  );
+});
+
+test('replySelection: корень локального, агентского и внешнего треда', () => {
+  const talk = createTalk({
+    files: FILES,
+    discussions: [agent(1, 'a.py', 4, 'слово агента', {code: 'x'})],
+  });
+  const [line] = talk.fileThreads(0);
+  const toAgent = talk.replySelection(line.key);
+  assert.ok(toAgent);
+  assert.deepEqual(
+    [toAgent.path, toAgent.start, toAgent.start_col, toAgent.end_col, toAgent.fragment, toAgent.code],
+    ['a.py', 4, undefined, undefined, undefined, undefined],
+  );
+  assert.deepEqual([toAgent.thread, toAgent.external_id, toAgent.context], [1, undefined, 'слово агента']);
+
+  // Ответ в человеческий тред — обычный thread с номером корня и без контекста агента
+  const root = talk.send({path: 'a.py', side: 'new', start: 2, end: 2, code: 'c', text: 'вопрос'});
+  talk.sent(root.key, {id: 2, delivered: true});
+  const toHuman = talk.replySelection(root.rootKey);
+  assert.ok(toHuman);
+  assert.deepEqual(
+    [toHuman.thread, toHuman.external_id, toHuman.context, toHuman.code],
+    [2, undefined, undefined, 'c'],
+  );
+
+  // Внешний тред без локальной переписки отвечает через external_id, с ней — в её корень
+  const external = createTalk({files: FILES, discussions: [externalThread()]});
+  const [fresh] = external.fileThreads(0);
+  assert.deepEqual(
+    [external.replySelection(fresh.key)?.thread, external.replySelection(fresh.key)?.external_id],
+    [undefined, 'gh:PRRT_1'],
+  );
+  const withLocal = createTalk({files: FILES, discussions: [externalThread({local_id: 5})]});
+  const [local] = withLocal.fileThreads(0);
+  assert.deepEqual(
+    [withLocal.replySelection(local.key)?.thread, withLocal.replySelection(local.key)?.external_id],
+    [5, undefined],
+  );
+
+  assert.equal(talk.replySelection(999), null);
+});
+
+test('повторный анализ: sending → late → ok, гашение снимком, аннотацией, fail и clearDrafts', () => {
+  const talk = createTalk({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 0,
+    discussions: [summary(1, 'старое summary')],
+  });
+  const failed = talk.send({path: 'a.py', side: 'new', start: 2, end: 2, code: 'x', text: 'не дойдёт'});
+  talk.fail(failed.key, 'сервер недоступен');
+
+  assert.deepEqual(talk.reanalyzeStart('a1'), {state: 'sending', analyzed: 'a1'});
+  assert.equal(talk.hasLate(), false);
+  // Сервер принял просьбу, но агент её ещё не получил: страница чистит свои черновики, а реask ждёт доставки
+  assert.deepEqual(talk.reanalyzeSent({id: 10, delivered: false}), {state: 'late', analyzed: 'a1', id: 10});
+  assert.equal(talk.reask()?.state, 'late');
+  assert.equal(talk.hasLate(), true);
+  assert.deepEqual(
+    talk.fileThreads(0).map(t => t.text),
+    [],
+  );
+
+  // deliver двигает late → ok и снимает ожидание
+  assert.deepEqual(talk.deliver(10), {threads: [], reask: true});
+  assert.deepEqual(talk.reask(), {state: 'ok', analyzed: 'a1', id: 10});
+  assert.equal(talk.hasLate(), false);
+
+  // Смена снимка дерева гасит ожидание
+  talk.reanalyzeStart('a1');
+  talk.reanalyzeSent({id: 11, delivered: true});
+  talk.place({files: FILES, analyzed: 'a2', delivered: 11, discussions: []});
+  assert.equal(talk.reask(), null);
+
+  // Новая аннотация с #N больше номера просьбы гасит ожидание и без смены снимка
+  talk.reanalyzeStart('a2');
+  talk.reanalyzeSent({id: 12, delivered: false});
+  assert.equal(talk.reask()?.state, 'late');
+  talk.place({files: FILES, analyzed: 'a2', delivered: 12, discussions: [summary(13, 'свежее summary')]});
+  assert.equal(talk.reask(), null);
+  // Старая аннотация с меньшим #N ожидание не гасит
+  talk.reanalyzeStart('a2');
+  talk.reanalyzeSent({id: 14, delivered: false});
+  talk.place({files: FILES, analyzed: 'a2', delivered: 0, discussions: [summary(13, 'свежее summary')]});
+  assert.equal(talk.reask()?.state, 'late');
+
+  assert.deepEqual(talk.reanalyzeFail('нет сервера'), {state: 'fail', analyzed: 'a2', id: 14, err: 'нет сервера'});
+  assert.equal(talk.reask()?.err, 'нет сервера');
 });

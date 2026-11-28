@@ -218,25 +218,17 @@ export function ThreadItemContent({
   const actionable = !hideActions && !view && slice.isLast && !thread.resolved;
   const showReply = actionable && thread.canReply;
   // Пока ход у агента — «думает…» или сообщение в очереди, — решать нечего: решённый тред свернулся бы,
-  // и ответ агента с кнопками «изменить/отменить» пропал бы из виду
-  const lastItem = thread.items[thread.items.length - 1];
-  const awaitingAgent = lastItem?.type === 'wait' || (lastItem?.type === 'sent' && lastItem.state !== 'fail');
-  const showResolve = actionable && thread.id !== undefined && !awaitingAgent;
+  // и ответ агента с кнопками «изменить/отменить» пропал бы из виду. Правило живёт в talk.ts
+  const showResolve = actionable && thread.canResolve;
   // Сообщение в очереди: номер уже есть, а агент его ещё не напечатал — текст и судьба ещё за человеком.
   // В очереди может стоять не только последнее сообщение треда, поэтому кнопки не зависят от slice.isLast
   const pendingMessage =
     !view && !thread.resolved && item.type === 'sent' && item.state === 'late' ? item.id : undefined;
-  // Публикация итога в PR/MR: у треда должна быть строка в диффе, и разбор — по PR/MR
+  // Публикация итога в PR/MR и создание issue из черновика фидбека: правила треда — в talk.ts
   const onToReview = actions.onToReview;
-  // У импортированного треда строка может быть устаревшей или отсутствовать: публиковать ответ всё равно есть куда
-  const showToReview =
-    actionable &&
-    thread.canReply &&
-    (thread.external !== undefined || (thread.start !== null && thread.file >= 0)) &&
-    onToReview !== undefined;
-  // Тред фидбека строк в диффе не имеет: кнопка смотрит на его вид, а не на якорь
+  const showToReview = actionable && thread.canToReview && onToReview !== undefined;
   const onToIssue = actions.onToIssue;
-  const showToIssue = actionable && thread.canReply && thread.kind === 'feedback' && onToIssue !== undefined;
+  const showToIssue = actionable && thread.canToIssue && onToIssue !== undefined;
 
   return (
     <>
@@ -451,8 +443,6 @@ export function ExternalThreadCard({thread, view, actions}: {thread: Thread; vie
   }
   const slices = buildThreadSlices(thread);
   const actionable = !view && !thread.resolved;
-  const lastItem = thread.items[thread.items.length - 1];
-  const awaitingAgent = lastItem?.type === 'wait' || (lastItem?.type === 'sent' && lastItem.state !== 'fail');
   return (
     <div
       data-sent-file={thread.key}
@@ -507,7 +497,7 @@ export function ExternalThreadCard({thread, view, actions}: {thread: Thread; vie
               ↩ ответить
             </button>
           )}
-          {actions.onToReview !== undefined && thread.canReply && (
+          {actions.onToReview !== undefined && thread.canToReview && (
             <button
               type="button"
               class={THREAD_BTN_CLS}
@@ -518,7 +508,7 @@ export function ExternalThreadCard({thread, view, actions}: {thread: Thread; vie
               В PR/MR
             </button>
           )}
-          {thread.id !== undefined && !awaitingAgent && (
+          {thread.canResolve && (
             <button
               type="button"
               class={THREAD_BTN_CLS}

@@ -11,5 +11,12 @@ declare module 'node:assert/strict' {
 }
 
 declare module 'node:test' {
-  export function test(name: string, fn: () => void | Promise<void>): void;
+  export interface MockTimers {
+    enable(options?: {apis?: string[]}): void;
+    tick(ms: number): void;
+  }
+  export interface TestContext {
+    mock: {timers: MockTimers};
+  }
+  export function test(name: string, fn: (t: TestContext) => void | Promise<void>): void;
 }

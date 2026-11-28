@@ -8,8 +8,8 @@ import {
   type ReferenceElement,
   shift,
 } from '@floating-ui/dom';
-import type {RefObject} from 'preact';
-import {useLayoutEffect, useRef, useState} from 'preact/hooks';
+import type {Ref, RefObject} from 'preact';
+import {useImperativeHandle, useLayoutEffect, useRef, useState} from 'preact/hooks';
 import {readAsDataUrl} from '../browser.ts';
 import {fileCardIndex, lineNum, rowCodeText} from '../diffDom.ts';
 import {fragmentOf, type SelectedSpan, type TalkApi} from '../talk.ts';
@@ -256,7 +256,16 @@ const dataUrlBytes = (url: string): number => {
 // Clipboard API нет в небезопасном контексте и старых браузерах — тогда остаётся событие paste от Ctrl+V
 const clipboardApi = (): Clipboard | undefined => (navigator as unknown as {clipboard?: Clipboard}).clipboard;
 
+// Императивный хэндл открытой формы: странице нужны черновик и возврат формы в кадр без чтения её DOM
+export interface AskPopoverHandle {
+  // В поле есть черновик: набранный текст или уже прикреплённые картинки
+  hasDraft(): boolean;
+  // Вернуть открытую форму в кадр и поставить курсор в поле
+  bringIntoView(): void;
+}
+
 export interface AskPopoverProps {
+  ref?: Ref<AskPopoverHandle>;
   buttonVisible: boolean;
   askOpen: boolean;
   title: string;
@@ -278,6 +287,7 @@ export interface AskPopoverProps {
 }
 
 export function AskPopover({
+  ref,
   buttonVisible,
   askOpen,
   title,
@@ -304,6 +314,20 @@ export function AskPopover({
 
   useFloatingPosition(buttonVisible && !askOpen, reference, btnRef, 'bottom-start');
   useFloatingPosition(askOpen, reference, askRef, 'bottom-start');
+
+  // Поле живёт в разметке формы, а страница спрашивает о черновике и возвращает форму в кадр через этот хэндл
+  useImperativeHandle(
+    // Хэндл нужен только странице: без ref форма работает как обычная
+    ref as Ref<AskPopoverHandle>,
+    () => ({
+      hasDraft: () => Boolean(taRef.current?.value.trim() || pendingRef.current.length),
+      bringIntoView: () => {
+        askRef.current?.scrollIntoView({block: 'center'});
+        taRef.current?.focus({preventScroll: true});
+      },
+    }),
+    [],
+  );
 
   useLayoutEffect(() => {
     if (!askOpen || !taRef.current) return;

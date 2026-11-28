@@ -49,6 +49,18 @@ export interface SelectedSpan extends Selection {
   file: number;
 }
 
+// Выделение для ответа в существующем треде: код автора треда не шлётся — его контекст и так в треде
+export interface ReplySelection extends SelectedSpan {
+  // Корень локального треда; undefined — ответ создаёт его сам
+  thread?: number;
+  // Первое локальное сообщение в импортированном треде PR/MR
+  external_id?: string;
+  // Слово агента вместо кода: у треда агента свой контекст
+  context?: string;
+  // Своих строк диффа у ответа нет: подсвечивается только новое сообщение
+  rows: [];
+}
+
 export interface SendInput {
   path: string | null;
   side?: Side | null;
@@ -85,6 +97,26 @@ export interface SendResult {
   rootKey: number;
   client_id: string;
   payload: MessagePayload;
+}
+
+// Ответ сервера на отправленное сообщение: выданный номер и успел ли агент его получить
+export interface SentResult {
+  id: number;
+  delivered: boolean;
+}
+
+// Что сдвинула отметка доставки: треды, где late стало ok, и сама просьба о разборе заново
+export interface Delivered {
+  threads: number[];
+  reask: boolean;
+}
+
+// Повторный анализ: состояние просьбы о разборе заново — от отправки до новой аннотации
+export interface ReaskState {
+  state: ReplyState;
+  analyzed: string | undefined;
+  id?: number;
+  err?: string;
 }
 
 export type ThreadItem =
@@ -132,6 +164,13 @@ export interface Thread {
   lost: boolean;
   line: number | null | undefined;
   canReply: boolean;
+  // Пока ход у агента — «думает…» или сообщение в очереди, — тред не решают: последнее слово не за человеком
+  awaitingAgent: boolean;
+  canResolve: boolean;
+  // Публикация итога в PR/MR: у треда есть строка в диффе или внешняя ветка
+  canToReview: boolean;
+  // Создание issue из черновика фидбека
+  canToIssue: boolean;
   resolved: boolean;
   text: string;
   replies: number;
@@ -151,12 +190,14 @@ export interface TalkInitial {
   files?: AnalysisFile[];
   delivered?: number;
   discussions?: ServerDiscussion[];
+  // Отпечаток разобранного дерева: смена гасит ожидание повторного анализа
+  analyzed?: string;
 }
 
 export interface TalkApi {
   select(src: SelectInput): SelectedSpan;
   send(message: SendInput): SendResult;
-  sent(key: number, res: {id: number; delivered: boolean}): number | null;
+  sent(key: number, res: SentResult): number | null;
   fail(key: number, err: string): number | null;
   // Отмена и правка сообщения, которое агент ещё не получил: полученное меняет уже агент в чате
   cancel(message: number): number | null;
@@ -165,13 +206,21 @@ export interface TalkApi {
   pendingText(message: number): string | null;
   // Вложения сообщения в очереди — в правке они только показываются, правка текста их не трогает
   pendingImages(message: number): MessageImage[] | null;
-  deliver(delivered: number): number[];
+  deliver(delivered: number): Delivered;
   setStatus(
     key: number,
     status: DiscussionStatus,
   ): {id: number | string; status: DiscussionStatus; was: DiscussionStatus} | null;
   place(data: TalkInitial): number[];
   thread(key: number): Thread | null;
+  // Выделение для ответа в тред: корень выбирается между локальным, внешним и id самого треда
+  replySelection(key: number): ReplySelection | null;
+  // Текущая просьба о повторном анализе, null — её нет или она уже отработала
+  reask(): ReaskState | null;
+  reanalyzeStart(analyzed: string | undefined): ReaskState;
+  // Сервер принял просьбу: страница очищает неотправленные черновики, а доставка двигает late → ok
+  reanalyzeSent(res: SentResult): ReaskState | null;
+  reanalyzeFail(err: string): ReaskState | null;
   // Тред группы аннотации по номеру группы в D.ann.groups
   group(index: number): Thread | null;
   fileThreads(file: number): Thread[];
@@ -256,6 +305,13 @@ export const selectionOf = (src: Partial<Selection>): Selection => ({
 const WAITING: ReplyState[] = ['sending', 'late', 'ok'];
 const orNull = <T>(value: T | null | undefined): T | null => (value === undefined ? null : value);
 
+// Сообщения аннотации на странице: повторный анализ пишет её заново, и новые #N гасят ожидание даже без смены снимка
+const ANNOTATION_ORIGINS = new Set(['annotation', 'annotation_summary', 'annotation_group']);
+const annotationIds = (data: TalkInitial): number[] =>
+  (data.discussions ?? []).flatMap(disc =>
+    disc.author === 'agent' && typeof disc.id === 'number' && ANNOTATION_ORIGINS.has(disc.origin) ? [disc.id] : [],
+  );
+
 export function createTalk(initial?: TalkInitial): TalkApi {
   let files: AnalysisFile[] = [];
   let discs: InternalDiscussion[] = [];
@@ -264,6 +320,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   // Непрочитанные #id в порядке прихода
   let unreadIds: number[] = [];
   let nextKey = 1;
+  let reaskState: ReaskState | null = null;
 
   const fileOfSelection = (sel: {path: string | null; side?: Side | null}) =>
     files.findIndex(f => pathOf(f, sel.side) === sel.path);
@@ -348,6 +405,17 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     const last = items[items.length - 1];
     const spoken = items.filter((item): item is Exclude<ThreadItem, {type: 'wait'}> => item.type !== 'wait');
     const lastSpoken = spoken[spoken.length - 1];
+    const file = fileFor(disc);
+    // Продолжать разговор не на что, пока агент не ответил; на слово агента без сообщений человека ответить
+    // можно сразу, а в импортированном треде можно начать локальное обсуждение и без сообщений
+    const canReply =
+      disc.status !== 'resolved' &&
+      (disc.external !== undefined
+        ? items.length === 0 || last.type === 'agent'
+        : items.length > 0 && last.type === 'agent');
+    // Пока ход у агента — «думает…» или сообщение в очереди, — решать нечего: решённый тред свернулся бы,
+    // и ответ агента с кнопками «изменить/отменить» пропал бы из виду
+    const awaitingAgent = last?.type === 'wait' || (last?.type === 'sent' && last.state !== 'fail');
     return {
       key: disc.key,
       id: disc.id,
@@ -357,17 +425,18 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       localId: disc.localId,
       kind: disc.kind,
       group: disc.group,
-      file: fileFor(disc),
+      file,
       ...selectionOf(disc),
       lost: disc.lost,
       line: disc.end,
-      // Продолжать разговор не на что, пока агент не ответил; на слово агента без сообщений человека ответить
-      // можно сразу, а в импортированном треде можно начать локальное обсуждение и без сообщений
-      canReply:
-        disc.status !== 'resolved' &&
-        (disc.external !== undefined
-          ? items.length === 0 || last.type === 'agent'
-          : items.length > 0 && last.type === 'agent'),
+      canReply,
+      awaitingAgent,
+      // Решение — только у треда, который сервер уже знает: у нового ещё нет id для статуса
+      canResolve: disc.id !== undefined && disc.status !== 'resolved' && !awaitingAgent,
+      // Публикация итога в PR/MR: у треда есть строка в диффе или внешняя ветка карточки
+      canToReview: canReply && (disc.external !== undefined || (disc.start !== null && file >= 0)),
+      // Тред фидбека строк в диффе не имеет: кнопка смотрит на его вид, а не на якорь
+      canToIssue: canReply && disc.kind === 'feedback',
       resolved: disc.status === 'resolved',
       text: spoken.length ? spoken[0].text : '',
       replies: Math.max(spoken.length - 1, 0),
@@ -389,6 +458,28 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     const file = src.file !== undefined ? src.file : fileOfSelection({path: src.path ?? null, side: src.side});
     const path = src.path !== undefined ? src.path : pathOf(files[file], src.side);
     return {file, ...selectionOf({...src, path})};
+  }
+
+  // Ответ в существующий тред: своего фрагмента у ответа нет — он берёт выделение корня, а код автора треда
+  // не шлётся, потому что контекст уже в треде
+  function replySelection(key: number): ReplySelection | null {
+    const t = thread(key);
+    if (!t) return null;
+    const picked: ReplySelection = {
+      ...select(t),
+      start_col: undefined,
+      end_col: undefined,
+      fragment: undefined,
+      // В импортированном треде без локальной переписки ответ создаёт её корень с привязкой к внешнему id
+      thread: t.localId ?? (t.external ? undefined : (t.id as number | undefined)),
+      ...(t.external && t.localId === undefined ? {external_id: t.external.id} : {}),
+      rows: [],
+    };
+    if (t.author === 'agent') {
+      picked.code = undefined;
+      picked.context = t.text;
+    }
+    return picked;
   }
 
   function send(message: SendInput): SendResult {
@@ -449,7 +540,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     return {key, rootKey: disc.key, client_id, payload};
   }
 
-  function sent(key: number, res: {id: number; delivered: boolean}): number | null {
+  function sent(key: number, res: SentResult): number | null {
     const found = humanEntryByKey(key);
     if (!found) return null;
     found.entry.id = res.id;
@@ -490,8 +581,9 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   const pendingText = (message: number) => pendingOf(message)?.entry.text ?? null;
   const pendingImages = (message: number) => pendingOf(message)?.entry.images ?? null;
 
-  function deliver(delivered: number): number[] {
+  function deliver(delivered: number): Delivered {
     const changed: number[] = [];
+    let reaskChanged = false;
     for (const disc of discs) {
       for (const entry of disc.entries) {
         if (entry.author === 'human' && entry.state === 'late' && entry.id !== undefined && entry.id <= delivered) {
@@ -500,7 +592,12 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         }
       }
     }
-    return changed;
+    // Повторный анализ ждёт доставки так же, как сообщение: сдвиг delivered переводит его late → ok
+    if (reaskState?.state === 'late' && reaskState.id !== undefined && reaskState.id <= delivered) {
+      reaskState = {...reaskState, state: 'ok'};
+      reaskChanged = true;
+    }
+    return {threads: changed, reask: reaskChanged};
   }
 
   // Статус треда: меняется здесь сразу, а страница шлёт серверу {id, status} из ответа.
@@ -665,8 +762,15 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     // Очистка страницы повторным анализом уносит и непрочитанные сообщения: отметки исчезнувших #N не копятся,
     // и markRead по ним уже не срабатывает
     unreadIds = unreadIds.filter(id => messageAt(id) !== null);
-    const changed = deliver(data.delivered || 0);
-    return [...changed, ...statusChanged.filter(key => !changed.includes(key))];
+    // Повторный анализ отработал, если сменился снимок дерева или пришла новая аннотация: её новые #N больше номера
+    // просьбы, и запрос уже не висит
+    if (reaskState) {
+      const requestId = reaskState.id;
+      if (reaskState.analyzed !== data.analyzed) reaskState = null;
+      else if (requestId !== undefined && annotationIds(data).some(id => id > requestId)) reaskState = null;
+    }
+    const delivered = deliver(data.delivered || 0);
+    return [...delivered.threads, ...statusChanged.filter(key => !delivered.threads.includes(key))];
   }
 
   // Страница рисует треды с ответами и состоянием, а не внутренние записи
@@ -695,6 +799,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     return found ? {thread: found.thread, index: found.index} : null;
   };
   const hasLate = () =>
+    reaskState?.state === 'late' ||
     discs.some(disc => disc.entries.some(entry => entry.author === 'human' && entry.state === 'late'));
 
   // Непрочитанное в порядке прихода; ушедшее/удалённое сообщение сюда не попадает
@@ -718,6 +823,25 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     }
     discs = discs.filter(disc => disc.entries.length > 0);
     unreadIds = unreadIds.filter(id => messageAt(id) !== null);
+  };
+
+  // Просьба о разборе заново: свой конечный автомат отправки, отдельный от сообщений человека
+  const reask = () => reaskState;
+  const reanalyzeStart = (analyzed: string | undefined): ReaskState => {
+    reaskState = {state: 'sending', analyzed};
+    return reaskState;
+  };
+  const reanalyzeSent = (res: SentResult): ReaskState | null => {
+    if (!reaskState) return null;
+    // Сервер уже очистил журнал: неотправленные черновики страницы убираем здесь, иначе они переживут очистку
+    clearDrafts();
+    reaskState = {...reaskState, id: res.id, state: res.delivered ? 'ok' : 'late'};
+    return reaskState;
+  };
+  const reanalyzeFail = (err: string): ReaskState | null => {
+    if (!reaskState) return null;
+    reaskState = {...reaskState, state: 'fail', err};
+    return reaskState;
   };
 
   // Шапка файла и потерявшие строку — раньше остальных, остальные — по номеру строки; равные номера — как пришли
@@ -816,6 +940,11 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     setStatus,
     place,
     thread,
+    replySelection,
+    reask,
+    reanalyzeStart,
+    reanalyzeSent,
+    reanalyzeFail,
     group,
     fileThreads,
     outOfDiff,

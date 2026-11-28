@@ -27,10 +27,17 @@ import {
 } from '../format.ts';
 import {MD_CODE_PENDING} from '../markup.ts';
 import {markup} from '../markupInstance.ts';
-import {createTalk, type TalkApi, type Thread, type UnreadMessage} from '../talk.ts';
+import {createSession, type SessionApi} from '../session.ts';
+import type {Thread, UnreadMessage} from '../talk.ts';
 import * as fileToc from '../toc.ts';
-import type {CategoryKey, DiscussionKind, DiscussionStatus, MessageImage, PageData, Side} from '../types.ts';
-import {AskPopover, type PickedSelection, pickSelection, selectionReference} from './AskPopover.tsx';
+import type {CategoryKey, MessageImage, PageData, Side} from '../types.ts';
+import {
+  AskPopover,
+  type AskPopoverHandle,
+  type PickedSelection,
+  pickSelection,
+  selectionReference,
+} from './AskPopover.tsx';
 import type {DiffHandle} from './DiffIsland.tsx';
 import {FileCard, SCROLL_MT} from './FileCard.tsx';
 import {ImageLightbox} from './ImageLightbox.tsx';
@@ -38,15 +45,12 @@ import {CODE_CLS, Markdown} from './Markdown.tsx';
 import {Panel} from './Panel.tsx';
 import {type ThreadActions, ThreadBox} from './ThreadView.tsx';
 import {Toast, type ToastItem} from './Toast.tsx';
-import {type ReaskState, setBarHeight, Toolbar} from './Toolbar.tsx';
+import {setBarHeight, Toolbar} from './Toolbar.tsx';
 
-const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
-// Текст сообщения, которое кнопка «В PR/MR» постит в тред; тот же текст агент опознаёт по SKILL.md
-const TO_REVIEW_TEXT = 'Отправь итог этого треда комментарием в PR/MR.';
-// Текст сообщения, которое кнопка «Создать issue» в треде просит агента выпустить черновик фидбека; тот же текст в SKILL.md
-const TO_ISSUE_TEXT = 'Создай issue из этого черновика фидбека.';
-// Сколько живёт тост непрочитанного сообщения агента
 const UNREAD_TOAST_MS = 8000;
+
+// Отправка и фиксированные просьбы не несут выделения строк: прежнее выделение страницы здесь только мешает
+const clearSelection = () => window.getSelection()?.removeAllRanges();
 
 // Якорь позиции чтения для синхронного удержания экрана при rebuild
 interface ScrollAnchor {
@@ -97,34 +101,6 @@ function atTopInFrame(id: number): boolean {
   return startInFrame(el.getBoundingClientRect().top);
 }
 
-// Сообщения аннотации на странице: повторный анализ пишет её заново, и новые #N гасят спиннер даже без смены снимка
-const ANNOTATION_ORIGINS = new Set(['annotation', 'annotation_summary', 'annotation_group']);
-
-function annotationMessageIds(data: PageData): number[] {
-  return (data.discussions ?? []).flatMap(disc =>
-    disc.author === 'agent' && typeof disc.id === 'number' && ANNOTATION_ORIGINS.has(disc.origin) ? [disc.id] : [],
-  );
-}
-
-// Выделение для сообщения в существующем треде: код автора треда не шлётся — его контекст и так в треде,
-// а своего фрагмента у ответа нет: он берёт выделение корня
-function threadPicked(talk: TalkApi, t: Thread): PickedSelection {
-  const picked: PickedSelection = {
-    ...talk.select(t),
-    start_col: undefined,
-    end_col: undefined,
-    fragment: undefined,
-    // В импортированном треде без локальной переписки ответ создаёт её корень с привязкой к внешнему id
-    thread: t.localId ?? (t.external ? undefined : (t.id as number | undefined)),
-    ...(t.external && t.localId === undefined ? {external_id: t.external.id} : {}),
-    rows: [],
-  };
-  if (t.author === 'agent') {
-    picked.code = undefined;
-    picked.context = t.text;
-  }
-  return picked;
-}
 const wide = () => matchMedia('(min-width: 1280px)').matches;
 const BOX_CLS = 'bg-base-200 border border-base-content/15 rounded-md px-3 py-2 my-3';
 const SECTION_H2 = 'text-[19px] font-bold mt-8 mb-1 pt-2 border-t border-base-content/15';
@@ -215,9 +191,6 @@ export function App({initialData, categories}: AppProps) {
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
   const [curPath, setCurPath] = useState<string | null>(null);
   const [lastOpened, setLastOpened] = useState<number | null>(null);
-  const [reask, setReask] = useState<ReaskState | null>(null);
-  const [refreshingThreads, setRefreshingThreads] = useState(false);
-  const [agentOff, setAgentOff] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [unreadToasts, setUnreadToasts] = useState<UnreadMessage[]>([]);
   const [ask, setAsk] = useState<AskState>(EMPTY_ASK);
@@ -227,9 +200,7 @@ export function App({initialData, categories}: AppProps) {
   const initialOpen = useMemo(() => computeInitialOpen(initialData, categories), [initialData, categories]);
   const [openByKey, setOpenByKey] = useState<Map<string, boolean>>(() => initialOpen);
   const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
-
-  const talkRef = useRef<TalkApi>(createTalk(initialData));
-  const talk = talkRef.current;
+  const askPopoverRef = useRef<AskPopoverHandle>(null);
 
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -237,20 +208,12 @@ export function App({initialData, categories}: AppProps) {
   openByKeyRef.current = openByKey;
   const askRef = useRef(ask);
   askRef.current = ask;
-  const agentOffRef = useRef(agentOff);
-  agentOffRef.current = agentOff;
-  const reaskRef = useRef(reask);
-  reaskRef.current = reask;
   const panelOpenRef = useRef(panelOpen);
   panelOpenRef.current = panelOpen;
   const layoutRef = useRef<HTMLDivElement>(null);
   // Идёт перетаскивание разделителя колонок: mouseup под ним не открывает кнопку «агенту»
   const splitDragRef = useRef(false);
 
-  const pendingDataRef = useRef<PageData | null>(null);
-  const versionRef = useRef(initialData.version);
-  const tabIdRef = useRef(Math.random().toString(36).slice(2));
-  const heartbeatTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const unreadTimersRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
   // Номера сообщений агента, о которых страница уже сказала тостом: повторно о них не сообщает
@@ -264,6 +227,31 @@ export function App({initialData, categories}: AppProps) {
     clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToastMsg(null), 3000);
   }, []);
+
+  // Синхронизация со страницей живёт в session.ts: здесь только подписка на изменения и DOM-эффекты
+  const sessionRef = useRef<SessionApi | null>(null);
+  if (sessionRef.current === null) {
+    sessionRef.current = createSession({
+      initialData,
+      post: postJson,
+      isAskOpen: () => askRef.current.open,
+      onBeforeRebuild: next => {
+        scrollAnchorRef.current = captureScrollAnchor();
+        // Новые данные — новая разметка: прежний поповер и его кнопка к ней не относятся
+        setAsk(EMPTY_ASK);
+        setOpenByKey(prev => mergeOpenState(prev, next, categories));
+      },
+      onChange: () => {
+        const next = sessionRef.current?.data ?? initialData;
+        dataRef.current = next;
+        setData(next);
+        setTalkTick(n => n + 1);
+      },
+      onToast: showToast,
+    });
+  }
+  const session = sessionRef.current;
+  const talk = session.talk;
 
   const showImage = useCallback((url: string) => setLightbox(url), []);
 
@@ -352,61 +340,11 @@ export function App({initialData, categories}: AppProps) {
     [setFileOpen],
   );
 
-  const rebuildRef = useRef<(nextData: PageData) => void>(() => {});
-
   const closeAsk = useCallback(() => {
     setAsk(EMPTY_ASK);
-    if (pendingDataRef.current) {
-      const pending = pendingDataRef.current;
-      pendingDataRef.current = null;
-      setTimeout(() => rebuildRef.current(pending), 0);
-    }
-  }, []);
-
-  const rebuild = useCallback(
-    (nextData: PageData) => {
-      if (askRef.current.open) {
-        pendingDataRef.current = nextData;
-        return;
-      }
-      pendingDataRef.current = null;
-      setAsk(EMPTY_ASK);
-      scrollAnchorRef.current = captureScrollAnchor();
-
-      const curData = dataRef.current;
-      // Файл, который у страницы уже есть, сервер присылает одним ключом: прежний объект хранит и раскрытые строки.
-      // Если обновился только fresh без смены patch — тоже переносим раскрытый контекст view
-      const knownByKey = new Map(curData.files.map(f => [f.key, f]));
-      const knownByPath = new Map(curData.files.map(f => [fileToc.filePath(f), f]));
-      nextData.files = nextData.files.map(f => {
-        const sameKey = f.key ? knownByKey.get(f.key) : undefined;
-        if (sameKey) return sameKey;
-        const samePath = knownByPath.get(fileToc.filePath(f));
-        if (samePath?.view && samePath.patch === f.patch) return {...f, view: samePath.view};
-        return f;
-      });
-
-      const nextOpen = mergeOpenState(openByKeyRef.current, nextData, categories);
-
-      talk.place(nextData);
-      dataRef.current = nextData;
-      (window as WindowWithContract).D = nextData;
-      setData(nextData);
-      setOpenByKey(nextOpen);
-      setReask(cur => {
-        if (!cur) return cur;
-        if (cur.analyzed !== nextData.analyzed) return null;
-        // Повторный анализ пишет аннотацию заново: её новые #N приходят и без смены снимка рабочего дерева
-        const requestId = cur.id;
-        if (requestId !== undefined && annotationMessageIds(nextData).some(id => id > requestId)) return null;
-        return cur;
-      });
-      bumpTalk();
-    },
-    [talk, bumpTalk, categories],
-  );
-
-  rebuildRef.current = rebuild;
+    // Данные, ждавшие открытой формы, применяются после перерисовки: isAskOpen уже видит её закрытой
+    setTimeout(() => session.flushPending(), 0);
+  }, [session]);
 
   // Синхронное удержание позиции чтения после rebuild и всех дочерних useLayoutEffect (DiffIsland), до paint
   useLayoutEffect(() => {
@@ -427,8 +365,8 @@ export function App({initialData, categories}: AppProps) {
   useEffect(() => {
     const win = window as WindowWithContract;
     win.D = data;
-    win.rebuild = (next: PageData) => rebuildRef.current(next);
-  }, [data]);
+    win.rebuild = (next: PageData) => session.applyData(next);
+  }, [data, session]);
 
   // Фоновая подсветка блоков кода в отрендеренном Markdown
   useEffect(() => {
@@ -713,127 +651,37 @@ export function App({initialData, categories}: AppProps) {
     };
   }, []);
 
-  const scheduleHeartbeat = useCallback(
-    (delayMs?: number) => {
-      clearTimeout(heartbeatTimerRef.current);
-      if (delayMs !== undefined) {
-        heartbeatTimerRef.current = setTimeout(() => void runHeartbeat(), delayMs);
-        return;
-      }
-      void runHeartbeat();
-
-      async function runHeartbeat() {
-        clearTimeout(heartbeatTimerRef.current);
-        let nextAgentOff: string | null = null;
-        try {
-          const st = await postJson('alive', {tab: tabIdRef.current});
-          nextAgentOff = st.listening ? null : AGENT_OFF;
-          setAgentOff(nextAgentOff);
-          if (talk.deliver(st.delivered).length) bumpTalk();
-          const curRe = reaskRef.current;
-          if (curRe && curRe.state === 'late' && curRe.id !== undefined && curRe.id <= st.delivered) {
-            setReask({...curRe, state: 'ok'});
-          }
-        } catch {
-          nextAgentOff = 'Сервер страницы не отвечает: комментарии не дойдут';
-          setAgentOff(nextAgentOff);
-        }
-        const curRe = reaskRef.current;
-        const queued = talk.hasLate() || (curRe && curRe.state === 'late');
-        heartbeatTimerRef.current = setTimeout(runHeartbeat, nextAgentOff || queued ? 5000 : 60000);
-      }
-    },
-    [talk, bumpTalk],
-  );
-
-  // Живой режим: heartbeat + long-poll /events
+  // Живой режим: heartbeat и long-poll /events живут в session; здесь только события страницы
   useEffect(() => {
     if (view) return;
-    let disposed = false;
-    scheduleHeartbeat();
-
-    async function listenLoop() {
-      while (!disposed) {
-        try {
-          const ev = await postJson('events', {
-            version: versionRef.current,
-            keys: dataRef.current.files.map(f => f.key),
-          });
-          if (disposed) return;
-          if (ev.data) {
-            versionRef.current = ev.data.version;
-            rebuildRef.current(ev.data);
-          }
-        } catch {
-          if (disposed) return;
-          await new Promise(resolve => setTimeout(resolve, 5000));
-        }
-      }
-    }
-    void listenLoop();
-
-    const onPageHide = () => {
-      postJson('bye', {tab: tabIdRef.current}, {keepalive: true}).catch(() => {});
-    };
+    session.start();
+    const onPageHide = () => session.bye();
     const onPageShow = (e: PageTransitionEvent) => {
-      if (e.persisted) scheduleHeartbeat();
+      if (e.persisted) session.resume();
     };
     addEventListener('pagehide', onPageHide);
     addEventListener('pageshow', onPageShow);
-
     return () => {
-      disposed = true;
-      clearTimeout(heartbeatTimerRef.current);
+      session.dispose();
       removeEventListener('pagehide', onPageHide);
       removeEventListener('pageshow', onPageShow);
     };
-  }, [view, talk, bumpTalk, scheduleHeartbeat]);
-
-  const changeStatus = useCallback(
-    async (key: number, status: DiscussionStatus) => {
-      const res = talk.setStatus(key, status);
-      if (!res) return;
-      bumpTalk();
-      try {
-        await postJson('resolve', {id: res.id, status});
-      } catch (err) {
-        talk.setStatus(key, res.was || 'open');
-        bumpTalk();
-        showToast(`Статус не сохранён: ${(err as Error).message}`);
-      }
-    },
-    [talk, bumpTalk, showToast],
-  );
-
-  // Поле открытой формы живёт в разметке поповера: спрашиваем его в одном месте
-  const askInput = () => document.querySelector<HTMLTextAreaElement>('#ask [data-ask-input]');
-  // Черновик — и набранный текст, и уже прикреплённые картинки: его форма не закрывается при переходе к другому треду
-  const askHasDraft = () =>
-    Boolean(askInput()?.value.trim() || document.querySelector('#ask [data-ask-image="pending"]'));
-
-  // Непустую открытую форму — черновик, который человек не должен потерять: возвращаем её в кадр
-  const bringAskIntoView = useCallback(() => {
-    const askEl = document.getElementById('ask');
-    if (!askEl) return;
-    askEl.scrollIntoView({block: 'center'});
-    askInput()?.focus({preventScroll: true});
-  }, []);
+  }, [view, session]);
 
   const handleReply = useCallback(
     (threadKey: number, anchorEl: HTMLElement) => {
-      if (agentOffRef.current) {
-        showToast(agentOffRef.current);
+      if (session.agentOff) {
+        showToast(session.agentOff);
         return;
       }
-      const t = talk.thread(threadKey);
-      if (!t) return;
       // Повторный «ответить» в другом месте: пустую форму закрываем и открываем новую у своего треда,
       // а набранный черновик не трогаем — возвращаем его форму в кадр
-      if (askRef.current.open && askHasDraft()) {
-        bringAskIntoView();
+      if (askRef.current.open && askPopoverRef.current?.hasDraft()) {
+        askPopoverRef.current?.bringIntoView();
         return;
       }
-      const picked = threadPicked(talk, t);
+      const picked = talk.replySelection(threadKey);
+      if (!picked) return;
       setAsk({
         buttonVisible: false,
         open: true,
@@ -844,77 +692,7 @@ export function App({initialData, categories}: AppProps) {
         edit: null,
       });
     },
-    [talk, showToast, bringAskIntoView],
-  );
-
-  // Отправка сообщения: локальная запись, POST серверу и отметка доставки — общая у вопроса и фидбека
-  const postMessage = useCallback(
-    async (
-      picked: PickedSelection,
-      text: string,
-      kind?: DiscussionKind,
-      images: MessageImage[] = [],
-      direct?: boolean,
-    ) => {
-      const {key, rootKey, payload} = talk.send({
-        ...picked,
-        text,
-        ...(kind ? {kind} : {}),
-        ...(direct ? {direct: true as const} : {}),
-        ...(images.length ? {images} : {}),
-      });
-      bumpTalk();
-      window.getSelection()?.removeAllRanges();
-      try {
-        const res = await postJson('message', {...payload, snapshot: dataRef.current.head});
-        talk.sent(key, res);
-        bumpTalk();
-        if (!res.delivered) scheduleHeartbeat(5000);
-        return {rootKey, res};
-      } catch (err) {
-        talk.fail(key, (err as Error).message);
-        bumpTalk();
-        throw err;
-      }
-    },
-    [talk, bumpTalk, scheduleHeartbeat],
-  );
-
-  const sendMessage = useCallback(
-    async (picked: PickedSelection, text: string, images: MessageImage[]) => {
-      if ((!text && !images.length) || agentOffRef.current) return;
-      try {
-        await postMessage(picked, text, undefined, images);
-      } catch (err) {
-        showToast(`Комментарий не отправлен: ${(err as Error).message}`);
-      }
-    },
-    [postMessage, showToast],
-  );
-
-  // Правка и отмена — только у сообщения, которое агент ещё не получил: сервер откажет, если уже получил
-  const editSent = useCallback(
-    async (message: number, text: string) => {
-      try {
-        await postJson('edit', {id: message, text});
-        if (talk.edit(message, text) !== null) bumpTalk();
-      } catch (err) {
-        showToast(`Сообщение не изменено: ${(err as Error).message}`);
-      }
-    },
-    [talk, bumpTalk, showToast],
-  );
-
-  const cancelSent = useCallback(
-    async (message: number) => {
-      try {
-        await postJson('cancel', {id: message});
-        if (talk.cancel(message) !== null) bumpTalk();
-      } catch (err) {
-        showToast(`Сообщение не отменено: ${(err as Error).message}`);
-      }
-    },
-    [talk, bumpTalk, showToast],
+    [talk, session, showToast],
   );
 
   // «✎ изменить» у сообщения в очереди: тот же поповер, но текст сохраняется правкой, а не новым сообщением
@@ -959,139 +737,58 @@ export function App({initialData, categories}: AppProps) {
     setLastOpened(key);
   }, []);
 
-  // Черновик фидбека уходит и без слушающего агента: сообщение ждёт в очереди, а человек получает ссылку
-  // на форму — претензию можно оставить, даже когда агент уже не слушает. direct — сразу в issue, без черновика
-  const sendFeedback = useCallback(
-    async (text: string, images: MessageImage[], direct?: boolean) => {
-      const picked: PickedSelection = {...talk.select({path: null}), rows: []};
-      try {
-        const {rootKey, res} = await postMessage(picked, text, 'feedback', images, direct);
-        noteGeneralThread(rootKey);
-        if (!res.delivered) showToast(`Агент не слушает — ${dataRef.current.feedback ?? AGENT_OFF}`);
-      } catch (err) {
-        showToast(`Фидбек не отправлен: ${(err as Error).message}`);
-      }
-    },
-    [talk, postMessage, noteGeneralThread, showToast],
-  );
-
   const handleSend = useCallback(
     async (text: string, opts?: {direct?: boolean; images?: MessageImage[]}) => {
       const cur = askRef.current;
       const images = opts?.images ?? [];
       if (!text && !images.length) return;
+      clearSelection();
       // Правку сохраняем и без слушающего агента: сообщение всё равно ждёт в очереди
       if (cur.edit) {
         const message = cur.edit.message;
         closeAsk();
-        await editSent(message, text);
+        await session.editMessage(message, text);
         return;
       }
       // Фидбек не ждёт слушающего агента: его тред и ссылка на форму нужны человеку и без агента
       if (cur.feedback) {
         closeAsk();
-        await sendFeedback(text, images, opts?.direct);
+        const rootKey = await session.sendFeedback(text, images, opts?.direct);
+        if (rootKey !== null) noteGeneralThread(rootKey);
         return;
       }
       const p = cur.picked;
-      if (!p || agentOffRef.current) return;
+      if (!p || session.agentOff) return;
       closeAsk();
-      await sendMessage(p, text, images);
+      await session.sendMessage(p, text, images);
     },
-    [sendMessage, closeAsk, editSent, sendFeedback],
-  );
-
-  // Фиксированная просьба в тред: текст распознаёт агент, а подходит ли тред — его проверка
-  const handleFixed = useCallback(
-    (threadKey: number, text: string, fits: (t: Thread) => boolean) => {
-      if (agentOffRef.current) {
-        showToast(agentOffRef.current);
-        return;
-      }
-      const t = talk.thread(threadKey);
-      if (!t || !fits(t)) return;
-      void sendMessage(threadPicked(talk, t), text, []);
-    },
-    [talk, sendMessage, showToast],
-  );
-
-  // Кнопка «В PR/MR»: в тред уходит обычное сообщение-просьба с фиксированным текстом, по нему агент
-  // опознаёт публикацию итога треда; без предпросмотра — ответ агента придёт в тот же тред
-  const handleToReview = useCallback(
-    (threadKey: number) =>
-      handleFixed(threadKey, TO_REVIEW_TEXT, t => t.external !== undefined || (t.start !== null && t.file >= 0)),
-    [handleFixed],
-  );
-
-  // Кнопка «Создать issue»: черновик — последнее сообщение агента, а выпускает его агент по фиксированному тексту
-  const handleToIssue = useCallback(
-    (threadKey: number) => handleFixed(threadKey, TO_ISSUE_TEXT, t => t.kind === 'feedback'),
-    [handleFixed],
+    [session, closeAsk, noteGeneralThread],
   );
 
   const threadActions: ThreadActions = useMemo(
     () => ({
       onReply: handleReply,
-      onResolve: key => void changeStatus(key, 'resolved'),
-      onReopen: key => void changeStatus(key, 'open'),
-      onToReview: data.review ? handleToReview : undefined,
-      onToIssue: data.feedback ? handleToIssue : undefined,
+      onResolve: key => void session.setStatus(key, 'resolved'),
+      onReopen: key => void session.setStatus(key, 'open'),
+      // Фиксированная просьба не несёт выделения строк: прежнее выделение страницы здесь только мешает
+      onToReview: data.review
+        ? (key: number) => {
+            clearSelection();
+            void session.toReview(key);
+          }
+        : undefined,
+      onToIssue: data.feedback
+        ? (key: number) => {
+            clearSelection();
+            void session.toIssue(key);
+          }
+        : undefined,
       onEditMessage: handleEditMessage,
-      onCancelMessage: message => void cancelSent(message),
+      onCancelMessage: message => void session.cancelMessage(message),
       onOpenImage: showImage,
     }),
-    [
-      handleReply,
-      changeStatus,
-      handleToReview,
-      data.review,
-      handleToIssue,
-      data.feedback,
-      handleEditMessage,
-      cancelSent,
-      showImage,
-    ],
+    [handleReply, session, data.review, data.feedback, handleEditMessage, showImage],
   );
-
-  const handleReanalyze = useCallback(async () => {
-    const curRe = reaskRef.current;
-    if (agentOffRef.current) return;
-    if (curRe && curRe.state === 'sending') {
-      showToast('Повторный анализ уже отправлен');
-      return;
-    }
-    const next: ReaskState = {state: 'sending', analyzed: dataRef.current.analyzed};
-    setReask(next);
-    try {
-      const res = await postJson('message', {kind: 'reanalyze', snapshot: dataRef.current.head});
-      // Сервер уже очистил журнал: неотправленные черновики страницы убираем здесь, иначе они переживут очистку
-      talk.clearDrafts();
-      setReask({...next, id: res.id, state: res.delivered ? 'ok' : 'late'});
-      bumpTalk();
-      if (!res.delivered) scheduleHeartbeat(5000);
-    } catch (err) {
-      setReask({...next, state: 'fail', err: (err as Error).message});
-    }
-  }, [scheduleHeartbeat, showToast, talk, bumpTalk]);
-
-  // Обновление обсуждений PR/MR идёт напрямую через сервер: gh или glab зовёт он, агент не участвует
-  const handleRefreshThreads = useCallback(async () => {
-    setRefreshingThreads(true);
-    try {
-      const res = await postJson('refresh-threads', {});
-      if (res.warning) {
-        showToast(`Обсуждения не обновлены: ${res.warning}`);
-      } else {
-        showToast(
-          `Обсуждения обновлены: всего ${res.total ?? 0}, новых ${res.added ?? 0}, решено в PR/MR ${res.resolved ?? 0}`,
-        );
-      }
-    } catch (err) {
-      showToast(`Обсуждения не обновлены: ${(err as Error).message}`);
-    } finally {
-      setRefreshingThreads(false);
-    }
-  }, [showToast]);
 
   const handleSaveHtml = useCallback(async () => {
     const cur = dataRef.current;
@@ -1261,10 +958,10 @@ export function App({initialData, categories}: AppProps) {
   // Переход к сообщению: в решённом треде сообщения свёрнуты, поэтому тред сначала раскрывается
   const openMessage = useCallback(
     (threadKey: number, index: number) => {
-      if (talk.thread(threadKey)?.resolved) void changeStatus(threadKey, 'open');
+      if (talk.thread(threadKey)?.resolved) void session.setStatus(threadKey, 'open');
       handleOpenMessage(threadKey, index);
     },
-    [talk, changeStatus, handleOpenMessage],
+    [talk, session, handleOpenMessage],
   );
 
   // Номер сообщения в строке «Агент думает над #N» ведёт к нему так же, как ссылка из панели: тред и место
@@ -1352,10 +1049,10 @@ export function App({initialData, categories}: AppProps) {
         counts={counts}
         unreadCount={unreadList.length}
         thinkingIds={thinkingIds}
-        reask={reask}
-        agentOff={agentOff}
+        reask={session.reask}
+        agentOff={session.agentOff}
         canRefreshThreads={Boolean(data.review)}
-        refreshingThreads={refreshingThreads}
+        refreshingThreads={session.refreshingThreads}
         feedback={data.feedback}
         onTogglePanel={() => {
           if (!panelOpen) setPanelTab('talk');
@@ -1363,8 +1060,8 @@ export function App({initialData, categories}: AppProps) {
         }}
         onExpandAll={() => handleExpandAll(true)}
         onCollapseAll={() => handleExpandAll(false)}
-        onReanalyze={() => void handleReanalyze()}
-        onRefreshThreads={() => void handleRefreshThreads()}
+        onReanalyze={() => void session.reanalyze()}
+        onRefreshThreads={() => void session.refreshThreads()}
         onSaveHtml={() => void handleSaveHtml()}
         onFeedback={handleFeedback}
         onOpenThinking={handleOpenThinking}
@@ -1518,12 +1215,13 @@ export function App({initialData, categories}: AppProps) {
       </div>
       {!view && (
         <AskPopover
+          ref={askPopoverRef}
           buttonVisible={ask.buttonVisible}
           askOpen={ask.open}
           title={ask.title}
           code={ask.code}
           reference={ask.reference}
-          agentOff={ask.edit || ask.feedback ? null : agentOff}
+          agentOff={ask.edit || ask.feedback ? null : session.agentOff}
           canRequestDelete={Boolean(ask.picked?.rows.length)}
           edit={ask.edit}
           feedback={ask.feedback}

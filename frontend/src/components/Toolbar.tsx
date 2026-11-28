@@ -1,15 +1,8 @@
 // Верхняя закреплённая панель управления: счётчик тредов, массовое сворачивание, повторный анализ и экспорт.
 import {Fragment} from 'preact';
 import {useEffect, useRef} from 'preact/hooks';
-import type {ReplyState} from '../types.ts';
+import type {ReaskState} from '../talk.ts';
 import {StatusEntry} from './ThreadView.tsx';
-
-export interface ReaskState {
-  state: ReplyState;
-  analyzed: string | undefined;
-  id?: number;
-  err?: string;
-}
 
 export function setBarHeight(el?: HTMLElement | null) {
   const bar = el ?? document.querySelector<HTMLElement>('[data-toolbar]');

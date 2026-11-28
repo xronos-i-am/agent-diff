@@ -9,7 +9,7 @@ import os
 import threading
 import time
 
-import ask as ask_mod
+import annotate
 import catalog
 import discussions
 import external
@@ -120,7 +120,7 @@ def should_stop(now, started, tabs, bye_at, agent, idle_limit, timings, window_c
 class ReviewSession:
     """Состояние одного разбора и все действия над ним: страница и CLI зовут их через dispatch.
 
-    Доменные ошибки — ValueError (в том числе catalog.AnnotateError) и OSError: HTTP-коды ставит адаптер.
+    Доменные ошибки — ValueError (в том числе annotate.AnnotateError) и OSError: HTTP-коды ставит адаптер.
     refresh_fn снимает рабочее дерево, open_window_fn(url) открывает окно, on_stop гасит сервер."""
 
     def __init__(
@@ -226,7 +226,7 @@ class ReviewSession:
     def message_number(self, body):
         """Положительное целое из запроса; иначе ValueError."""
         message_id = body.get("id")
-        if not isinstance(message_id, int) or isinstance(message_id, bool) or message_id < 1:
+        if not discussions.is_pos_int(message_id):
             raise ValueError("нет номера сообщения")
         return message_id
 
@@ -321,7 +321,7 @@ class ReviewSession:
 
     def annotate(self, body):
         m = catalog.read_analysis(self.path)
-        res = self.journal.apply_annotate(body.get("ops"), m["files"], m.get("head"))
+        res = self.journal.transact(lambda journal: annotate.plan(journal, body.get("ops"), m["files"], m.get("head")))
         self.notify()
         return res
 
@@ -333,8 +333,13 @@ class ReviewSession:
 
     def ask(self, body):
         m = catalog.read_analysis(self.path)
+        shown = live.load(self.path, m.get("head")) or m
         file = body.get("path")
-        place = None if file is None else ask_mod.anchor(self.path, m, file, body.get("side"), body.get("line"))
+        place = (
+            None
+            if file is None
+            else annotate.ask_anchor(shown["files"], shown["head"], file, body.get("side"), body.get("line"))
+        )
         record = self.journal.add_question(body.get("text"), place)
         self.notify()
         return {"id": record["id"], "text": record["text"]}
@@ -348,13 +353,16 @@ class ReviewSession:
     def reply(self, body):
         target_id = self.message_number(body)
         text = body.get("text")
-
-        def check_feedback(target, messages):
-            if discussions.feedback_root(target, messages):
-                problem = feedback.check(text or "")
-                if problem:
-                    raise ValueError(problem)
-
-        record = self.journal.add_reply(target_id, text, before_write=check_feedback)
+        # Ответ в треде фидбека сначала проходит проверку текста: записывать его в журнал не нужно
+        target = self.journal.message(target_id)
+        if (
+            target is not None
+            and not self.journal.is_deleted(target_id)
+            and discussions.feedback_root(target, self.journal.snapshot_messages())
+        ):
+            problem = feedback.check(text or "")
+            if problem:
+                raise ValueError(problem)
+        record = self.journal.add_reply(target_id, text)
         self.notify()
         return {"id": record["id"], "replied": target_id}

@@ -14,6 +14,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 SKILL = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff")
 sys.path.insert(0, os.path.join(SKILL, "scripts"))
+import annotate
 import catalog
 import mechanics
 import page
@@ -239,13 +240,13 @@ class Themes(unittest.TestCase):
         return [{"title": f"g{i}", "theme": t, "files": []} for i, t in enumerate(themes)]
 
     def test_adjacent_groups_of_one_theme_are_fine(self):
-        self.assertEqual(catalog._scattered_themes(self.groups("a", "a", "b", "", "")), [])
+        self.assertEqual(annotate._scattered_themes(self.groups("a", "a", "b", "", "")), [])
 
     def test_themeless_groups_are_never_scattered(self):
-        self.assertEqual(catalog._scattered_themes(self.groups("", "a", "", "")), [])
+        self.assertEqual(annotate._scattered_themes(self.groups("", "a", "", "")), [])
 
     def test_scattered_theme_is_named(self):
-        (w,) = catalog._scattered_themes(self.groups("a", "b", "a"))
+        (w,) = annotate._scattered_themes(self.groups("a", "b", "a"))
         self.assertIn("«a»", w)
 
 

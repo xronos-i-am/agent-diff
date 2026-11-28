@@ -9,9 +9,15 @@ import unittest
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts"))
+import annotate
 import catalog
 import discussions
 from page import page_data
+
+
+def apply_annotate(journal, ops, files, head):
+    return journal.transact(lambda current: annotate.plan(current, ops, files, head))
+
 
 PATCH = "@@ -1,2 +1,3 @@\n a\n-b\n+B\n+C\n"
 # 1×1 PNG: сигнатура и структура настоящие, проверка вложений идёт по ним
@@ -41,7 +47,8 @@ class Discussions(unittest.TestCase):
         return page_data(self.dir)["discussions"]
 
     def test_agent_comment_and_human_thread_share_one_shape_with_numeric_ids(self):
-        self.j.apply_annotate(
+        apply_annotate(
+            self.j,
             [
                 {
                     "op": "groups",
@@ -110,14 +117,14 @@ class Discussions(unittest.TestCase):
         fragment = {"path": "a.py", "side": "new", "start": 2, "end": 2, "start_col": 2, "end_col": 3, "fragment": "B"}
         self.j.add_human_message({**fragment, "text": "почему?"})
         self.j.add_human_message({**fragment, "text": "а тесты?", "thread": 1})
-        reply = catalog.load_journal(self.dir).messages[2]
+        reply = catalog.load_journal(self.dir).message(2)
         self.assertNotIn("fragment", reply)
         self.assertNotIn("start_col", reply)
         self.assertNotIn("end_col", reply)
 
     def test_status_comes_from_resolved_json_by_numeric_id(self):
-        self.j.apply_annotate(
-            [{"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "о B"}], self.files, "h"
+        apply_annotate(
+            self.j, [{"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "о B"}], self.files, "h"
         )
         self.j.add_human_message({"path": "a.py", "side": "new", "start": 2, "end": 2, "text": "q"})
         catalog.set_status(self.dir, 1, "resolved")
@@ -126,7 +133,8 @@ class Discussions(unittest.TestCase):
         self.assertEqual([d["status"] for d in self.discussions()], ["resolved", "resolved"])
 
     def test_file_level_comment_and_deleted_file_old_side(self):
-        self.j.apply_annotate(
+        apply_annotate(
+            self.j,
             [
                 {"op": "comment", "path": "a.py", "side": "new", "line": None, "text": "о файле"},
                 {"op": "comment", "path": "gone.py", "side": "old", "line": 1, "text": "удалён"},
@@ -147,7 +155,8 @@ class Discussions(unittest.TestCase):
         self.assertEqual(d["replies"], [{"id": 3, "author": "human", "text": "подробности"}])
 
     def test_summary_and_group_description_threads_and_replacement(self):
-        self.j.apply_annotate(
+        apply_annotate(
+            self.j,
             [
                 {"op": "summary", "text": "суть разбора"},
                 {
@@ -167,7 +176,7 @@ class Discussions(unittest.TestCase):
 
         # Ответ человека на summary #1; затем замена summary создаёт #4 и удаляет #1 вместе с тредом
         self.j.add_human_message({"text": "поясни", "thread": 1})
-        self.j.apply_annotate([{"op": "summary", "text": "новое summary"}], self.files, "h")
+        apply_annotate(self.j, [{"op": "summary", "text": "новое summary"}], self.files, "h")
         found = self.discussions()
         self.assertEqual(
             [(d["id"], d["origin"], d["text"]) for d in found],
@@ -191,8 +200,8 @@ class Discussions(unittest.TestCase):
         self.assertNotIn("base64", str(thread))
 
     def test_agent_can_reply_to_own_comment_and_delete_removes_whole_thread(self):
-        self.j.apply_annotate(
-            [{"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "первый"}], self.files, "h"
+        apply_annotate(
+            self.j, [{"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "первый"}], self.files, "h"
         )
         self.j.add_reply(1, "добавление агента")
         self.j.add_human_message({"text": "вопрос", "thread": 1})

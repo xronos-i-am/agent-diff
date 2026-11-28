@@ -2,6 +2,7 @@
 новый дифф без нового анализа. Строки, изменённые с разобранного снимка, страница помечает серыми
 номерами, а комментарии агента и сообщения человека переезжают на свои строки нового снимка."""
 
+import annotate
 import catalog
 import onto
 from analysis import Analysis
@@ -50,14 +51,14 @@ def carry_messages(messages, m, cur):
     head = shown["head"]
     files = shown["files"]
     deltas = {}
-    lines_cache = {}
+    index = annotate.FileIndex(files)
     out = []
     for n in messages:
         snap = n.get("snapshot")
         if snap and snap != head:
             if snap not in deltas:
                 deltas[snap] = delta(cfg["root"], snap, head, cfg["renames"])
-            out.append(onto.message(n, deltas[snap], files, lines_cache))
+            out.append(onto.message(n, deltas[snap], index))
         else:
             out.append(n)
     return out

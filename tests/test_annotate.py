@@ -1,0 +1,246 @@
+"""Аннотации и якоря без диска: разбор stdin, проверка пачки и привязка групп к файлам."""
+
+import copy
+import os
+import sys
+import unittest
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts"))
+import annotate
+
+PATCH = "@@ -1,2 +1,3 @@\n a\n-b\n+B\n+C\n"
+FILES = [
+    {"status": "M", "old": "a.py", "new": "a.py", "category": "read", "patch": PATCH, "key": "k1"},
+    {
+        "status": "D",
+        "old": "gone.py",
+        "new": None,
+        "category": "read",
+        "patch": "@@ -1 +0,0 @@\n-x\n",
+        "key": "k2",
+    },
+    {"status": "A", "old": None, "new": "new.py", "category": "same", "patch": "@@ -0,0 +1 @@\n+y\n", "key": "k3"},
+]
+
+
+class FakeJournal:
+    """Журнал в памяти: только чтение состояния, как его видит plan. Запись — через transact."""
+
+    def __init__(self, messages=None, groups=None):
+        self._messages = {}
+        for m in messages or []:
+            self._messages[m["id"]] = {**m, "deleted": m.get("deleted", False), "canceled": m.get("canceled", False)}
+        self._groups = copy.deepcopy(groups)
+        self.next_id = max(self._messages, default=0) + 1
+        self.events = []
+
+    def message(self, message_id):
+        return self._messages.get(message_id)
+
+    def is_deleted(self, message_id):
+        msg = self._messages.get(message_id)
+        if msg is None or msg.get("deleted") or msg.get("canceled"):
+            return True
+        thread = msg.get("thread")
+        return thread is not None and self.is_deleted(thread)
+
+    def snapshot_messages(self):
+        return {mid: dict(msg) for mid, msg in self._messages.items()}
+
+    def active_summary(self):
+        found = [m for m in self._messages.values() if m.get("origin") == "annotation_summary" and not m.get("deleted")]
+        return max(found, key=lambda m: m["id"], default=None)
+
+    def active_group_desc_ids(self):
+        if not self._groups:
+            return set()
+        return {g["description_id"] for g in self._groups if g.get("description_id") is not None}
+
+    def current_groups(self):
+        return copy.deepcopy(self._groups)
+
+    def transact(self, plan_fn):
+        events, result = plan_fn(self)
+        self.events.extend(events)
+        for ev in events:
+            if ev["type"] == "message":
+                self._messages[ev["id"]] = {
+                    **{k: v for k, v in ev.items() if k != "type"},
+                    "deleted": False,
+                    "canceled": False,
+                }
+            elif ev["type"] == "delete":
+                self._messages[ev["id"]]["deleted"] = True
+            elif ev["type"] == "groups":
+                self._groups = copy.deepcopy(ev["groups"])
+        return result
+
+
+class ParseStdin(unittest.TestCase):
+    def test_json_array_jsonl_and_single_object_are_accepted(self):
+        self.assertEqual(
+            annotate.parse_annotate_stdin('[{"op": "summary", "text": "t"}]'), [{"op": "summary", "text": "t"}]
+        )
+        self.assertEqual(
+            annotate.parse_annotate_stdin('{"op": "summary", "text": "t"}\n\n{"op": "delete", "id": 1}'),
+            [{"op": "summary", "text": "t"}, {"op": "delete", "id": 1}],
+        )
+        self.assertEqual(
+            annotate.parse_annotate_stdin('{\n  "op": "summary",\n  "text": "t"\n}'),
+            [{"op": "summary", "text": "t"}],
+        )
+
+    def test_empty_and_broken_stdin_are_annotate_errors(self):
+        for raw, problem in (("", "нет операций"), ("[", "невалидный JSON"), ("not json", "невалидный JSON")):
+            with self.subTest(raw=raw):
+                with self.assertRaises(annotate.AnnotateError) as e:
+                    annotate.parse_annotate_stdin(raw)
+                self.assertIn(problem, str(e.exception))
+
+
+class FileIndexCase(unittest.TestCase):
+    def test_paths_sides_and_lines(self):
+        index = annotate.FileIndex(FILES)
+        self.assertEqual(index.index("a.py"), 0)
+        self.assertEqual(index.index("gone.py"), 1)
+        self.assertEqual(index.index("new.py"), 2)
+        self.assertIsNone(index.index("nope.py"))
+        self.assertEqual(index.new_index("new.py"), 2)
+        self.assertEqual(index.for_paths(("old-name.py", "gone.py")), 1)
+        self.assertEqual(index.name(1, "new"), "gone.py")
+        self.assertTrue(index.has_line(0, "new", 2))
+        self.assertFalse(index.has_line(0, "old", 3))
+        self.assertEqual(index.reading(), [0, 1])
+
+    def test_find_prefers_new_path_then_old(self):
+        index = annotate.FileIndex(FILES)
+        self.assertEqual(index.find("a.py"), ("new", 0))
+        self.assertEqual(index.find("gone.py"), ("old", 1))
+        self.assertEqual(index.find("gone.py", "new"), ("new", 1))
+        self.assertEqual(index.find("nope.py"), ("new", None))
+        with self.assertRaisesRegex(ValueError, "old или new"):
+            index.find("a.py", "left")
+
+
+class AskAnchor(unittest.TestCase):
+    def test_anchor_uses_shown_snapshot_side_and_line(self):
+        self.assertEqual(
+            annotate.ask_anchor(FILES, "h", "a.py", None, 3),
+            {"path": "a.py", "side": "new", "start": 3, "end": 3, "snapshot": "h"},
+        )
+        self.assertEqual(annotate.ask_anchor(FILES, "h", "gone.py", None, 1)["side"], "old")
+
+    def test_file_side_and_line_are_validated(self):
+        for args in (("nope.py", None, 1), ("a.py", None, 99), ("a.py", "old", 3)):
+            with self.subTest(args=args), self.assertRaisesRegex(ValueError, "диффе показанного снимка"):
+                annotate.ask_anchor(FILES, "h", *args)
+        with self.assertRaisesRegex(ValueError, "old или new"):
+            annotate.ask_anchor(FILES, "h", "a.py", "left", 3)
+        with self.assertRaisesRegex(ValueError, "положительное"):
+            annotate.ask_anchor(FILES, "h", "a.py", None, 0)
+
+
+class Plan(unittest.TestCase):
+    def test_summary_and_comment_build_events_without_journal_write(self):
+        journal = FakeJournal()
+        events, result = annotate.plan(
+            journal,
+            [{"op": "summary", "text": "суть"}, {"op": "comment", "path": "a.py", "line": 2, "text": "c"}],
+            FILES,
+            "head1",
+        )
+        self.assertEqual(journal.events, [])
+        self.assertEqual(result["ids"], [1, 2])
+        self.assertEqual([ev["type"] for ev in events], ["message", "message"])
+        self.assertEqual((events[1]["path"], events[1]["side"], events[1]["start"]), ("a.py", "new", 2))
+        self.assertEqual(events[1]["snapshot"], "head1")
+
+    def test_groups_bind_files_and_descriptions(self):
+        journal = FakeJournal()
+        events, result = annotate.plan(
+            journal,
+            [
+                {
+                    "op": "groups",
+                    "groups": [
+                        {"title": "G", "description": "описание", "files": [{"path": "a.py"}, {"path": "gone.py"}]}
+                    ],
+                }
+            ],
+            FILES,
+            "h",
+        )
+        self.assertEqual(result["ids"], [1])
+        self.assertEqual(result["results"], [{"op": "groups", "description_ids": [1]}])
+        self.assertEqual(
+            events[-1],
+            {
+                "type": "groups",
+                "groups": [
+                    {
+                        "title": "G",
+                        "files": [
+                            {"path": "a.py", "role": "read", "note": ""},
+                            {"path": "gone.py", "role": "read", "note": ""},
+                        ],
+                        "description_id": 1,
+                    }
+                ],
+            },
+        )
+
+    def test_broken_batch_raises_and_returns_nothing(self):
+        journal = FakeJournal()
+        with self.assertRaises(annotate.AnnotateError) as ctx:
+            annotate.plan(
+                journal,
+                [
+                    {"op": "summary", "text": "валидно"},
+                    {"op": "comment", "path": "a.py", "side": "new", "line": 999, "text": "нет строки"},
+                ],
+                FILES,
+                "h",
+            )
+        self.assertTrue(any("a.py:999" in v for v in ctx.exception.violations))
+        self.assertEqual(journal.events, [])
+
+    def test_transact_commits_events_to_journal(self):
+        journal = FakeJournal()
+        result = journal.transact(
+            lambda current: annotate.plan(current, [{"op": "summary", "text": "суть"}], FILES, "h")
+        )
+        self.assertEqual(result["ids"], [1])
+        self.assertEqual([ev["type"] for ev in journal.events], ["message"])
+        self.assertEqual(journal.message(1)["text"], "суть")
+
+
+class LoadGroups(unittest.TestCase):
+    def test_no_groups_puts_reading_files_into_read_group(self):
+        groups = annotate.load_groups(FakeJournal(), FILES)
+        self.assertEqual([g["title"] for g in groups], ["Читать"])
+        self.assertEqual([f["file"] for f in groups[0]["files"]], [0, 1])
+
+    def test_groups_bind_paths_and_description_and_add_missing(self):
+        journal = FakeJournal(
+            messages=[{"id": 5, "author": "agent", "origin": "annotation_group", "text": "описание"}],
+            groups=[{"title": "G", "files": [{"path": "a.py", "role": "differs", "note": "n"}], "description_id": 5}],
+        )
+        groups = annotate.load_groups(journal, FILES)
+        self.assertEqual(
+            groups[0],
+            {
+                "title": "G",
+                "description": "описание",
+                "theme": "",
+                "placeholder": False,
+                "files": [{"file": 0, "role": "differs", "note": "n"}],
+                "description_id": 5,
+            },
+        )
+        self.assertEqual([g["title"] for g in groups], ["G", "Без группы"])
+        self.assertEqual([f["file"] for f in groups[1]["files"]], [1])
+
+
+if __name__ == "__main__":
+    unittest.main()

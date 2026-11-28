@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 
+import annotate
 import catalog
 import discussions
 import feedback
@@ -54,65 +55,6 @@ CHROME_FLAGS = [
 ]
 
 
-def load_groups(journal, files):
-    """Привязывает снимок групп из журнала к файлам разбора; нераспределённые файлы «читать» уходят в «Без группы»."""
-    by_path = {}
-    for i, f in enumerate(files):
-        for p in (f["old"], f["new"]):
-            if p:
-                by_path.setdefault(p, i)
-
-    reading = [i for i, f in enumerate(files) if f["category"] == "read"]
-    if journal.groups is None:
-        return [
-            {
-                "title": "Читать",
-                "description": "",
-                "theme": "",
-                "placeholder": False,
-                "files": [{"file": i, "role": "read", "note": ""} for i in reading],
-            }
-        ]
-
-    seen, groups = set(), []
-    for g in journal.groups:
-        entries_ = []
-        for item in g.get("files", []):
-            i = by_path.get(item.get("path"))
-            if i is not None and i not in seen:
-                seen.add(i)
-                entries_.append({"file": i, "role": item.get("role", "read"), "note": item.get("note", "")})
-        did = g.get("description_id")
-        desc = ""
-        if did is not None and not journal.is_deleted(did):
-            desc = journal.messages[did]["text"]
-        else:
-            did = None
-        group_entry = {
-            "title": g.get("title", ""),
-            "description": desc,
-            "theme": g.get("theme") or "",
-            "placeholder": False,
-            "files": entries_,
-        }
-        if did is not None:
-            group_entry["description_id"] = did
-        groups.append(group_entry)
-
-    lost = [i for i in reading if i not in seen]
-    if lost:
-        groups.append(
-            {
-                "title": "Без группы",
-                "description": "Агент не отнёс эти файлы ни к одной группе.",
-                "theme": "",
-                "placeholder": True,
-                "files": [{"file": i, "role": "read", "note": ""} for i in lost],
-            }
-        )
-    return groups
-
-
 # Патч файла категории generated — lock-файл на сто тысяч строк — страница не рисует целиком: сверх предела
 # ханки уходят, а строки файла для раскрытия контекста не отдаются. Замер: make bench
 GENERATED_PATCH_LINES = 2000
@@ -145,11 +87,9 @@ def page_data(path, journal=None):
 
     Рабочее дерево правили после разбора — карта и строки нового снимка."""
     version = catalog.data_version(path)
-    m = catalog.read_analysis(path)
-    if any("key" not in f for f in m["files"]):
-        raise ValueError("каталог разметки старой версии — запустите --prepare заново")
+    m = catalog.read_analysis(path, check_version=True)
     j = journal if journal is not None else catalog.load_journal(path)
-    groups = load_groups(j, m["files"])
+    groups = annotate.load_groups(j, m["files"])
     cur = live.load(path, m.get("head"))
     data = cur or m
     # Корень репозитория нужен серверу для gh/glab, а странице и сохранённой копии — нет

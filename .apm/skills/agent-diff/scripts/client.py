@@ -13,6 +13,7 @@ import time
 import urllib.error
 import urllib.request
 
+import annotate
 import catalog
 from gitcmd import DATA, ENV, NOTHING, OK, USAGE
 from session import Timings
@@ -55,7 +56,7 @@ def _raise_http_error(e):
     except ValueError:
         raise ValueError(f"сервер ответил {e.code}") from None
     if isinstance(err, dict) and err.get("violations"):
-        raise catalog.AnnotateError(err["violations"]) from None
+        raise annotate.AnnotateError(err["violations"]) from None
     raise ValueError(err.get("error") if isinstance(err, dict) else str(e)) from None
 
 

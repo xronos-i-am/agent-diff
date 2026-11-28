@@ -18,11 +18,17 @@ SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent
 sys.path.insert(0, SCRIPTS)
 # Паузы опроса сервера — ожидание без проверки: в тестах их нет, и подпроцессы наследуют переменную
 os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
+import annotate
 import catalog
 import live
 import rules
 from page import page_data
 from session import Timings
+
+
+def apply_annotate(journal, ops, files, head):
+    return journal.transact(lambda current: annotate.plan(current, ops, files, head))
+
 
 EVENTS_WAIT = Timings().events_wait
 
@@ -68,8 +74,7 @@ class LiveTest(unittest.TestCase):
 
     def prepare(self):
         sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", self.dir, cwd=self.repo)
-        with open(os.path.join(self.dir, "map.json")) as f:
-            return json.load(f)
+        return catalog.read_analysis(self.dir)
 
     def annotate(self, comments, files=None):
         m = catalog.read_analysis(self.dir)
@@ -86,7 +91,7 @@ class LiveTest(unittest.TestCase):
                     "text": c["text"],
                 }
             )
-        j.apply_annotate(ops, m["files"], m.get("head"))
+        apply_annotate(j, ops, m["files"], m.get("head"))
 
     def message(self, snapshot, path, start, end, **extra):
         j = catalog.Journal(self.dir)
@@ -136,8 +141,7 @@ class LiveTest(unittest.TestCase):
         analyzed = self.prepare()
         self.write("a.py", self.lines("line1 FIX line3"))
         self.assertTrue(live.refresh(self.dir))
-        with open(os.path.join(self.dir, "live.json")) as f:
-            (file,) = json.load(f)["files"]
+        file = catalog.read_live(self.dir)["files"][0]
         self.assertEqual(file["fresh"], [3])
         self.assertRegex(file["key"], "^[0-9a-f]{16}$")
         self.assertNotEqual(file["key"], analyzed["files"][0]["key"])
@@ -164,7 +168,7 @@ class LiveTest(unittest.TestCase):
         self.assertTrue(live.refresh(self.dir))
         self.write("a.py", self.lines("line1 FIX"))
         self.assertTrue(live.refresh(self.dir))
-        self.assertFalse(os.path.exists(os.path.join(self.dir, "live.json")))
+        self.assertIsNone(catalog.read_live(self.dir))
         data = page_data(self.dir)
         self.assertEqual(data["head"], analyzed)
         self.assertEqual(data["files"][0]["fresh"], [])
@@ -190,7 +194,7 @@ class LiveTest(unittest.TestCase):
         data = page_data(self.dir)
         self.assertEqual([(d["anchor"]["start"], d["anchor"]["end"]) for d in data["discussions"]], [(4, 4)])
         # В journal.jsonl сообщение остаётся на своём снимке: агент читает код этого снимка
-        with open(os.path.join(self.dir, "journal.jsonl")) as f:
+        with open(catalog.journal_file(self.dir)) as f:
             self.assertEqual(json.loads(f.readline())["start"], 3)
 
     def test_message_images_follow_to_current_snapshot(self):
@@ -375,8 +379,7 @@ class LiveTest(unittest.TestCase):
                 out = self.run_prepare(target, out_dir=out_dir)
                 self.assertEqual(out["mode"], "snapshot")
                 self.assertIn("фиксированный снимок", out["mode_display"])
-                with open(os.path.join(out_dir, "map.json")) as f:
-                    self.assertIsNone(json.load(f)["live"])
+                self.assertIsNone(catalog.read_analysis(out_dir)["live"])
                 self.write("a.py", self.lines(f"line1 FIX{i}"))
                 self.assertFalse(live.refresh(out_dir))
 
@@ -399,8 +402,7 @@ class LiveTest(unittest.TestCase):
                 out_dir = os.path.join(self.tmp, f"live-{i}")
                 out = self.run_prepare(target, out_dir=out_dir)
                 self.assertEqual(out["mode"], "live")
-                with open(os.path.join(out_dir, "map.json")) as f:
-                    self.assertEqual(json.load(f)["live"]["target"], target)
+                self.assertEqual(catalog.read_analysis(out_dir)["live"]["target"], target)
                 self.write(
                     "a.py", self.lines("line1 FIX line3 line4 line5 line6 line7 line8 line9 line10") + f"EXTRA{i}\n"
                 )
@@ -426,8 +428,7 @@ class LiveTest(unittest.TestCase):
         sh("git", "commit", "-qam", "fix", cwd=self.repo)
         out = self.run_prepare("feature")
         self.assertEqual(out["mode"], "live")
-        with open(os.path.join(self.dir, "map.json")) as f:
-            self.assertIsNotNone(json.load(f)["live"])
+        self.assertIsNotNone(catalog.read_analysis(self.dir)["live"])
         self.write("a.py", self.lines("line1 FIX2"))
         self.assertTrue(live.refresh(self.dir))
 

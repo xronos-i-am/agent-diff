@@ -16,7 +16,13 @@ from unittest import mock
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
+import annotate
 import catalog
+
+
+def apply_annotate(journal, ops, files, head):
+    return journal.transact(lambda current: annotate.plan(current, ops, files, head))
+
 
 PATCH = "@@ -1,2 +1,3 @@\n a\n-b\n+B\n+C\n"
 FILES = [
@@ -55,7 +61,8 @@ class CatalogCase(unittest.TestCase):
 class JournalMessages(CatalogCase):
     def test_unified_numbering_across_human_agent_and_annotation(self):
         j = catalog.Journal(self.dir)
-        ann = j.apply_annotate(
+        ann = apply_annotate(
+            j,
             [
                 {"op": "summary", "text": "суть MR"},
                 {
@@ -105,6 +112,21 @@ class JournalMessages(CatalogCase):
         self.assertEqual(catalog.read_delivered(self.dir), 0)
 
 
+class MessageChecksBeforeSideEffects(CatalogCase):
+    def test_invalid_message_does_not_reopen_resolved_thread(self):
+        j = catalog.Journal(self.dir)
+        j.add_question("раз?")
+        j.withdraw_question(1)
+        self.assertEqual(catalog.read_resolved(self.dir), {1: "resolved"})
+        with self.assertRaisesRegex(ValueError, "пустое сообщение"):
+            j.add_human_message({"thread": 1, "text": "   "})
+        with self.assertRaisesRegex(ValueError, "не похожи"):
+            j.add_human_message({"thread": 1, "text": "", "images": [image_item(mime="image/jpeg")]})
+        self.assertEqual(catalog.read_resolved(self.dir), {1: "resolved"})
+        self.assertFalse(os.path.exists(self.file("images")))
+        self.assertEqual([m["id"] for m in j.active_messages()], [1])
+
+
 class PendingMessages(CatalogCase):
     """Сообщение человека до доставки: правка и отмена дописываются событиями, файл не переписывается."""
 
@@ -151,16 +173,17 @@ class PendingMessages(CatalogCase):
 class AnnotateAndDelete(CatalogCase):
     def test_summary_replacement_marks_previous_deleted(self):
         j = catalog.Journal(self.dir)
-        r1 = j.apply_annotate([{"op": "summary", "text": "первое"}], FILES, "h")
+        r1 = apply_annotate(j, [{"op": "summary", "text": "первое"}], FILES, "h")
         self.assertEqual(r1["ids"], [1])
-        r2 = j.apply_annotate([{"op": "summary", "text": "второе"}], FILES, "h")
+        r2 = apply_annotate(j, [{"op": "summary", "text": "второе"}], FILES, "h")
         self.assertEqual(r2["ids"], [2])
         self.assertTrue(j.is_deleted(1))
         self.assertEqual(j.active_summary()["id"], 2)
 
     def test_groups_description_id_preserves_thread_and_drops_unused(self):
         j = catalog.Journal(self.dir)
-        r1 = j.apply_annotate(
+        r1 = apply_annotate(
+            j,
             [
                 {
                     "op": "groups",
@@ -175,7 +198,8 @@ class AnnotateAndDelete(CatalogCase):
         )
         self.assertEqual(r1["ids"], [1, 2])
         # Переименовываем G1 и сохраняем description_id=1, а G2 даём новое описание
-        r2 = j.apply_annotate(
+        r2 = apply_annotate(
+            j,
             [
                 {
                     "op": "groups",
@@ -195,8 +219,9 @@ class AnnotateAndDelete(CatalogCase):
 
     def test_annotate_is_atomic_on_error(self):
         j = catalog.Journal(self.dir)
-        with self.assertRaises(catalog.AnnotateError) as ctx:
-            j.apply_annotate(
+        with self.assertRaises(annotate.AnnotateError) as ctx:
+            apply_annotate(
+                j,
                 [
                     {"op": "summary", "text": "валидно"},
                     {"op": "comment", "path": "a.py", "side": "new", "line": 999, "text": "нет строки"},
@@ -210,7 +235,7 @@ class AnnotateAndDelete(CatalogCase):
 
     def test_delete_removes_agent_message_and_refuses_human(self):
         j = catalog.Journal(self.dir)
-        j.apply_annotate([{"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "c"}], FILES, "h")
+        apply_annotate(j, [{"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "c"}], FILES, "h")
         j.add_human_message({"text": "ответ", "thread": 1})
         j.delete_message(1)
         self.assertTrue(j.is_deleted(1))
@@ -226,7 +251,8 @@ class ClearOnReanalyze(CatalogCase):
 
     def test_reanalyze_clears_messages_groups_and_resolved_but_keeps_numbering(self):
         j = catalog.Journal(self.dir)
-        j.apply_annotate(
+        apply_annotate(
+            j,
             [
                 {"op": "summary", "text": "старое summary"},
                 {
@@ -252,18 +278,18 @@ class ClearOnReanalyze(CatalogCase):
         j.mark_delivered(8)
         catalog.set_status(self.dir, 1, "resolved")
         catalog.set_status(self.dir, 7, "resolved")
-        self.assertIsNotNone(j.groups)
+        self.assertIsNotNone(j.current_groups())
 
         request = j.add_human_message({"kind": "reanalyze", "snapshot": "head1"})
         self.assertEqual(request["id"], 9)
         self.assertEqual([m["id"] for m in j.active_messages()], [9])
         self.assertTrue(all(j.is_deleted(mid) for mid in range(1, 9)))
-        self.assertIsNone(j.groups)
+        self.assertIsNone(j.current_groups())
         self.assertEqual(j.next_id, 10)
         self.assertEqual(j.delivered, 8)
         self.assertEqual(catalog.read_resolved(self.dir), {})
         # Клиент разбора не является тредом: его не видно среди обсуждений
-        self.assertEqual(j.messages[9]["kind"], "reanalyze")
+        self.assertEqual(j.message(9)["kind"], "reanalyze")
         # Очистка — append-only: в журнале пара clear + сама просьба
         self.assertEqual([e["type"] for e in self.events()][-2:], ["clear", "message"])
         self.assertEqual(self.events()[-1]["id"], 9)
@@ -271,7 +297,7 @@ class ClearOnReanalyze(CatalogCase):
         reloaded = catalog.load_journal(self.dir)
         self.assertEqual(reloaded.next_id, 10)
         self.assertEqual(reloaded.delivered, 8)
-        self.assertIsNone(reloaded.groups)
+        self.assertIsNone(reloaded.current_groups())
         self.assertEqual([m["id"] for m in reloaded.active_messages()], [9])
 
     def test_clear_resolved_without_file_and_repeated(self):
@@ -419,7 +445,7 @@ class ExternalThreads(CatalogCase):
         root = j.add_human_message({"text": "вопрос", "external_id": "gh:PRRT_1"})
         self.assertEqual(root["external_id"], "gh:PRRT_1")
         j.add_human_message({"text": "ещё", "thread": root["id"]})
-        self.assertNotIn("external_id", j.messages[2])
+        self.assertNotIn("external_id", j.message(2))
         self.assertEqual(catalog.read_resolved(self.dir), {"gh:PRRT_1": "open"})
         with self.assertRaises(ValueError):
             j.add_human_message({"text": "нет", "external_id": "просто строка"})

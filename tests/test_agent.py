@@ -21,7 +21,6 @@ os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
 import catalog
 from agent import (
     next_messages,
-    parse_annotate_stdin,
     send_reply,
     unanswered,
 )
@@ -244,7 +243,7 @@ class AgentTest(unittest.TestCase):
         first = threading.Thread(target=replier)
         first.start()
         deadline = time.time() + 5
-        while time.time() < deadline and not catalog.load_journal(self.dir).messages.get(4):
+        while time.time() < deadline and not catalog.load_journal(self.dir).message(4):
             time.sleep(0.01)
         [third_id] = self.queue({**MESSAGE, "text": "третье?"})
         first.join(5)
@@ -355,18 +354,6 @@ class AgentTest(unittest.TestCase):
         for num in (7, 1):
             with self.assertRaisesRegex(ValueError, f"нет сообщения #{num} или оно удалено"):
                 send_reply(self.dir, num, "ответ", client=self.client, timings=self.timings)
-
-    def test_parse_annotate_stdin_accepts_array_jsonl_and_single_object(self):
-        self.assertEqual(parse_annotate_stdin('[{"op": "summary", "text": "s"}]'), [{"op": "summary", "text": "s"}])
-        self.assertEqual(
-            parse_annotate_stdin('{"op": "summary", "text": "s"}\n{"op": "summary", "text": "t"}'),
-            [{"op": "summary", "text": "s"}, {"op": "summary", "text": "t"}],
-        )
-        self.assertEqual(
-            parse_annotate_stdin('{\n "op": "summary",\n "text": "s"\n}'), [{"op": "summary", "text": "s"}]
-        )
-        with self.assertRaises(catalog.AnnotateError):
-            parse_annotate_stdin("  ")
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 
+import annotate
 import catalog
 from agent import next_cmd
 from client import READY
@@ -49,11 +50,10 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
         threading.Thread(target=srv.shutdown).start()
 
     def open_page_window(cmd):
-        log_path = catalog.log_file(path)
         try:
             # stderr и stdout окна идут в лог сервера: в песочнице терминала нет, а хвост лога попадает в сообщение об ошибке
-            with open(log_path, "a") as log:
-                log_pos = os.fstat(log.fileno()).st_size
+            log, log_pos = catalog.append_log(path)
+            with log:
                 proc = open_window(cmd, log=log)
         except OSError as e:
             msg = f"не удалось запустить {cmd[0]}: {e}"
@@ -64,10 +64,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
         except subprocess.TimeoutExpired:
             code = None
         if code not in (None, 0):
-            detail = ""
-            with contextlib.suppress(OSError), open(log_path, errors="replace") as f:
-                f.seek(log_pos)
-                detail = f.read().strip()
+            detail = catalog.read_log_from(path, log_pos)
             msg = f"не удалось открыть окно браузера ({cmd[0]} вышел с кодом {code})"
             print(f"agent-diff: {msg}", file=sys.stderr, flush=True)
             return False, f"{msg}\n{detail}".strip() if detail else msg
@@ -89,9 +86,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
     # SIGTERM до первого файла каталога: без обработчика finally не убрал бы server.url, и next ждал бы погасший сервер
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     # Проверяем, что каталог разметки существует и актуальной версии до старта сервера
-    m = catalog.read_analysis(path)
-    if any("key" not in f for f in m.get("files", ())):
-        raise ValueError("каталог разметки старой версии — запустите --prepare заново")
+    catalog.read_analysis(path, check_version=True)
 
     session = ReviewSession(
         path,
@@ -168,7 +163,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 return self.reply_error(400, f"битый JSON запроса: {e}", "обновите страницу")
             try:
                 payload = session.dispatch(action, body)
-            except catalog.AnnotateError as e:
+            except annotate.AnnotateError as e:
                 return self.reply_error(400, str(e), violations=e.violations)
             except ValueError as e:
                 return self.reply_error(400, str(e), "обновите страницу" if action in PAGE_ACTIONS else None)

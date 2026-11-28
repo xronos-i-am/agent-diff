@@ -12,7 +12,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
-import ask as ask_mod
+import annotate
 import catalog
 import live
 from page import page_data
@@ -41,6 +41,10 @@ class AskCase(unittest.TestCase):
     def discussions(self):
         return page_data(self.dir)["discussions"]
 
+    def anchor(self, m, *args):
+        shown = live.load(self.dir, m.get("head")) or m
+        return annotate.ask_anchor(shown["files"], shown["head"], *args)
+
     def tool(self, *args, stdin=""):
         env = {**os.environ, "AGENT_DIFF_POLL_SCALE": "0"}
         return subprocess.run(
@@ -54,10 +58,10 @@ class AskJournal(AskCase):
         j = catalog.Journal(self.dir)
         q1 = j.add_question("это намеренно?")
         self.assertEqual(q1["id"], 1)
-        j.add_question("файл?", ask_mod.anchor(self.dir, m, "a.py", None, None))
-        j.add_question("строка?", ask_mod.anchor(self.dir, m, "a.py", None, 3))
-        j.add_question("старая?", ask_mod.anchor(self.dir, m, "a.py", "old", 2))
-        j.add_question("удалён?", ask_mod.anchor(self.dir, m, "gone.py", None, 1))
+        j.add_question("файл?", self.anchor(m, "a.py", None, None))
+        j.add_question("строка?", self.anchor(m, "a.py", None, 3))
+        j.add_question("старая?", self.anchor(m, "a.py", "old", 2))
+        j.add_question("удалён?", self.anchor(m, "gone.py", None, 1))
         found = self.discussions()
         self.assertEqual([d["id"] for d in found], [1, 2, 3, 4, 5])
         self.assertEqual(
@@ -75,7 +79,7 @@ class AskJournal(AskCase):
         m = catalog.read_analysis(self.dir)
         for args in (("nope.py", None, 1), ("a.py", None, 99), ("a.py", "old", 3)):
             with self.assertRaises(ValueError) as e:
-                ask_mod.anchor(self.dir, m, *args)
+                self.anchor(m, *args)
             self.assertIn("диффе показанного снимка", str(e.exception))
 
     def test_withdraw_resolves_and_reply_reopens(self):
@@ -138,7 +142,7 @@ class Lost(AskCase):
     def test_question_whose_line_vanished_after_live_edit_is_lost(self):
         m = catalog.read_analysis(self.dir)
         j = catalog.Journal(self.dir)
-        j.add_question("строка?", ask_mod.anchor(self.dir, m, "a.py", None, 3))
+        j.add_question("строка?", self.anchor(m, "a.py", None, 3))
         catalog.write_analysis(
             self.dir,
             {"title": "t", "head": "h2", "live": {"root": ".", "renames": 30}, "files": self.files},

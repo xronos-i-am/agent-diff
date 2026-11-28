@@ -17,6 +17,7 @@ SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent
 sys.path.insert(0, SCRIPTS)
 # Паузы опроса сервера — ожидание без проверки: в тестах их нет, и подпроцессы наследуют переменную
 os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
+import annotate
 import catalog
 import client as client_mod
 from session import (
@@ -26,6 +27,11 @@ from session import (
     pending_events,
     should_stop,
 )
+
+
+def apply_annotate(journal, ops, files, head):
+    return journal.transact(lambda current: annotate.plan(current, ops, files, head))
+
 
 NOW = 1_000_000.0
 PATCH = "@@ -1,3 +1,3 @@\n line1\n-old2\n+new2\n line3\n"
@@ -112,7 +118,7 @@ class PendingEventsTest(unittest.TestCase):
 
     def test_new_annotation_changes_version_and_delivers_data(self):
         old = catalog.data_version(self.dir)
-        self.j.apply_annotate([{"op": "summary", "text": "суть"}], [], "h")
+        apply_annotate(self.j, [{"op": "summary", "text": "суть"}], [], "h")
         ev = pending_events(self.dir, old)
         self.assertEqual(ev["data"]["ann"]["summary"], "суть")
         self.assertEqual(ev["data"]["version"], catalog.data_version(self.dir))
@@ -228,7 +234,7 @@ class SessionTest(unittest.TestCase):
             }
         )
         self.assertEqual(res["ids"], [1, 2])
-        with self.assertRaises(catalog.AnnotateError) as e:
+        with self.assertRaises(annotate.AnnotateError) as e:
             self.session.annotate({"ops": [{"op": "comment", "path": "нет.py", "side": "new", "line": 1, "text": "x"}]})
         self.assertTrue(e.exception.violations)
 

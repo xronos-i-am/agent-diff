@@ -4,7 +4,6 @@
 InProcessClient поверх ReviewSession, поэтому весь протокол проверяется без подпроцессов."""
 
 import contextlib
-import json
 import shlex
 import time
 
@@ -35,35 +34,6 @@ NEXT_WAIT = 240
 def wait_arg(wait):
     """Ключ --wait для команд, которые next и reply печатают агенту: цикл ждёт так же долго, как начатый."""
     return "" if wait is None else f" --wait {wait:g}"
-
-
-def parse_annotate_stdin(raw):
-    """Разбирает stdin команды --annotate: JSON-массив операций или JSONL (по операции на строку)."""
-    text = raw.strip()
-    if not text:
-        raise catalog.AnnotateError(["stdin: нет операций"])
-    if text.startswith("["):
-        try:
-            ops = json.loads(text)
-        except json.JSONDecodeError as e:
-            raise catalog.AnnotateError([f"stdin: невалидный JSON (строка {e.lineno}, столбец {e.colno})"]) from None
-        if not isinstance(ops, list):
-            raise catalog.AnnotateError(["stdin: ожидался JSON-массив или JSONL"])
-        return ops
-    ops = []
-    lines = [line for line in text.splitlines() if line.strip()]
-    for idx, line in enumerate(lines, 1):
-        try:
-            ops.append(json.loads(line))
-        except json.JSONDecodeError as e:
-            # Одиночный многострочный JSON-объект на stdin тоже принимаем
-            if len(lines) > 1 and text.startswith("{"):
-                with contextlib.suppress(json.JSONDecodeError):
-                    obj = json.loads(text)
-                    if isinstance(obj, dict):
-                        return [obj]
-            raise catalog.AnnotateError([f"stdin строка {idx}: невалидный JSON (столбец {e.colno})"]) from None
-    return ops
 
 
 def annotate(path, ops, client=None):
@@ -162,8 +132,7 @@ def external_thread_of(r, journal, threads):
 
     threads — уже загруженные внешние треды по external_id: пачка --next не перечитывает threads.json
     на каждое сообщение."""
-    root_id = discussions.of_message(r)
-    root = journal.messages.get(root_id) or r
+    root = journal.root_of(r)
     ext_id = root.get("external_id") or r.get("external_id")
     if not ext_id:
         return None
@@ -220,14 +189,14 @@ def message_block(path, r, journal, wait=None, threads=None):
         if cmd:
             out_.append(f"  разобрать заново: {cmd}")
     elif thread is not None:
-        root = journal.messages.get(thread)
+        root = journal.message(thread)
         if root is not None and root.get("author") == "agent":
             kind, owner = _AGENT_ORIGIN_LABELS.get(root.get("origin"), ("сообщение", "твоё"))
             anchor = " ".join(x for x in (r.get("path"), where) if x)
             out_ = [f"◆ agent-diff #{r['id']} · ответ на {kind} #{thread}" + (f" · {anchor}" if anchor else "")]
             out_.append(f"  {owner} {kind}:")
             out_ += quoted(root.get("text", ""), f"#{thread} в {source}")
-        elif discussions.feedback_root(r, journal.messages):
+        elif discussions.feedback_root(r, journal.snapshot_messages()):
             out_ = [f"◆ agent-diff #{r['id']} · фидбек · ответ в треде #{thread}"]
         else:
             anchor = " ".join(x for x in (r.get("path"), where) if x)
@@ -280,7 +249,9 @@ def message(path, r, journal, wait=None, threads=None):
         "comment": r.get("text"),
     }
     # Вид треда: у ответа в треде фидбека своего kind нет, но агент должен видеть, куда он отвечает
-    kind = r.get("kind") or (discussions.FEEDBACK if discussions.feedback_root(r, journal.messages) else None)
+    kind = r.get("kind") or (
+        discussions.FEEDBACK if discussions.feedback_root(r, journal.snapshot_messages()) else None
+    )
     if kind is not None:
         item["kind"] = kind
     if kind == discussions.FEEDBACK and r.get("direct"):

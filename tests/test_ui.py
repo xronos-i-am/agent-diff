@@ -15,9 +15,14 @@ sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
 sys.path.insert(0, SCRIPTS)
 os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
+import annotate
 import catalog
 import client as client_mod
 import page as page_mod
+
+
+def apply_annotate(journal, ops, files, head):
+    return journal.transact(lambda current: annotate.plan(current, ops, files, head))
 
 
 def launch_browser(pw, pw_error):
@@ -131,7 +136,8 @@ class PageUiTest(unittest.TestCase):
         m = catalog.read_analysis(self.review)
         self.journal = catalog.Journal(self.review)
         # #1 = summary, #2 = group description, #3 = comment on src/app.py:2
-        self.journal.apply_annotate(
+        apply_annotate(
+            self.journal,
             [
                 {"op": "summary", "text": "Общее резюме\n\n```python\nok = True\n```"},
                 {
@@ -328,7 +334,9 @@ class PageUiTest(unittest.TestCase):
                 page.locator(f"{app_sel} [data-cmt-row]:not([data-ghost]) [data-fragment-quote]").first.text_content(),
                 "f():\n    return",
             )
-            msg = next(m for m in catalog.Journal(self.review).messages.values() if m.get("text") == "Две строки")
+            msg = next(
+                m for m in catalog.Journal(self.review).snapshot_messages().values() if m.get("text") == "Две строки"
+            )
             self.assertEqual(
                 (msg["start"], msg["end"], msg["start_col"], msg["end_col"], msg["fragment"]),
                 (1, 2, 5, 10, "f():\n    return"),
@@ -576,7 +584,11 @@ class PageUiTest(unittest.TestCase):
                 page.locator(f"{app_sel} [data-cmt-row]:not([data-ghost]) [data-fragment-quote]").first.inner_text(),
                 "return",
             )
-            msg = next(m for m in catalog.Journal(self.review).messages.values() if m.get("text") == "Вопрос по строке")
+            msg = next(
+                m
+                for m in catalog.Journal(self.review).snapshot_messages().values()
+                if m.get("text") == "Вопрос по строке"
+            )
             self.assertEqual((msg["start_col"], msg["end_col"], msg["fragment"]), (5, 10, "return"))
             # Отправка комментария панель не открывает: человек остаётся на странице
             self.assertTrue(page.locator("#panel").is_hidden())
@@ -814,7 +826,7 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual(sent.locator("[data-thread-images] img").count(), 2)
             stored = next(
                 m
-                for m in catalog.Journal(self.review).messages.values()
+                for m in catalog.Journal(self.review).snapshot_messages().values()
                 if m.get("images") and m.get("thread") is not None
             )
             self.assertEqual((stored["text"], len(stored["images"])), ("", 2))
@@ -848,7 +860,10 @@ class PageUiTest(unittest.TestCase):
             page.click('#ask [data-a="send"]')
             page.wait_for_selector("#ask", state="hidden")
             self.assertEqual(
-                next(m for m in catalog.Journal(self.review).messages.values() if m["id"] == stored["id"])["text"], ""
+                next(m for m in catalog.Journal(self.review).snapshot_messages().values() if m["id"] == stored["id"])[
+                    "text"
+                ],
+                "",
             )
 
             # «Сохранить HTML» встраивает картинку data-URI: копия не зависит от сервера
@@ -872,7 +887,7 @@ class PageUiTest(unittest.TestCase):
             feedback = page.locator('#general [data-sent-file]:has-text("кнопка съехала")')
             feedback.wait_for()
             feedback.locator("[data-thread-images] img").wait_for()
-            note = max(catalog.Journal(self.review).messages.values(), key=lambda m: m["id"])
+            note = max(catalog.Journal(self.review).snapshot_messages().values(), key=lambda m: m["id"])
             self.assertEqual((note["kind"], len(note["images"])), ("feedback", 1))
             page.close()
             self.assertEqual(errors, [])
@@ -1225,7 +1240,8 @@ class PageUiTest(unittest.TestCase):
         sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", review, cwd=self.repo)
         m = catalog.read_analysis(review)
         journal = catalog.Journal(review)
-        journal.apply_annotate(
+        apply_annotate(
+            journal,
             [
                 {"op": "summary", "text": "Резюме"},
                 {

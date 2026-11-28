@@ -10,9 +10,9 @@ import shutil
 import subprocess
 import urllib.parse
 
+import annotate
 import catalog
 import discussions
-from patch import side_lines
 from resolve import parse_pages
 
 # Курсорная пагинация reviewThreads: первая сотня тредов и первая сотня сообщений в каждом
@@ -209,24 +209,17 @@ def gitlab_threads(data, review):
     return notes
 
 
-def _find_file(files, thread):
-    """Файл разбора по паре путей треда: переименование ищется по старому и новому пути."""
-    wanted = {p for p in (thread.get("path"), thread.get("old_path")) if p}
-    for f in files or []:
-        if wanted & {p for p in (f.get("old"), f.get("new")) if p}:
-            return f
-    return None
-
-
 def anchor_threads(files, threads):
     """Привязывает треды к файлам разбора: нет файла — осиротевший, нет строки в патче — в шапку файла."""
+    index = annotate.FileIndex(files)
     for thread in threads:
-        f = _find_file(files, thread)
-        if f is None:
+        i = index.for_paths((thread.get("path"), thread.get("old_path")))
+        if i is None:
             thread["lost"] = True
             thread["line"] = None
             continue
         thread["lost"] = False
+        f = index.files[i]
         target = f.get("new") if thread.get("side") == "new" else f.get("old")
         if target:
             thread["path"] = target
@@ -235,7 +228,7 @@ def anchor_threads(files, threads):
             thread["outdated"] = True
             thread["line"] = None
             continue
-        if line not in side_lines(f.get("patch") or "").get(thread.get("side"), ()):
+        if not index.has_line(i, thread.get("side"), line):
             thread["outdated"] = True
             thread["line"] = None
     return threads
@@ -454,11 +447,10 @@ def _thread_target(journal, thread):
 
     Внешний id берётся с корня переписки и с самого сообщения; у ответа в локальном треде своего якоря
     нет — он берётся с корня переписки, с фолбэком на сообщение."""
-    msg = journal.messages.get(thread)
+    msg = journal.message(thread)
     if msg is None or journal.is_deleted(thread):
         raise ValueError(f"нет сообщения #{thread} или оно удалено")
-    root = journal.messages.get(msg["thread"]) if msg.get("thread") is not None else msg
-    root = root or msg
+    root = journal.root_of(msg)
     external_id = root.get("external_id") or msg.get("external_id")
     if external_id:
         return external_id, None

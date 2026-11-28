@@ -94,15 +94,15 @@ sys.dont_write_bytecode = True
 if sys.platform.startswith("win"):
     print("agent-diff: Windows не поддерживается — только Linux и macOS", file=sys.stderr)
     sys.exit(3)
+import agent
+import annotate
 import catalog
 import external
 from agent import (
     NEXT_WAIT,
-    annotate,
     ask_question,
     delete_message,
     next_messages,
-    parse_annotate_stdin,
     send_reply,
     withdraw_question,
 )
@@ -257,9 +257,9 @@ def main():
         check_git()
         if args.annotate:
             try:
-                ops = parse_annotate_stdin(sys.stdin.read())
-                payload = annotate(os.path.abspath(args.annotate), ops)
-            except catalog.AnnotateError as e:
+                ops = annotate.parse_annotate_stdin(sys.stdin.read())
+                payload = agent.annotate(os.path.abspath(args.annotate), ops)
+            except annotate.AnnotateError as e:
                 print("\n".join(e.violations), file=sys.stderr)
                 sys.exit(NOTHING)
             emit(payload)

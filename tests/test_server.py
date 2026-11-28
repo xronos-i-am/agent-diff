@@ -47,7 +47,7 @@ IMAGE = {"url": f"data:image/png;base64,{base64.b64encode(PNG).decode()}", "mime
 class WaitAgentTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
-        self.alive = os.path.join(self.dir, "agent.alive")
+        self.alive = catalog.alive_file(self.dir)
 
     def tearDown(self):
         shutil.rmtree(self.dir)
@@ -77,17 +77,18 @@ class ExchangeTest(unittest.TestCase):
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
-        with open(os.path.join(self.dir, "map.json"), "w") as f:
-            json.dump(
-                {
-                    "title": "t",
-                    "head": "h",
-                    "files": [
-                        {"status": "M", "old": "a.py", "new": "a.py", "category": "read", "patch": PATCH, "key": "k"}
-                    ],
-                },
-                f,
-            )
+        catalog.write_analysis(
+            self.dir,
+            {
+                "title": "t",
+                "head": "h",
+                "files": [
+                    {"status": "M", "old": "a.py", "new": "a.py", "category": "read", "patch": PATCH, "key": "k"}
+                ],
+            },
+            "",
+            "",
+        )
         self.bin = tempfile.mkdtemp()
         self.chrome_args = os.path.join(self.bin, "args")
         chrome = os.path.join(self.bin, "google-chrome")
@@ -170,7 +171,7 @@ class ExchangeTest(unittest.TestCase):
         payload = self.post("message", {**self.MESSAGE, "images": [IMAGE]})
         self.assertEqual(payload, {"id": 1, "delivered": True})
         out = json.loads(nxt.communicate(timeout=5)[0])
-        image_path = os.path.join(self.dir, "images")
+        image_path = catalog.images_dir(self.dir)
         names = os.listdir(image_path)
         self.assertEqual(len(names), 1)
         self.assertRegex(names[0], r"^[0-9a-f]{16}\.png$")
@@ -231,22 +232,20 @@ class ExchangeTest(unittest.TestCase):
     def test_next_notices_killed_server(self):
         self.server.kill()
         self.server.wait(timeout=5)
-        url_file = os.path.join(self.dir, "server.url")
-        self.assertTrue(os.path.exists(url_file))
+        self.assertTrue(catalog.has_url(self.dir))
         payload = next_messages(self.dir, wait=0.05)
         self.assertEqual(payload["state"], "done")
         self.assertEqual(payload["display"], "разбор окончен: сервер страницы погас")
-        self.assertFalse(os.path.exists(url_file))
+        self.assertFalse(catalog.has_url(self.dir))
 
     def test_loopback_failure_keeps_live_server_and_falls_back_to_catalog(self):
-        url_file = os.path.join(self.dir, "server.url")
         with (
             mock.patch.object(urllib.request, "urlopen", side_effect=ConnectionRefusedError),
             contextlib.redirect_stderr(io.StringIO()),
         ):
             # --next видит живой замок и оставляет server.url, а не ждёт погасший сервер
             self.assertEqual(next_messages(self.dir, wait=0.05)["state"], "empty")
-            self.assertTrue(os.path.exists(url_file))
+            self.assertTrue(catalog.has_url(self.dir))
             # --open живого сервера не перезапускает и не зовёт start
             self.assertEqual(open_page(self.dir), (ENV, None))
             self.assertEqual(catalog.read_url(self.dir), self.url)
@@ -337,11 +336,10 @@ class StartTest(unittest.TestCase):
         self.assertIn("каталог разметки старой версии", r2.stderr)
 
     def test_stop_clears_url_of_killed_server_and_fails_without_server(self):
-        with open(os.path.join(self.dir, "server.url"), "w") as f:
-            f.write("http://127.0.0.1:9/token/\n")
+        catalog.write_url(self.dir, "http://127.0.0.1:9/token/")
         r = self.run_tool("--stop", self.dir)
         self.assertEqual(r.returncode, 3)
-        self.assertFalse(os.path.exists(os.path.join(self.dir, "server.url")))
+        self.assertFalse(catalog.has_url(self.dir))
 
         r2 = self.run_tool("--stop", self.dir)
         self.assertEqual(r2.returncode, 3)

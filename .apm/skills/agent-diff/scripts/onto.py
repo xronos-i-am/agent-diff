@@ -1,9 +1,9 @@
 """Перенос групп аннотации и сообщений на другой снимок по Дельте между снимками."""
 
-from patch import side_lines
+import annotate
 
 
-def message(n, d, files=None, lines_cache=None):
+def message(n, d, index=None):
     """Сообщение n (человека, вопрос или комментарий агента) на снимке, к которому ведёт дельта d от снимка сообщения.
     Файл удалён — прежний путь и строки None."""
     if n.get("side") != "new":
@@ -18,13 +18,10 @@ def message(n, d, files=None, lines_cache=None):
     start, end = d.line(was, n["start"]), d.line(was, n["end"])
     start, end = (start if start is not None else end), (end if end is not None else start)
     # У комментария аннотации строка должна оставаться в диффе нового снимка
-    if start is not None and n.get("origin") == "annotation" and files is not None:
-        cache = lines_cache if lines_cache is not None else {}
-        fidx = next((i for i, f in enumerate(files) if f.get("new") == moved["path"]), None)
-        if fidx is not None:
-            valid = cache.setdefault(fidx, side_lines(files[fidx].get("patch") or ""))["new"]
-            if start not in valid:
-                start = end = None
+    if start is not None and n.get("origin") == "annotation" and index is not None:
+        fidx = index.new_index(moved["path"])
+        if fidx is not None and not index.has_line(fidx, "new", start):
+            start = end = None
     # Выделенных строк на снимке нет — сообщение остаётся у файла и помечено потерявшим строки
     return {**moved, "start": start, "end": end, "lost": start is None}
 
@@ -32,16 +29,13 @@ def message(n, d, files=None, lines_cache=None):
 def groups(ann_groups, was, files, d):
     """Группы аннотации разобранных файлов was на файлах files нового снимка, к которому ведёт дельта d:
     группы едут за файлом, а файл «читать», которого не было в разборе, — в группу «Без разбора»."""
-    by_new = {f["new"]: i for i, f in enumerate(files) if f["new"]}
-    by_old = {}
-    for i, f in enumerate(files):
-        if f["old"]:
-            by_old.setdefault(f["old"], i)
+    index = annotate.FileIndex(files)
+    by_old = {f["old"]: i for i, f in enumerate(files) if f["old"]}
 
     def where(i):
         new = d.path(was[i]["new"]) if was[i]["new"] else None
         # Файл без новой стороны остаётся в MR, только если был в базе: там он под старым путём
-        return by_new.get(new) if new else by_old.get(was[i]["old"])
+        return index.new_index(new) if new else by_old.get(was[i]["old"])
 
     seen, moved = set(), []
     for g in ann_groups:

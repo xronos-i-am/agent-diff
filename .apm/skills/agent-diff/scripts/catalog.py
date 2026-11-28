@@ -13,7 +13,6 @@ import secrets
 import threading
 
 import discussions
-from patch import side_lines
 
 _ANALYSIS = "map.json"
 # Данные страницы на снимке рабочего дерева новее разобранного: их пишет сервер страницы, а не агент
@@ -58,8 +57,6 @@ _MESSAGE_FIELDS = (
     "images",
     "external_id",
 )
-_ROLES = ("read", "same", "differs")
-_SIDES = ("old", "new")
 
 # Вложения: типы без перекодирования, расширение по проверенному MIME, а не по имени файла
 IMAGE_TYPES = {
@@ -81,14 +78,6 @@ _threads_lock = threading.Lock()
 _journal_lock = threading.Lock()
 
 STATUSES = ("open", "resolved")
-
-
-class AnnotateError(ValueError):
-    """Пачка операций --annotate не прошла проверку: violations — список строк «<место>: <что не так>»."""
-
-    def __init__(self, violations):
-        self.violations = list(violations)
-        super().__init__("\n".join(self.violations))
 
 
 def _file(path, name):
@@ -140,6 +129,25 @@ def read_log(path):
         return ""
 
 
+def append_log(path):
+    """Открывает лог на дозапись и возвращает файл и смещение, с которого пойдут новые строки.
+
+    Вывод окна идёт в этот файл, а по смещению сервер потом читает только то, что написал сам."""
+    f = open(_file(path, _LOG), "a", errors="replace")  # noqa: SIM115 — файл живёт у вызывающего, пока пишет окно
+    f.seek(0, os.SEEK_END)
+    return f, f.tell()
+
+
+def read_log_from(path, pos):
+    """Хвост лога с байтового смещения pos без крайних пробелов; лога нет — пустая строка."""
+    try:
+        with open(_file(path, _LOG), errors="replace") as f:
+            f.seek(pos)
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def _write(path, name, text):
     with open(_file(path, name), "w") as f:
         f.write(text)
@@ -150,15 +158,19 @@ def _remove(path, name):
         os.remove(_file(path, name))
 
 
-def read_analysis(path):
+def read_analysis(path, *, check_version=False):
+    """Данные разбора map.json; check_version — ValueError на каталоге, который `--prepare` записал старой версией."""
     name = _file(path, _ANALYSIS)
     try:
         with open(name) as f:
-            return json.load(f)
+            data = json.load(f)
     except FileNotFoundError:
         raise ValueError(f"нет {name}; запустите --prepare {path}") from None
     except ValueError as e:
         raise ValueError(f"повреждён {name}: {e}; запустите --prepare {path} заново") from None
+    if check_version and any("key" not in f for f in data.get("files", ())):
+        raise ValueError("каталог разметки старой версии — запустите --prepare заново")
+    return data
 
 
 def write_analysis(path, data, read_diff, other_diff):
@@ -324,10 +336,6 @@ def _append_events(path, events):
         f.flush()
 
 
-def _is_pos_int(value):
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
-
-
 def _image_signature_ok(mime, data):
     """Сигнатура байтов соответствует MIME: тип из запроса не подменяет содержимое."""
     if mime == "image/png":
@@ -376,7 +384,7 @@ def store_images(path, images):
         raise ValueError(f"изображения: не больше {MAX_IMAGE_FILES} файлов в сообщении")
     decoded = [_decode_image(item) for item in images]
     total = sum(len(data) for _, _, data in decoded)
-    for mime, _, data in decoded:
+    for _, _, data in decoded:
         if len(data) > MAX_IMAGE_BYTES:
             raise ValueError(f"изображение: больше {MAX_IMAGE_BYTES // (1024 * 1024)} МБ")
     if total > MAX_IMAGES_BYTES:
@@ -390,6 +398,11 @@ def store_images(path, images):
             f.write(data)
         refs.append({"file": f"{_IMAGES}/{filename}", "mime": mime, "name": name})
     return refs
+
+
+def images_dir(path):
+    """Каталог вложений сообщений; есть он не всегда — создаётся с первым изображением."""
+    return _file(path, _IMAGES)
 
 
 def image_file(path, name):
@@ -420,36 +433,6 @@ def read_image(path, name):
     return data, image_mime(name) or "application/octet-stream"
 
 
-def _scattered_themes(groups):
-    """Нарушения: темы, группы которых идут не подряд, — страница считает их разными темами."""
-    done, last, warnings = set(), "", []
-    for i, g in enumerate(groups):
-        theme = g.get("theme") or ""
-        if theme and theme != last and theme in done:
-            warnings.append(f"groups[{i}].theme: группы темы «{theme}» идут не подряд — сгруппируйте их рядом")
-            done.discard(theme)
-        if theme:
-            done.add(theme)
-        last = theme
-    return warnings
-
-
-def _message_record(ev):
-    """Преобразует событие создания сообщения в запись словаря сообщений журнала."""
-    msg = {k: v for k, v in ev.items() if k != "type"}
-    msg.setdefault("canceled", False)
-    msg.setdefault("deleted", False)
-    return msg
-
-
-def _check_extra(obj, allowed, prefix, violations):
-    """Фиксирует лишние поля объекта в список нарушений; возвращает True, если лишние поля найдены."""
-    extra = set(obj) - allowed
-    for k in sorted(extra):
-        violations.append(f"{prefix}: лишнее поле {k}")
-    return bool(extra)
-
-
 class Journal:
     """Состояние журнала в памяти, собранное воспроизведением append-only journal.jsonl.
 
@@ -459,9 +442,9 @@ class Journal:
     def __init__(self, path):
         self.path = path
         self.next_id = 1
-        self.messages = {}
+        self._messages = {}
         self.order = []
-        self.groups = None
+        self._groups = None
         self.delivered = 0
         self.event_count = 0
         self._load()
@@ -475,30 +458,30 @@ class Journal:
         kind = ev.get("type")
         if kind == "message":
             mid = ev["id"]
-            self.messages[mid] = _message_record(ev)
+            self._messages[mid] = discussions.message_record(ev)
             self.order.append(mid)
             if mid >= self.next_id:
                 self.next_id = mid + 1
         elif kind == "edit":
-            msg = self.messages.get(ev["id"])
+            msg = self._messages.get(ev["id"])
             if msg is not None:
                 msg["text"] = ev["text"]
         elif kind == "cancel":
-            msg = self.messages.get(ev["id"])
+            msg = self._messages.get(ev["id"])
             if msg is not None:
                 msg["canceled"] = True
         elif kind == "delete":
-            msg = self.messages.get(ev["id"])
+            msg = self._messages.get(ev["id"])
             if msg is not None:
                 msg["deleted"] = True
         elif kind == "clear":
             # Повторный анализ: прежние сообщения и снимок групп уходят, а сквозная нумерация и delivered —
             # общие для жизни каталога, и новая аннотация получает следующие номера
-            for msg in self.messages.values():
+            for msg in self._messages.values():
                 msg["deleted"] = True
-            self.groups = None
+            self._groups = None
         elif kind == "groups":
-            self.groups = copy.deepcopy(ev.get("groups", []))
+            self._groups = copy.deepcopy(ev.get("groups", []))
         elif kind == "delivered":
             did = ev.get("id", 0)
             if isinstance(did, int) and did > self.delivered:
@@ -509,21 +492,48 @@ class Journal:
         for ev in events:
             self._apply_event(ev)
 
+    def transact(self, plan_fn):
+        """Под замком журнала получает от plan_fn пачку событий и результат, пишет пачку и возвращает результат.
+
+        plan_fn зовётся с этим журналом и только читает его: исключение в plan_fn не пишет ничего."""
+        with _journal_lock:
+            events, result = plan_fn(self)
+            self._commit(events)
+            return result
+
+    def message(self, message_id):
+        """Запись сообщения по номеру или None."""
+        return self._messages.get(message_id)
+
+    def root_of(self, message):
+        """Корневое сообщение треда message; у сообщения без треда — оно само."""
+        if message.get("thread") is None:
+            return message
+        return self._messages.get(message["thread"]) or message
+
+    def current_groups(self):
+        """Текущий снимок групп аннотации или None, если аннотации ещё не было."""
+        return copy.deepcopy(self._groups)
+
+    def snapshot_messages(self):
+        """Копия всех сообщений по номерам, включая удалённые и отменённые: для проверок по текущему состоянию."""
+        return {mid: dict(msg) for mid, msg in self._messages.items()}
+
     def is_deleted(self, message_id):
         """Удалено ли само сообщение или его корневой тред."""
-        msg = self.messages.get(message_id)
+        msg = self._messages.get(message_id)
         if msg is None or msg.get("deleted") or msg.get("canceled"):
             return True
         thread = msg.get("thread")
         if thread is not None:
-            root = self.messages.get(thread)
+            root = self._messages.get(thread)
             if root is None or root.get("deleted") or root.get("canceled"):
                 return True
         return False
 
     def active_messages(self):
         """Все неудалённые и неотменённые сообщения по порядку создания."""
-        return [self.messages[mid] for mid in self.order if not self.is_deleted(mid)]
+        return [self._messages[mid] for mid in self.order if not self.is_deleted(mid)]
 
     def human_messages(self):
         """Активные сообщения человека по порядку (для --next и проверки unanswered)."""
@@ -532,17 +542,17 @@ class Journal:
     def active_summary(self):
         """Текущее активное summary-сообщение или None."""
         for mid in reversed(self.order):
-            m = self.messages[mid]
+            m = self._messages[mid]
             if m.get("origin") == "annotation_summary" and not m.get("deleted"):
                 return m
         return None
 
     def active_group_desc_ids(self):
         """Множество id активных описаний групп, на которые ссылается текущий снимок groups."""
-        if not self.groups:
+        if not self._groups:
             return set()
         out = set()
-        for g in self.groups:
+        for g in self._groups:
             did = g.get("description_id")
             if did is not None and not self.is_deleted(did):
                 out.add(did)
@@ -551,28 +561,28 @@ class Journal:
     def add_human_message(self, message):
         """Дописывает сообщение человека со следующим сквозным id и возвращает его запись.
 
-        Вложения приходят в message["images"] data-URI, а в журнал попадают ссылками на файлы в images/."""
-        thread = message.get("thread")
-        if thread is not None:
-            if not _is_pos_int(thread):
-                raise ValueError(f"некорректный id треда: {thread!r}")
-            if self.is_deleted(thread):
-                raise ValueError(f"тред #{thread} не найден или удалён")
-        external_id = message.get("external_id")
-        if external_id is not None and not discussions.is_external_id(external_id):
-            raise ValueError(f"некорректный внешний id треда: {external_id!r}")
-        # Первое локальное сообщение в импортированном треде — корень треда с привязкой к внешнему id;
-        # ответы в нём идут обычным thread и привязку не дублируют
-        if thread is not None:
-            external_id = None
-            message = {k: v for k, v in message.items() if k != "external_id"}
-        elif external_id is not None and not any(t.get("external_id") == external_id for t in read_threads(self.path)):
-            raise ValueError(f"нет импортированного треда {external_id}")
-        # Новое сообщение человека в треде снова открывает решённый тред
-        if not message.get("kind") and (thread is not None or external_id is not None):
-            set_status(self.path, thread if thread is not None else external_id, "open")
-        reanalyze = message.get("kind") == discussions.REANALYZE
+        Вложения приходят в message["images"] data-URI, а в журнал попадают ссылками на файлы в images/.
+        Проверки идут под замком и до записи: невалидное сообщение не переоткрывает решённый тред."""
         with _journal_lock:
+            thread = message.get("thread")
+            if thread is not None:
+                if not discussions.is_pos_int(thread):
+                    raise ValueError(f"некорректный id треда: {thread!r}")
+                if self.is_deleted(thread):
+                    raise ValueError(f"тред #{thread} не найден или удалён")
+            external_id = message.get("external_id")
+            if external_id is not None and not discussions.is_external_id(external_id):
+                raise ValueError(f"некорректный внешний id треда: {external_id!r}")
+            # Первое локальное сообщение в импортированном треде — корень треда с привязкой к внешнему id;
+            # ответы в нём идут обычным thread и привязку не дублируют
+            if thread is not None:
+                external_id = None
+                message = {k: v for k, v in message.items() if k != "external_id"}
+            elif external_id is not None and not any(
+                t.get("external_id") == external_id for t in read_threads(self.path)
+            ):
+                raise ValueError(f"нет импортированного треда {external_id}")
+            reanalyze = message.get("kind") == discussions.REANALYZE
             text = message.get("text")
             images = store_images(self.path, message.get("images"))
             # Пустое сообщение без картинок ничего не говорит агенту; просьба о повторном анализе текста не несёт
@@ -600,6 +610,9 @@ class Journal:
             self._commit(events)
             if reanalyze:
                 clear_resolved(self.path)
+            # Новое сообщение человека в треде снова открывает решённый тред — только после записи сообщения
+            if not message.get("kind") and (thread is not None or external_id is not None):
+                set_status(self.path, thread if thread is not None else external_id, "open")
             return {k: v for k, v in ev.items() if k != "type"}
 
     def edit_human_message(self, message_id, text):
@@ -607,7 +620,7 @@ class Journal:
         if not isinstance(text, str):
             raise ValueError("пустой текст сообщения")
         with _journal_lock:
-            msg = self.messages.get(message_id)
+            msg = self._messages.get(message_id)
             if msg is None or msg.get("author") != "human":
                 raise ValueError(f"нет сообщения #{message_id}")
             if msg.get("canceled"):
@@ -621,7 +634,7 @@ class Journal:
     def cancel_human_message(self, message_id):
         """Отменяет сообщение человека, которое агент ещё не получил; повторная отмена — не ошибка."""
         with _journal_lock:
-            msg = self.messages.get(message_id)
+            msg = self._messages.get(message_id)
             if msg is None or msg.get("author") != "human":
                 raise ValueError(f"нет сообщения #{message_id}")
             if msg.get("canceled"):
@@ -632,7 +645,7 @@ class Journal:
 
     def mark_delivered(self, message_id):
         """Фиксирует наибольший номер доставленного сообщения человека событием в журнале."""
-        if not _is_pos_int(message_id):
+        if not discussions.is_pos_int(message_id):
             raise ValueError(f"некорректный id delivered: {message_id!r}")
         with _journal_lock:
             if message_id > self.delivered:
@@ -649,18 +662,16 @@ class Journal:
             self._commit([ev])
             return {k: v for k, v in ev.items() if k != "type"}
 
-    def add_reply(self, target_id, text, before_write=None):
+    def add_reply(self, target_id, text):
         """Дописывает ответ агента на любое неудалённое сообщение #target_id; возвращает запись нового #M."""
-        if not _is_pos_int(target_id):
+        if not discussions.is_pos_int(target_id):
             raise ValueError(f"некорректный номер сообщения: {target_id!r}")
         if not isinstance(text, str) or not text.strip():
             raise ValueError("пустой текст ответа")
         with _journal_lock:
-            target = self.messages.get(target_id)
+            target = self._messages.get(target_id)
             if target is None or self.is_deleted(target_id):
                 raise ValueError(f"нет сообщения #{target_id} или оно удалено")
-            if before_write is not None:
-                before_write(target, self.messages)
             root_id = discussions.of_message(target)
             # Ответ агента, как и сообщение человека, снова открывает решённый тред; reanalyze тредом не является
             if target.get("kind") != discussions.REANALYZE:
@@ -680,10 +691,10 @@ class Journal:
 
     def delete_message(self, message_id):
         """Помечает сообщение агента #message_id удалённым (исчезает со страницы вместе со своим тредом)."""
-        if not _is_pos_int(message_id):
+        if not discussions.is_pos_int(message_id):
             raise ValueError(f"некорректный номер сообщения: {message_id!r}")
         with _journal_lock:
-            msg = self.messages.get(message_id)
+            msg = self._messages.get(message_id)
             if msg is None:
                 raise ValueError(f"нет сообщения #{message_id}")
             if msg.get("author") != "agent":
@@ -694,293 +705,19 @@ class Journal:
 
     def withdraw_question(self, question_id):
         """Снимает вопрос агента #question_id (помечает тред resolved)."""
-        if not _is_pos_int(question_id):
+        if not discussions.is_pos_int(question_id):
             raise ValueError(f"некорректный номер вопроса: {question_id!r}")
-        msg = self.messages.get(question_id)
+        msg = self._messages.get(question_id)
         if msg is None or msg.get("origin") != "agent_question" or msg.get("deleted"):
             known = [
                 f"#{mid}"
                 for mid in self.order
-                if self.messages[mid].get("origin") == "agent_question" and not self.messages[mid].get("deleted")
+                if self._messages[mid].get("origin") == "agent_question" and not self._messages[mid].get("deleted")
             ]
             raise ValueError(
                 f"нет вопроса #{question_id}; номер — в выводе --ask" + (f", есть: {', '.join(known)}" if known else "")
             )
         set_status(self.path, question_id, "resolved")
-
-    def apply_annotate(self, ops, files, head):
-        """Атомарно валидирует и применяет пачку операций --annotate.
-
-        При любом нарушении не пишет ничего и бросает AnnotateError со списком нарушений.
-        На успехе возвращает {"ids": [...], "results": [...]}."""
-        if not isinstance(ops, list) or not ops:
-            raise AnnotateError(["корень: нужен непустой список операций"])
-
-        by_path = {}
-        for i, f in enumerate(files):
-            for p in (f.get("old"), f.get("new")):
-                if p:
-                    by_path.setdefault(p, i)
-        reading = [i for i, f in enumerate(files) if f.get("category") == "read"]
-        patch_lines = {}
-
-        def file_side_lines(idx):
-            if idx not in patch_lines:
-                patch_lines[idx] = side_lines(files[idx].get("patch") or "")
-            return patch_lines[idx]
-
-        with _journal_lock:
-            sim_next_id = self.next_id
-            sim_messages = {mid: dict(m) for mid, m in self.messages.items()}
-            active_sum = self.active_summary()
-            sim_summary_id = active_sum["id"] if active_sum else None
-            sim_group_desc_ids = self.active_group_desc_ids()
-
-            violations = []
-            events = []
-            issued_ids = []
-            results = []
-
-            for oi, op in enumerate(ops):
-                prefix = f"op[{oi}]"
-                if not isinstance(op, dict):
-                    violations.append(f"{prefix}: ожидался объект операции")
-                    continue
-                kind = op.get("op")
-                if kind == "summary":
-                    has_extra = _check_extra(op, {"op", "text"}, prefix, violations)
-                    text = op.get("text")
-                    if not isinstance(text, str) or not text.strip():
-                        violations.append(f"{prefix}.text: ожидалась непустая строка")
-                        continue
-                    if has_extra:
-                        continue
-                    if sim_summary_id is not None:
-                        events.append({"type": "delete", "id": sim_summary_id})
-                        sim_messages[sim_summary_id]["deleted"] = True
-                    mid = sim_next_id
-                    sim_next_id += 1
-                    ev = {"type": "message", "id": mid, "author": "agent", "origin": "annotation_summary", "text": text}
-                    events.append(ev)
-                    sim_messages[mid] = _message_record(ev)
-                    sim_summary_id = mid
-                    issued_ids.append(mid)
-                    results.append({"op": "summary", "id": mid})
-
-                elif kind == "groups":
-                    _check_extra(op, {"op", "groups"}, prefix, violations)
-                    raw_groups = op.get("groups")
-                    if not isinstance(raw_groups, list):
-                        violations.append(f"{prefix}.groups: ожидался список групп")
-                        continue
-                    op_errors_before = len(violations)
-                    seen_files = {}
-                    seen_desc_ids = set()
-                    built_groups = []
-                    desc_ids_out = []
-                    new_events = []
-                    new_ids = []
-
-                    for gi, g in enumerate(raw_groups):
-                        gp = f"{prefix}.groups[{gi}]"
-                        if not isinstance(g, dict):
-                            violations.append(f"{gp}: ожидался объект группы")
-                            continue
-                        _check_extra(g, {"title", "theme", "files", "description", "description_id"}, gp, violations)
-                        title = g.get("title")
-                        if not isinstance(title, str):
-                            violations.append(f"{gp}.title: ожидалась строка")
-                        theme = g.get("theme")
-                        if theme is not None and not isinstance(theme, str):
-                            violations.append(f"{gp}.theme: ожидалась строка")
-
-                        has_desc = g.get("description") is not None
-                        has_desc_id = g.get("description_id") is not None
-                        desc_id = None
-                        if has_desc and has_desc_id:
-                            violations.append(f"{gp}: нельзя задавать description и description_id одновременно")
-                        elif has_desc:
-                            desc = g["description"]
-                            if not isinstance(desc, str):
-                                violations.append(f"{gp}.description: ожидалась строка")
-                            elif desc.strip():
-                                mid = sim_next_id
-                                sim_next_id += 1
-                                ev = {
-                                    "type": "message",
-                                    "id": mid,
-                                    "author": "agent",
-                                    "origin": "annotation_group",
-                                    "text": desc,
-                                }
-                                new_events.append(ev)
-                                sim_messages[mid] = _message_record(ev)
-                                desc_id = mid
-                                new_ids.append(mid)
-                        elif has_desc_id:
-                            did = g["description_id"]
-                            if not _is_pos_int(did):
-                                violations.append(f"{gp}.description_id: ожидалось положительное целое число")
-                            else:
-                                ref = sim_messages.get(did)
-                                if ref is None or ref.get("deleted") or ref.get("origin") != "annotation_group":
-                                    violations.append(f"{gp}.description_id: нет активного описания группы #{did}")
-                                elif did in seen_desc_ids:
-                                    violations.append(
-                                        f"{gp}.description_id: описание #{did} уже привязано к другой группе"
-                                    )
-                                else:
-                                    seen_desc_ids.add(did)
-                                    desc_id = did
-
-                        raw_files = g.get("files")
-                        if not isinstance(raw_files, list):
-                            violations.append(f"{gp}.files: ожидался список файлов")
-                            raw_files = []
-                        built_files = []
-                        for fi, item in enumerate(raw_files):
-                            fp = f"{gp}.files[{fi}]"
-                            if not isinstance(item, dict):
-                                violations.append(f"{fp}: ожидался объект файла")
-                                continue
-                            _check_extra(item, {"path", "role", "note"}, fp, violations)
-                            fpath = item.get("path")
-                            if not isinstance(fpath, str) or not fpath:
-                                violations.append(f"{fp}.path: ожидалась непустая строка")
-                                continue
-                            fidx = by_path.get(fpath)
-                            if fidx is None:
-                                violations.append(f"{fp}: в MR нет файла {fpath}")
-                            elif fidx in seen_files:
-                                violations.append(
-                                    f"{fp}: файл {fpath} уже в группе groups[{seen_files[fidx]}] — оставь его в одной группе"
-                                )
-                            else:
-                                seen_files[fidx] = gi
-                            role = item.get("role", "read")
-                            if role not in _ROLES:
-                                violations.append(f"{fp}.role: {role!r} — не из допустимых: read, same, differs")
-                            note = item.get("note", "")
-                            if not isinstance(note, str):
-                                violations.append(f"{fp}.note: ожидалась строка")
-                            built_files.append(
-                                {"path": fpath, "role": role, "note": note if isinstance(note, str) else ""}
-                            )
-
-                        desc_ids_out.append(desc_id)
-                        entry = {"title": title if isinstance(title, str) else "", "files": built_files}
-                        if theme:
-                            entry["theme"] = theme
-                        if desc_id is not None:
-                            entry["description_id"] = desc_id
-                        built_groups.append(entry)
-
-                    for msg in _scattered_themes(built_groups):
-                        violations.append(f"{prefix}.{msg}")
-                    lost_reading = [i for i in reading if i not in seen_files]
-                    if lost_reading:
-                        names = ", ".join(files[i].get("new") or files[i].get("old") or "" for i in lost_reading)
-                        violations.append(f"{prefix}.groups: файлы «читать» без группы ({len(lost_reading)}): {names}")
-
-                    if len(violations) == op_errors_before:
-                        events.extend(new_events)
-                        events.append({"type": "groups", "groups": built_groups})
-                        new_desc_set = {d for d in desc_ids_out if d is not None}
-                        for old_did in sorted(sim_group_desc_ids - new_desc_set):
-                            if not sim_messages[old_did].get("deleted"):
-                                events.append({"type": "delete", "id": old_did})
-                                sim_messages[old_did]["deleted"] = True
-                        sim_group_desc_ids = new_desc_set
-                        issued_ids.extend(new_ids)
-                        results.append({"op": "groups", "description_ids": desc_ids_out})
-
-                elif kind == "comment":
-                    _check_extra(op, {"op", "path", "side", "line", "text"}, prefix, violations)
-                    op_errors_before = len(violations)
-                    fpath = op.get("path")
-                    fidx = None
-                    if not isinstance(fpath, str) or not fpath:
-                        violations.append(f"{prefix}.path: ожидалась непустая строка")
-                    else:
-                        fidx = by_path.get(fpath)
-                        if fidx is None:
-                            violations.append(f"{prefix}.path: файла {fpath} нет в MR")
-                    side = op.get("side", "new")
-                    if side not in _SIDES:
-                        violations.append(f"{prefix}.side: {side!r} — не из допустимых: old, new")
-                    if "line" not in op:
-                        violations.append(f"{prefix}: нет поля line")
-                        line = None
-                    else:
-                        line = op["line"]
-                        if line is not None and not _is_pos_int(line):
-                            violations.append(f"{prefix}.line: ожидалось целое число >= 1 или null")
-                        elif (
-                            line is not None
-                            and fidx is not None
-                            and side in _SIDES
-                            and line not in file_side_lines(fidx)[side]
-                        ):
-                            violations.append(f"{prefix}.line: {fpath}:{line} ({side}) нет в диффе")
-                    text = op.get("text")
-                    if not isinstance(text, str) or not text.strip():
-                        violations.append(f"{prefix}.text: ожидалась непустая строка")
-
-                    if len(violations) == op_errors_before:
-                        mid = sim_next_id
-                        sim_next_id += 1
-                        ev = {
-                            "type": "message",
-                            "id": mid,
-                            "author": "agent",
-                            "origin": "annotation",
-                            "path": fpath,
-                            "side": side,
-                            "start": line,
-                            "end": line,
-                            "text": text,
-                            **({"snapshot": head} if head else {}),
-                        }
-                        events.append(ev)
-                        sim_messages[mid] = _message_record(ev)
-                        issued_ids.append(mid)
-                        results.append({"op": "comment", "id": mid, "path": fpath, "side": side, "line": line})
-
-                elif kind == "delete":
-                    has_extra = _check_extra(op, {"op", "id"}, prefix, violations)
-                    mid = op.get("id")
-                    if not _is_pos_int(mid):
-                        violations.append(f"{prefix}.id: ожидалось положительное целое число")
-                        continue
-                    target = sim_messages.get(mid)
-                    if target is None:
-                        violations.append(f"{prefix}.id: нет сообщения #{mid}")
-                        continue
-                    if target.get("author") != "agent":
-                        violations.append(f"{prefix}.id: сообщение #{mid} не от агента")
-                        continue
-                    if target.get("deleted"):
-                        violations.append(f"{prefix}.id: сообщение #{mid} уже удалено")
-                        continue
-                    if has_extra:
-                        continue
-                    events.append({"type": "delete", "id": mid})
-                    target["deleted"] = True
-                    if sim_summary_id == mid:
-                        sim_summary_id = None
-                    sim_group_desc_ids.discard(mid)
-                    results.append({"op": "delete", "id": mid})
-
-                else:
-                    violations.append(
-                        f"{prefix}.op: неизвестная операция {kind!r}; допустимы: summary, groups, comment, delete"
-                    )
-
-            if violations:
-                raise AnnotateError(violations)
-
-            self._commit(events)
-            return {"ids": issued_ids, "results": results}
 
 
 def load_journal(path):
@@ -1018,9 +755,13 @@ def owns_wait(path, me):
         return f.read() == me
 
 
+def alive_file(path):
+    return _file(path, _ALIVE)
+
+
 def touch_alive(path):
     """Отмечает, что агент слушает сообщения."""
-    alive = _file(path, _ALIVE)
+    alive = alive_file(path)
     with open(alive, "a"):
         os.utime(alive)
 
@@ -1028,7 +769,7 @@ def touch_alive(path):
 def alive_at(path):
     """Когда агент последний раз отметился или None, если ни разу."""
     try:
-        return os.path.getmtime(_file(path, _ALIVE))
+        return os.path.getmtime(alive_file(path))
     except OSError:
         return None
 

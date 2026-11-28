@@ -10,6 +10,19 @@ GITHUB = "gh:"
 GITLAB = "gl:"
 
 
+def is_pos_int(value):
+    """Положительное целое, а не bool: id сообщения, строки или треда."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def message_record(ev):
+    """Событие создания сообщения как запись журнала: без type, с флагами отмены и удаления по умолчанию."""
+    msg = {k: v for k, v in ev.items() if k != "type"}
+    msg.setdefault("canceled", False)
+    msg.setdefault("deleted", False)
+    return msg
+
+
 def is_external_id(value):
     """Внешний id импортированного треда: gh:<id> или gl:<id>."""
     return isinstance(value, str) and value.startswith((GITHUB, GITLAB)) and len(value) > 3
@@ -17,7 +30,7 @@ def is_external_id(value):
 
 def parse_thread_key(value):
     """id треда: целый номер корневого сообщения #N или внешний gh:/gl:; иначе ValueError."""
-    if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+    if is_pos_int(value):
         return value
     if is_external_id(value):
         return value
@@ -111,7 +124,7 @@ def collect(journal, ann_groups, resolved=None, carried=None, external=None):
         did = g.get("description_id")
         if did is None or g.get("placeholder") or journal.is_deleted(did):
             continue
-        msg = journal.messages[did]
+        msg = journal.message(did)
         found.append(
             {
                 "id": did,

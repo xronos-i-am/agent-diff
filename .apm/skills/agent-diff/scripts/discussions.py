@@ -5,6 +5,24 @@
 REANALYZE = "reanalyze"
 FEEDBACK = "feedback"
 
+# Внешний id импортированного треда: префикс провайдера и payload за ним
+GITHUB = "gh:"
+GITLAB = "gl:"
+
+
+def is_external_id(value):
+    """Внешний id импортированного треда: gh:<id> или gl:<id>."""
+    return isinstance(value, str) and value.startswith((GITHUB, GITLAB)) and len(value) > 3
+
+
+def parse_thread_key(value):
+    """id треда: целый номер корневого сообщения #N или внешний gh:/gl:; иначе ValueError."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+        return value
+    if is_external_id(value):
+        return value
+    raise ValueError("нет id треда")
+
 
 def of_message(message):
     """Целочисленный id треда, в который входит сообщение message (номер корневого сообщения)."""

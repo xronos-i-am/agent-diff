@@ -103,12 +103,11 @@ from agent import (
     delete_message,
     next_messages,
     parse_annotate_stdin,
-    publish,
     send_reply,
     withdraw_question,
 )
 from analysis import Analysis, env_text
-from client import open_page, start, stop
+from client import HttpClient, open_page, start, stop
 from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, check_git, out, repo_root
 from output import emit
 from prepare import prepare
@@ -286,7 +285,7 @@ def main():
             if args.thread is not None and args.thread < 1:
                 die("--thread — положительный номер сообщения", USAGE)
             emit(
-                publish(
+                external.publish(
                     os.path.abspath(args.publish),
                     text,
                     thread=args.thread,
@@ -294,6 +293,7 @@ def main():
                     file=args.path,
                     side=args.side,
                     line=args.line,
+                    client=HttpClient(),
                 )
             )
             return
@@ -394,9 +394,7 @@ def analysis(args):
     # Обсуждения PR/MR импортируются при --prepare; нет gh, glab или сети — предупреждение, а страница живёт
     threads, warning = None, None
     if path and target.review:
-        threads, warning = external.fetch_threads(root, target.review, result.data()["files"])
-        if threads is not None:
-            catalog.write_threads(path, external.merge_threads(catalog.read_threads(path), threads))
+        threads, warning = external.import_threads(path, root, target.review, result.data()["files"])
         if warning:
             result.env.append({"problem": warning, "impact": "на странице разбор без обсуждений PR/MR"})
             result.env_text = env_text(result.env)

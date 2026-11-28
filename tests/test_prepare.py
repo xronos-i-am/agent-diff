@@ -20,6 +20,7 @@ SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent
 sys.path.insert(0, SCRIPTS)
 import analysis
 import catalog
+import external
 import gitcmd
 import live
 import mechanics
@@ -1159,12 +1160,13 @@ class PrepareThreads(unittest.TestCase):
         self.git("clone", "-q", hub, self.work)
         self.git("-C", self.work, "config", f"url.{hub}.insteadOf", "https://github.com/corp/app")
         self.git("-C", self.work, "remote", "set-url", "origin", "https://github.com/corp/app")
+        # Путь без gh: из нужных prepare инструментов оставляем git, difftastic не обязателен
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
-        self.gh = os.path.join(self.bin, "gh")
-        with open(self.gh, "w") as f:
-            f.write(f"#!/usr/bin/env python3\nimport sys\nprint({json.dumps(json.dumps(self.GITHUB))})\n")
-        os.chmod(self.gh, 0o755)
+        for tool in ("git", "difft"):
+            found = shutil.which(tool)
+            if found:
+                os.symlink(found, os.path.join(self.bin, tool))
 
     def git(self, *args):
         subprocess.run(["git", *args], check=True, capture_output=True, env=self.env)
@@ -1173,19 +1175,8 @@ class PrepareThreads(unittest.TestCase):
         with open(os.path.join(root, name), "w") as f:
             f.write(text)
 
-    def prepare(self, path=None):
-        if path:
-            search = self.bin + os.pathsep + os.environ["PATH"]
-        else:
-            # Путь без gh: из нужных prepare инструментов оставляем git, difftastic не обязателен
-            nogh = os.path.join(self.tmp, "nogh")
-            os.makedirs(nogh, exist_ok=True)
-            for tool in ("git", "difft"):
-                found = shutil.which(tool)
-                if found:
-                    os.symlink(found, os.path.join(nogh, tool))
-            search = nogh
-        env = dict(self.env, PATH=search)
+    def prepare(self):
+        env = dict(self.env, PATH=self.bin)
         out = os.path.join(self.tmp, "out")
         r = subprocess.run(
             [
@@ -1204,12 +1195,21 @@ class PrepareThreads(unittest.TestCase):
         )
         return r, out
 
-    def test_prepare_imports_open_threads_and_prints_compact_summary(self):
-        r, out = self.prepare(path=True)
+    def test_import_threads_writes_threads_file_and_compact_summary(self):
+        # --prepare без gh даёт карту; импорт идёт через модуль с подменным адаптером CLI
+        r, out = self.prepare()
         self.assertEqual(r.returncode, 0, r.stderr)
-        payload = json.loads(r.stdout)
+        data = catalog.read_analysis(out)
+        self.assertEqual(data["review"], {"kind": "pr", "number": 1, "host": "github.com", "repo": "corp/app"})
+        threads, warning = external.import_threads(
+            out, data["root"], data["review"], data["files"], runner=lambda root, cmd: (self.GITHUB, None)
+        )
+        self.assertIsNone(warning)
+        with open(os.path.join(out, "threads.json")) as f:
+            [thread] = json.load(f)
+        self.assertEqual((thread["external_id"], thread["line"]), ("gh:PRRT_1", 2))
         self.assertEqual(
-            payload["threads"],
+            external.compact_threads(threads),
             [
                 {
                     "external_id": "gh:PRRT_1",
@@ -1224,11 +1224,6 @@ class PrepareThreads(unittest.TestCase):
                 }
             ],
         )
-        with open(os.path.join(out, "threads.json")) as f:
-            [thread] = json.load(f)
-        self.assertEqual((thread["external_id"], thread["line"]), ("gh:PRRT_1", 2))
-        data = catalog.read_analysis(out)
-        self.assertEqual(data["review"], {"kind": "pr", "number": 1, "host": "github.com", "repo": "corp/app"})
 
     def test_without_gh_import_is_skipped_with_warning(self):
         r, out = self.prepare()

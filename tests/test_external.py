@@ -1,18 +1,36 @@
-"""Обсуждения PR/MR: разбор ответов GitHub и GitLab, фильтрация ботов, якоря, слияние и публикация."""
+"""Обсуждения PR/MR: разбор ответов GitHub и GitLab, фильтрация ботов, якоря, слияние, импорт, обновление
+и публикация через инжектируемый адаптер CLI."""
 
+import fcntl
 import os
+import shutil
 import sys
+import tempfile
 import unittest
-from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts"))
+import catalog
 import external
+from client import InProcessClient
+from session import ReviewSession, Timings
 
 PATCH = "@@ -1,2 +1,3 @@\n a\n-b\n+B\n+C\n"
 FILES = [{"old": "a.py", "new": "a.py", "patch": PATCH}]
 GITHUB = {"kind": "pr", "number": 3, "host": "github.com", "repo": "o/r"}
 GITLAB = {"kind": "mr", "number": 4, "host": "gitlab.example.com", "repo": "g/r"}
+
+
+class ScriptedCli:
+    """Подменный gh/glab: отдаёт ответы по очереди и запоминает команды."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.cmds = []
+
+    def __call__(self, root, cmd):
+        self.cmds.append(cmd)
+        return self.answers.pop(0)
 
 
 def github_node(identifier, *, resolved=False, bot=False, line=3, outdated=False):
@@ -204,53 +222,217 @@ class Merge(unittest.TestCase):
         self.assertFalse(merged[0]["resolved_externally"])
 
 
+class Keys(unittest.TestCase):
+    def test_source_and_label_come_from_external_id(self):
+        self.assertEqual(external.source_of("gh:PRRT_1"), "github")
+        self.assertEqual(external.source_of("gl:disc1"), "gitlab")
+        self.assertEqual(external.label_of("gh:PRRT_1"), "GitHub")
+        self.assertEqual(external.label_of("gl:disc1"), "GitLab")
+
+    def test_index_threads_maps_external_id_to_thread(self):
+        threads = [{"external_id": "gh:1", "url": "u1"}, {"external_id": "gl:2", "url": "u2"}]
+        self.assertEqual(external.index_threads(threads), {"gh:1": threads[0], "gl:2": threads[1]})
+        self.assertEqual(external.index_threads(None), {})
+
+
+class RunCli(unittest.TestCase):
+    """Адаптер gh/glab: отсутствие CLI и не-JSON — предупреждение, а не исключение."""
+
+    def test_missing_cli_is_a_warning(self):
+        data, warning = external.run_cli(".", ["definitely-no-such-cli-agent-diff"])
+        self.assertIsNone(data)
+        self.assertIn("нет definitely-no-such-cli-agent-diff", warning)
+
+    def test_json_output_is_parsed(self):
+        data, warning = external.run_cli(".", [sys.executable, "-c", "print('{\"a\": 1}')"])
+        self.assertIsNone(warning)
+        self.assertEqual(data, {"a": 1})
+
+    def test_failure_and_non_json_are_warnings(self):
+        code = "import sys; print('boom', file=sys.stderr); sys.exit(2)"
+        data, warning = external.run_cli(".", [sys.executable, "-c", code])
+        self.assertIsNone(data)
+        self.assertIn("не вернул обсуждения: boom", warning)
+
+        data, warning = external.run_cli(".", [sys.executable, "-c", "print('не json')"])
+        self.assertIsNone(data)
+        self.assertIn("ответил не JSON", warning)
+
+
 class Fetch(unittest.TestCase):
+    def test_github_pages_are_combined(self):
+        cli = ScriptedCli(
+            (github_page([github_node("a")], next_page=True), None),
+            (github_page([github_node("b")]), None),
+        )
+        threads, warning = external.fetch_threads(".", GITHUB, FILES, runner=cli)
+        self.assertIsNone(warning)
+        self.assertEqual([t["external_id"] for t in threads], ["gh:a", "gh:b"])
+        self.assertEqual(len(cli.cmds), 2)
+
     def test_without_cli_import_is_skipped_with_warning(self):
-        with mock.patch("shutil.which", return_value=None):
-            threads, warning = external.fetch_threads(".", GITHUB, FILES)
+        cli = ScriptedCli((None, "нет gh — обсуждения PR/MR не импортированы"))
+        threads, warning = external.fetch_threads(".", GITHUB, FILES, runner=cli)
         self.assertIsNone(threads)
         self.assertIn("нет gh", warning)
 
-    def test_github_pages_are_combined(self):
-        pages = [github_page([github_node("a")], next_page=True), github_page([github_node("b")])]
-        with mock.patch.object(external, "_run", side_effect=[(p, None) for p in pages]) as run:
-            threads, warning = external.fetch_threads(".", GITHUB, FILES)
+
+class ImportThreads(unittest.TestCase):
+    """Импорт --prepare: свежие треды сливаются с threads.json, а сбой файл не трогает."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        catalog.write_threads(self.dir, [{"external_id": "gh:old", "resolved_externally": False}])
+
+    def test_fetched_threads_are_merged_into_threads_file(self):
+        cli = ScriptedCli((github_page([github_node("new")]), None))
+        threads, warning = external.import_threads(self.dir, ".", GITHUB, FILES, runner=cli)
         self.assertIsNone(warning)
-        self.assertEqual([t["external_id"] for t in threads], ["gh:a", "gh:b"])
-        self.assertEqual(run.call_count, 2)
+        self.assertEqual([t["external_id"] for t in threads], ["gh:new", "gh:old"])
+        self.assertTrue(threads[1]["resolved_externally"])
+        self.assertEqual(catalog.read_threads(self.dir), threads)
+
+    def test_failure_keeps_previous_threads(self):
+        cli = ScriptedCli((None, "нет gh — обсуждения PR/MR не импортированы"))
+        threads, warning = external.import_threads(self.dir, ".", GITHUB, FILES, runner=cli)
+        self.assertIsNone(threads)
+        self.assertIn("нет gh", warning)
+        self.assertEqual(catalog.read_threads(self.dir), [{"external_id": "gh:old", "resolved_externally": False}])
+
+
+class RefreshThreads(unittest.TestCase):
+    """Обновление открытых тредов по карте: сливает по external_id и не держит замок на время CLI."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        catalog.write_analysis(
+            self.dir,
+            {"title": "t", "head": "h", "root": ".", "files": FILES, "review": GITHUB},
+            "",
+            "",
+        )
+
+    def pretend_fetch(self, fetched, warning):
+        cli = ScriptedCli((fetched, warning))
+        return lambda: external.refresh_threads(self.dir, runner=cli)
+
+    def test_merge_marks_missing_external_thread_resolved(self):
+        catalog.write_threads(self.dir, [{"external_id": "gh:2", "resolved_externally": False}])
+        res = self.pretend_fetch(github_page([github_node("1")]), None)()
+        self.assertEqual((res["added"], res["updated"], res["resolved"], res["total"]), (1, 0, 1, 2))
+        threads = catalog.read_threads(self.dir)
+        self.assertEqual([t["external_id"] for t in threads], ["gh:1", "gh:2"])
+        self.assertTrue(threads[1]["resolved_externally"])
+
+    def test_warning_keeps_previous_threads_and_zero_counters(self):
+        catalog.write_threads(self.dir, [{"external_id": "gh:1"}])
+        res = self.pretend_fetch(None, "нет gh")()
+        self.assertEqual(res, {"added": 0, "updated": 0, "resolved": 0, "total": 0, "warning": "нет gh"})
+        self.assertEqual(catalog.read_threads(self.dir), [{"external_id": "gh:1"}])
+
+    def test_without_review_refused(self):
+        catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
+        with self.assertRaises(ValueError):
+            external.refresh_threads(self.dir)
+
+    def test_cli_runs_without_holding_threads_lock(self):
+        # Сеть не должна держать threads.lock: иначе следующая запись ждёт ответа gh
+        held = []
+
+        def runner(root, cmd):
+            with open(os.path.join(self.dir, "threads.lock"), "a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    held.append(cmd)
+            return [], None
+
+        external.refresh_threads(self.dir, runner=runner)
+        self.assertEqual(held, [])
 
 
 class Publish(unittest.TestCase):
+    """Публикация через адаптер CLI: ответ в импортированный тред и новый inline-комментарий локального."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        catalog.write_analysis(
+            self.dir,
+            {"title": "t", "head": "h", "root": ".", "files": FILES, "review": GITHUB},
+            "",
+            "",
+        )
+        self.journal = catalog.Journal(self.dir)
+        catalog.write_threads(self.dir, [{"external_id": "gh:PRRT_1", "messages": []}])
+
     def test_github_reply_goes_to_review_thread(self):
         answer = {"data": {"addPullRequestReviewThreadReply": {"comment": {"url": "https://gh/c"}}}}
-        with mock.patch.object(external, "_run", return_value=(answer, None)) as run:
-            res, warning = external.publish_comment(".", GITHUB, "ответ", external_id="gh:PRRT_1")
-        self.assertIsNone(warning)
+        cli = ScriptedCli((answer, None), ([], None))
+        res = external.publish(self.dir, "ответ", external_id="gh:PRRT_1", runner=cli)
         self.assertEqual(res["url"], "https://gh/c")
-        cmd = run.call_args.args[1]
+        cmd = cli.cmds[0]
         self.assertIn("addPullRequestReviewThreadReply", " ".join(cmd))
         self.assertIn("id=PRRT_1", cmd)
 
     def test_github_new_comment_carries_line_side_and_commit(self):
-        with mock.patch.object(external, "_run", return_value=({"html_url": "https://gh/n"}, None)) as run:
-            res, _ = external.publish_comment(".", GITHUB, "новое", path="a.py", side="new", line=3, head="abc")
+        cli = ScriptedCli(({"html_url": "https://gh/n"}, None), ([], None))
+        res = external.publish(self.dir, "новое", file="a.py", side="new", line=3, runner=cli)
         self.assertEqual(res["url"], "https://gh/n")
-        cmd = run.call_args.args[1]
+        cmd = cli.cmds[0]
         self.assertIn("repos/o/r/pulls/3/comments", cmd)
         self.assertIn("side=RIGHT", cmd)
-        self.assertIn("commit_id=abc", cmd)
+        self.assertIn("commit_id=h", cmd)
+
+    def test_local_root_without_external_id_becomes_new_comment(self):
+        root = self.journal.add_human_message(
+            {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x", "text": "замечание"}
+        )
+        cli = ScriptedCli(({"html_url": "https://gh/n"}, None), ([], None))
+        external.publish(self.dir, "итог", thread=root["id"], runner=cli)
+        cmd = " ".join(cli.cmds[0])
+        self.assertIn("path=a.py", cmd)
+        self.assertIn("side=RIGHT", cmd)
+        self.assertIn("line=3", cmd)
+
+    def test_reply_in_local_thread_takes_root_anchor(self):
+        # У ответа в локальном треде своего якоря нет: публикуется к строке корня
+        root = self.journal.add_human_message(
+            {"path": "a.py", "side": "old", "start": 2, "end": 2, "code": "y", "text": "замечание"}
+        )
+        reply = self.journal.add_human_message({"text": "ещё", "thread": root["id"]})
+        cli = ScriptedCli(({"html_url": "https://gh/n"}, None), ([], None))
+        external.publish(self.dir, "итог", thread=reply["id"], runner=cli)
+        cmd = " ".join(cli.cmds[0])
+        self.assertIn("path=a.py", cmd)
+        self.assertIn("side=LEFT", cmd)
+        self.assertIn("line=2", cmd)
 
     def test_gitlab_reply_goes_to_discussion(self):
-        with mock.patch.object(external, "_run", return_value=({"id": 9}, None)) as run:
-            res, _ = external.publish_comment(".", GITLAB, "ответ", external_id="gl:disc1")
+        catalog.write_analysis(
+            self.dir,
+            {"title": "t", "head": "h", "root": ".", "files": FILES, "review": GITLAB},
+            "",
+            "",
+        )
+        cli = ScriptedCli(({"id": 9}, None), ([], None))
+        res = external.publish(self.dir, "ответ", external_id="gl:disc1", runner=cli)
         self.assertTrue(res["url"].endswith("#note_9"))
-        self.assertIn("discussions/disc1/notes", " ".join(run.call_args.args[1]))
+        self.assertIn("discussions/disc1/notes", " ".join(cli.cmds[0]))
 
     def test_gitlab_new_comment_takes_diff_refs(self):
+        catalog.write_analysis(
+            self.dir,
+            {"title": "t", "head": "h", "root": ".", "files": FILES, "review": GITLAB},
+            "",
+            "",
+        )
         refs = {"base_sha": "b", "head_sha": "h", "start_sha": "s"}
-        with mock.patch.object(external, "_run", side_effect=[(refs, None), ({"notes": [{"id": 5}]}, None)]) as run:
-            external.publish_comment(".", GITLAB, "новое", path="a.py", side="old", line=2)
-        cmd = " ".join(run.call_args.args[1])
+        cli = ScriptedCli((refs, None), ({"notes": [{"id": 5}]}, None), ([], None))
+        external.publish(self.dir, "новое", file="a.py", side="old", line=2, runner=cli)
+        cmd = " ".join(cli.cmds[1])
         self.assertIn("position[base_sha]=b", cmd)
         self.assertIn("position[old_line]=2", cmd)
 
@@ -258,6 +440,54 @@ class Publish(unittest.TestCase):
         res, warning = external.publish_comment(".", GITHUB, "   ")
         self.assertIsNone(res)
         self.assertIn("пустой", warning)
+
+    def test_invalid_external_id_is_rejected(self):
+        res, warning = external.publish_comment(".", GITHUB, "текст", external_id="PRRT_1")
+        self.assertIsNone(res)
+        self.assertIn("некорректный внешний id", warning)
+
+    def test_refresh_failure_does_not_undo_published_comment(self):
+        # Комментарий уже в PR/MR: сбой обновления threads.json не должен превращать успех в ошибку
+        def runner(root, cmd):
+            if cmd[0] == "gh" and "comments" in " ".join(cmd):
+                return {"html_url": "https://gh/n"}, None
+            raise OSError("сеть отвалилась")
+
+        res = external.publish(self.dir, "новое", file="a.py", side="new", line=3, runner=runner)
+        self.assertEqual(res["url"], "https://gh/n")
+
+    def test_open_server_refreshes_threads_after_publish(self):
+        root = self.journal.add_human_message({"text": "вопрос", "external_id": "gh:PRRT_1"})
+        cli = ScriptedCli(
+            ({"html_url": "https://gh/n"}, None),
+            (github_page([github_node("fresh")]), None),
+        )
+        session = ReviewSession(
+            self.dir,
+            journal=catalog.Journal(self.dir),
+            timings=Timings(listen_poll=0),
+            external_runner=cli,
+        )
+        external.publish(self.dir, "итог", thread=root["id"], client=InProcessClient(session), runner=cli)
+        threads = {t["external_id"]: t for t in catalog.read_threads(self.dir)}
+        self.assertIn("gh:fresh", threads)
+        self.assertTrue(threads["gh:PRRT_1"]["resolved_externally"])
+
+    def test_without_server_refreshes_threads_locally(self):
+        root = self.journal.add_human_message({"text": "вопрос", "external_id": "gh:PRRT_1"})
+        cli = ScriptedCli(
+            ({"html_url": "https://gh/n"}, None),
+            (github_page([github_node("fresh")]), None),
+        )
+        external.publish(self.dir, "итог", thread=root["id"], runner=cli)
+        threads = {t["external_id"]: t for t in catalog.read_threads(self.dir)}
+        self.assertIn("gh:fresh", threads)
+        self.assertTrue(threads["gh:PRRT_1"]["resolved_externally"])
+
+    def test_without_review_refused(self):
+        catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
+        with self.assertRaises(ValueError):
+            external.publish(self.dir, "текст", external_id="gh:1")
 
 
 class Summary(unittest.TestCase):

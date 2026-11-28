@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -13,7 +14,8 @@ from unittest import mock
 
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts"))
+SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
+sys.path.insert(0, SCRIPTS)
 import catalog
 
 PATCH = "@@ -1,2 +1,3 @@\n a\n-b\n+B\n+C\n"
@@ -363,6 +365,52 @@ class ExternalThreads(CatalogCase):
         with open(catalog.threads_file(self.dir), "w") as f:
             f.write("{")
         self.assertEqual(catalog.read_threads(self.dir), [])
+
+    def test_update_threads_returns_old_and_merged_and_writes_atomically(self):
+        catalog.write_threads(self.dir, [{"external_id": "gh:1"}])
+        old, updated = catalog.update_threads(self.dir, lambda threads: threads + [{"external_id": "gh:2"}])
+        self.assertEqual(old, [{"external_id": "gh:1"}])
+        self.assertEqual([t["external_id"] for t in updated], ["gh:1", "gh:2"])
+        self.assertEqual(catalog.read_threads(self.dir), updated)
+
+    def test_update_threads_creates_missing_catalog_and_reads_no_file_as_empty(self):
+        path = os.path.join(self.dir, "new")
+        old, updated = catalog.update_threads(path, lambda threads: [{"external_id": "gh:1"}])
+        self.assertEqual(old, [])
+        self.assertEqual(catalog.read_threads(path), updated)
+
+    def test_concurrent_update_threads_keeps_every_merge(self):
+        def merge(identifier):
+            return lambda threads: threads + [{"external_id": f"gh:{identifier}"}]
+
+        workers = [threading.Thread(target=catalog.update_threads, args=(self.dir, merge(i))) for i in range(20)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        self.assertEqual(
+            sorted(t["external_id"] for t in catalog.read_threads(self.dir)),
+            sorted(f"gh:{i}" for i in range(20)),
+        )
+
+    def test_processes_share_threads_lock(self):
+        # Замок между процессами: у каждого свой threading.Lock, и без flock последний merge стёр бы чужие
+        script = (
+            "import sys, time\n"
+            f"sys.path.insert(0, {SCRIPTS!r})\n"
+            "import catalog\n"
+            "def merge(old):\n"
+            "    time.sleep(0.05)\n"
+            "    return old + [{'external_id': 'gh:' + sys.argv[2]}]\n"
+            "catalog.update_threads(sys.argv[1], merge)\n"
+        )
+        procs = [subprocess.Popen([sys.executable, "-B", "-c", script, self.dir, str(i)]) for i in range(6)]
+        for proc in procs:
+            self.assertEqual(proc.wait(timeout=30), 0)
+        self.assertEqual(
+            sorted(t["external_id"] for t in catalog.read_threads(self.dir)),
+            sorted(f"gh:{i}" for i in range(6)),
+        )
 
     def test_first_local_message_attaches_external_id_and_replies_do_not_repeat_it(self):
         catalog.write_threads(self.dir, [{"external_id": "gh:PRRT_1"}])

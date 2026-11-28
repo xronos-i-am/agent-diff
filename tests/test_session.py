@@ -10,7 +10,6 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest import mock
 
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
@@ -25,7 +24,6 @@ from session import (
     Timings,
     listening,
     pending_events,
-    refresh_external_threads,
     should_stop,
 )
 
@@ -139,48 +137,6 @@ class PendingEventsTest(unittest.TestCase):
         self.assertEqual(again, [{"key": first[0]["key"]}, first[1]])
 
 
-class RefreshThreadsTest(unittest.TestCase):
-    """Импорт внешних тредов сервером: слияние, пометка «решён в PR/MR» и деградация без CLI."""
-
-    def setUp(self):
-        self.dir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.dir)
-        catalog.write_analysis(
-            self.dir,
-            {
-                "title": "t",
-                "head": "h",
-                "root": ".",
-                "files": [{"old": "a.py", "new": "a.py", "category": "read", "patch": PATCH, "key": "k"}],
-                "review": {"kind": "pr", "number": 1, "host": "github.com", "repo": "o/r"},
-            },
-            "",
-            "",
-        )
-
-    def test_merge_marks_missing_external_thread_resolved(self):
-        catalog.write_threads(self.dir, [{"external_id": "gh:2", "resolved_externally": False}])
-        fresh = [{"external_id": "gh:1", "resolved_externally": False, "messages": []}]
-        with mock.patch("external.fetch_threads", return_value=(fresh, None)):
-            res = refresh_external_threads(self.dir)
-        self.assertEqual((res["added"], res["updated"], res["resolved"], res["total"]), (1, 0, 1, 2))
-        threads = catalog.read_threads(self.dir)
-        self.assertEqual([t["external_id"] for t in threads], ["gh:1", "gh:2"])
-        self.assertTrue(threads[1]["resolved_externally"])
-
-    def test_warning_keeps_previous_threads(self):
-        catalog.write_threads(self.dir, [{"external_id": "gh:1"}])
-        with mock.patch("external.fetch_threads", return_value=(None, "нет gh")):
-            res = refresh_external_threads(self.dir)
-        self.assertEqual(res["warning"], "нет gh")
-        self.assertEqual(catalog.read_threads(self.dir), [{"external_id": "gh:1"}])
-
-    def test_without_review_refused(self):
-        catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
-        with self.assertRaises(ValueError):
-            refresh_external_threads(self.dir)
-
-
 class SessionTest(unittest.TestCase):
     """Все действия разбора в том же процессе: тайминги — параметр, а не патч server.DELIVER_WAIT."""
 
@@ -192,6 +148,8 @@ class SessionTest(unittest.TestCase):
                 {
                     "title": "t",
                     "head": "h",
+                    "root": ".",
+                    "review": {"kind": "pr", "number": 1, "host": "github.com", "repo": "o/r"},
                     "files": [
                         {"status": "M", "old": "a.py", "new": "a.py", "category": "read", "patch": PATCH, "key": "k"}
                     ],
@@ -375,11 +333,11 @@ class SessionTest(unittest.TestCase):
         self.assertGreater(self.session.bye_at, 0)
 
     def test_refresh_threads_dispatches_and_wakes_page(self):
-        with mock.patch(
-            "session.refresh_external_threads", return_value={"threads": [{"id": "gh:1"}], "warning": None}
-        ):
-            res = self.session.dispatch("refresh-threads", {})
-        self.assertEqual(res, {"threads": [{"id": "gh:1"}], "warning": None})
+        # Адаптер CLI подменён: кнопка обновляет threads.json без gh и сети
+        session = self.make_session(external_runner=lambda root, cmd: ([], None))
+        res = session.dispatch("refresh-threads", {})
+        self.assertEqual(res, {"added": 0, "updated": 0, "resolved": 0, "total": 0, "warning": None})
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "threads.json")))
 
     def test_in_process_client_respects_stopped_and_stop_uses_client(self):
         client = client_mod.InProcessClient(self.session)

@@ -1,13 +1,17 @@
 """Обсуждения PR/MR: импорт открытых inline-тредов, их слияние при обновлении и публикация комментариев.
 
-Модуль знает только API GitHub и GitLab; каталог разметки, журнал и страница живут в своих модулях.
-Сеть и CLI здесь же: нет gh, glab или доступа — импорт пропускается с предупреждением, а страница живёт дальше.
+Модуль знает API GitHub и GitLab, ходит в каталог разметки за threads.json и журналом, а сеть и CLI
+держит за своим адаптером: нет gh, glab или доступа — импорт пропускается с предупреждением, а страница
+живёт дальше. Вызов CLI — инжектируемый адаптер runner: тесты подменяют его, не подкладывая скрипт gh в PATH.
 """
 
+import contextlib
 import shutil
 import subprocess
 import urllib.parse
 
+import catalog
+import discussions
 from patch import side_lines
 from resolve import parse_pages
 
@@ -26,7 +30,7 @@ GH_REPLY = (
 )
 
 
-def _run(root, cmd):
+def run_cli(root, cmd):
     """Запускает gh или glab в корне репозитория: (разобранный JSON, предупреждение); одно из двух — None."""
     if not shutil.which(cmd[0]):
         return None, f"нет {cmd[0]} — обсуждения PR/MR не импортированы"
@@ -39,6 +43,26 @@ def _run(root, cmd):
         return parse_pages(r.stdout), None
     except ValueError:
         return None, f"{cmd[0]} ответил не JSON — обсуждения PR/MR не импортированы"
+
+
+def _run(root, cmd, runner=None):
+    """Вызов CLI через адаптер runner: в проде run_cli, в тестах — подменный."""
+    return (runner or run_cli)(root, cmd)
+
+
+def source_of(ext_id):
+    """Провайдер внешнего id: github или gitlab."""
+    return "github" if ext_id.startswith(discussions.GITHUB) else "gitlab"
+
+
+def label_of(ext_id):
+    """Человеческое имя провайдера для строк агента: GitHub или GitLab."""
+    return "GitHub" if ext_id.startswith(discussions.GITHUB) else "GitLab"
+
+
+def index_threads(threads):
+    """Внешние треды по external_id: формат пачки --next читает файл один раз, а не на каждое сообщение."""
+    return {t.get("external_id"): t for t in threads or [] if t.get("external_id")}
 
 
 def _api(kind, host):
@@ -58,13 +82,13 @@ def _review_url(review):
     return f"https://{host}/{repo}/-/merge_requests/{n}"
 
 
-def _github_page(root, review, cursor=None):
+def _github_page(root, review, cursor=None, runner=None):
     owner, _, name = _repo(review).partition("/")
     cmd = [*_api("pr", review.get("host")), "-f", f"query={GH_THREADS}"]
     cmd += ["-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={int(review['number'])}"]
     if cursor:
         cmd += ["-f", f"cursor={cursor}"]
-    return _run(root, cmd)
+    return _run(root, cmd, runner)
 
 
 def _github_is_bot(comment):
@@ -94,7 +118,7 @@ def github_threads(data, review):
         line = node.get("line") if node.get("line") is not None else node.get("originalLine")
         result.append(
             {
-                "external_id": f"gh:{node['id']}",
+                "external_id": f"{discussions.GITHUB}{node['id']}",
                 "source": "github",
                 "url": first.get("url") or _review_url(review),
                 "path": node.get("path"),
@@ -159,7 +183,7 @@ def gitlab_threads(data, review):
         discussion_id = discussion.get("id")
         notes.append(
             {
-                "external_id": f"gl:{discussion_id}",
+                "external_id": f"{discussions.GITLAB}{discussion_id}",
                 "source": "gitlab",
                 "url": f"https://{host}/{repo}/-/merge_requests/{n}#note_{first.get('id')}",
                 "path": path,
@@ -217,7 +241,7 @@ def anchor_threads(files, threads):
     return threads
 
 
-def fetch_threads(root, review, files=None):
+def fetch_threads(root, review, files=None, *, runner=None):
     """Открытые inline-треды PR/MR: (список, предупреждение) или (None, предупреждение) без CLI и сети."""
     if not review:
         return None, "разбор не по PR/MR — обсуждения не импортированы"
@@ -225,7 +249,7 @@ def fetch_threads(root, review, files=None):
     if kind == "pr":
         threads, cursor = [], None
         while True:
-            data, warning = _github_page(root, review, cursor)
+            data, warning = _github_page(root, review, cursor, runner)
             if data is None:
                 return None, warning
             page_threads, info = github_threads(data, review)
@@ -240,7 +264,7 @@ def fetch_threads(root, review, files=None):
             f"projects/{project}/merge_requests/{review['number']}/discussions",
             "--paginate",
         ]
-        data, warning = _run(root, cmd)
+        data, warning = _run(root, cmd, runner)
         if data is None:
             return None, warning
         threads = gitlab_threads(data, review)
@@ -263,11 +287,56 @@ def merge_threads(existing, fetched):
     return merged
 
 
-def _publish_github(root, review, text, path, side, line, external_id, head):
+def _review_context(path, error="разбор не по PR/MR — обновлять нечего"):
+    """Контекст обсуждений PR/MR из карты: (review, корень репозитория, файлы, голова снимка).
+
+    error — текст ошибки для разбора не по PR/MR: у обновления и публикации он свой."""
+    m = catalog.read_analysis(path)
+    review = m.get("review")
+    if not review:
+        raise ValueError(error)
+    root = m.get("root") or ((m.get("live") or {}).get("root"))
+    if not root:
+        raise ValueError("в карте нет корня репозитория — запустите --prepare заново")
+    return review, root, m.get("files"), m.get("head")
+
+
+def import_threads(path, root, review, files, *, runner=None):
+    """Импорт обсуждений при --prepare: (слитый список, предупреждение).
+
+    Сеть идёт вне замка; при сбое threads.json не трогается вовсе, поэтому прежние треды остаются."""
+    threads, warning = fetch_threads(root, review, files, runner=runner)
+    if threads is None:
+        return None, warning
+    _, merged = catalog.update_threads(path, lambda old: merge_threads(old, threads))
+    return merged, None
+
+
+def refresh_threads(path, *, runner=None):
+    """Перечитывает открытые треды PR/MR, сливает их с threads.json и возвращает счётчики и предупреждение."""
+    review, root, files, _head = _review_context(path)
+    fetched, warning = fetch_threads(root, review, files, runner=runner)
+    if fetched is None:
+        return {"added": 0, "updated": 0, "resolved": 0, "total": 0, "warning": warning}
+    old, merged = catalog.update_threads(path, lambda current: merge_threads(current, fetched))
+    old_ids = {t.get("external_id") for t in old}
+    fresh_ids = {t.get("external_id") for t in fetched}
+    added = [t for t in fetched if t.get("external_id") not in old_ids]
+    resolved = [t for t in old if t.get("external_id") not in fresh_ids and not t.get("resolved_externally")]
+    return {
+        "added": len(added),
+        "updated": len(fetched) - len(added),
+        "resolved": len(resolved),
+        "total": len(merged),
+        "warning": warning,
+    }
+
+
+def _publish_github(root, review, text, path, side, line, external_id, head, runner=None):
     host = review.get("host")
     api = _api("pr", host)
     if external_id:
-        node = external_id.removeprefix("gh:")
+        node = external_id.removeprefix(discussions.GITHUB)
         cmd = [
             *api,
             "-f",
@@ -277,7 +346,7 @@ def _publish_github(root, review, text, path, side, line, external_id, head):
             "-f",
             f"body={text}",
         ]
-        data, warning = _run(root, cmd)
+        data, warning = _run(root, cmd, runner)
         if data is None:
             return None, warning
         comment = (((data.get("data") or {}).get("addPullRequestReviewThreadReply") or {}).get("comment")) or {}
@@ -300,17 +369,17 @@ def _publish_github(root, review, text, path, side, line, external_id, head):
     ]
     if head:
         cmd += ["-f", f"commit_id={head}"]
-    data, warning = _run(root, cmd)
+    data, warning = _run(root, cmd, runner)
     if data is None:
         return None, warning
     url = (data or {}).get("html_url") or _review_url(review)
     return {"url": url, "display": f"комментарий в PR опубликован: {url}"}, None
 
 
-def _gitlab_diff_refs(root, review):
+def _gitlab_diff_refs(root, review, runner=None):
     project = urllib.parse.quote(_repo(review), safe="")
     data, warning = _run(
-        root, [*_api("mr", review.get("host")), f"projects/{project}/merge_requests/{review['number']}"]
+        root, [*_api("mr", review.get("host")), f"projects/{project}/merge_requests/{review['number']}"], runner
     )
     if data is None:
         return None, warning
@@ -318,11 +387,11 @@ def _gitlab_diff_refs(root, review):
     return data.get("diff_refs") or (data if "base_sha" in data else {}), None
 
 
-def _publish_gitlab(root, review, text, path, side, line, external_id, head):
+def _publish_gitlab(root, review, text, path, side, line, external_id, head, runner=None):
     project = urllib.parse.quote(_repo(review), safe="")
     base = f"projects/{project}/merge_requests/{review['number']}"
     if external_id:
-        discussion = external_id.removeprefix("gl:")
+        discussion = external_id.removeprefix(discussions.GITLAB)
         cmd = [
             *_api("mr", review.get("host")),
             "--method",
@@ -331,13 +400,13 @@ def _publish_gitlab(root, review, text, path, side, line, external_id, head):
             "-f",
             f"body={text}",
         ]
-        data, warning = _run(root, cmd)
+        data, warning = _run(root, cmd, runner)
         if data is None:
             return None, warning
         note_id = (data or {}).get("id")
         url = f"{_review_url(review)}#note_{note_id}" if note_id else _review_url(review)
         return {"url": url, "display": f"ответ в треде MR опубликован: {url}"}, None
-    refs, warning = _gitlab_diff_refs(root, review)
+    refs, warning = _gitlab_diff_refs(root, review, runner)
     if refs is None:
         return None, warning
     pos = {
@@ -355,7 +424,7 @@ def _publish_gitlab(root, review, text, path, side, line, external_id, head):
     cmd = [*_api("mr", review.get("host")), "--method", "POST", f"{base}/discussions", "-f", f"body={text}"]
     for key, value in pos.items():
         cmd += ["--raw-field", f"position[{key}]={value}"]
-    data, warning = _run(root, cmd)
+    data, warning = _run(root, cmd, runner)
     if data is None:
         return None, warning
     note_id = (((data or {}).get("notes") or [{}])[0]).get("id")
@@ -363,19 +432,85 @@ def _publish_gitlab(root, review, text, path, side, line, external_id, head):
     return {"url": url, "display": f"комментарий в MR опубликован: {url}"}, None
 
 
-def publish_comment(root, review, text, path=None, side=None, line=None, external_id=None, head=None):
+def publish_comment(root, review, text, path=None, side=None, line=None, external_id=None, head=None, runner=None):
     """Публикует новый inline-комментарий или ответ в существующий тред: ({url, display}, предупреждение)."""
     if not review:
         return None, "разбор не по PR/MR — публиковать некуда"
     if not isinstance(text, str) or not text.strip():
         return None, "пустой текст комментария"
+    if external_id is not None and not discussions.is_external_id(external_id):
+        return None, f"некорректный внешний id треда {external_id!r}: ждали gh:<id> или gl:<id>"
     if not external_id and (path is None or line is None):
         return None, "для нового комментария нужны файл и сторона со строкой диффа"
     if review.get("kind") == "pr":
-        return _publish_github(root, review, text, path, side, line, external_id, head)
+        return _publish_github(root, review, text, path, side, line, external_id, head, runner)
     if review.get("kind") == "mr":
-        return _publish_gitlab(root, review, text, path, side, line, external_id, head)
+        return _publish_gitlab(root, review, text, path, side, line, external_id, head, runner)
     return None, f"неизвестный вид PR/MR {review.get('kind')!r}"
+
+
+def _thread_target(journal, thread):
+    """Цель --thread: (внешний id или None, якорь (файл, сторона, строка) для локального треда).
+
+    Внешний id берётся с корня переписки и с самого сообщения; у ответа в локальном треде своего якоря
+    нет — он берётся с корня переписки, с фолбэком на сообщение."""
+    msg = journal.messages.get(thread)
+    if msg is None or journal.is_deleted(thread):
+        raise ValueError(f"нет сообщения #{thread} или оно удалено")
+    root = journal.messages.get(msg["thread"]) if msg.get("thread") is not None else msg
+    root = root or msg
+    external_id = root.get("external_id") or msg.get("external_id")
+    if external_id:
+        return external_id, None
+    anchor = tuple(root.get(key) if root.get(key) is not None else msg.get(key) for key in ("path", "side", "start"))
+    return None, anchor
+
+
+def publish(
+    path,
+    text,
+    *,
+    thread=None,
+    external_id=None,
+    file=None,
+    side=None,
+    line=None,
+    client=None,
+    runner=None,
+):
+    """Публикует текст в PR/MR и обновляет импортированные треды.
+
+    Ответ в тред ищется по внешнему id корня локальной переписки (--thread N) или приходит готовым
+    (--external-id ID); без них текст становится новым inline-комментарием к файлу и строке."""
+    review, root, _files, head = _review_context(path, "разбор не по PR/MR — публиковать некуда")
+    if thread is not None:
+        external_id, anchor = _thread_target(catalog.load_journal(path), thread)
+        if anchor is not None:
+            file, side, line = anchor
+    res, warning = publish_comment(
+        root,
+        review,
+        text,
+        path=file,
+        side=side,
+        line=line,
+        external_id=external_id,
+        head=head,
+        runner=runner,
+    )
+    if res is None:
+        raise ValueError(warning or "комментарий не опубликован")
+    # Открытая страница получает новый тред сразу; без сервера файл обновляется здесь же.
+    # Сбой обновления после успешной публикации не отменяет её: человеку важна ссылка на комментарий
+    if client is not None:
+        try:
+            client.post(path, "refresh-threads", {}, wake=False)
+            return res
+        except (OSError, ValueError):
+            pass
+    with contextlib.suppress(Exception):
+        refresh_threads(path, runner=runner)
+    return res
 
 
 def compact_threads(threads):

@@ -10,6 +10,7 @@ import unittest
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts"))
 import catalog
+import discussions
 from page import page_data
 
 PATCH = "@@ -1,2 +1,3 @@\n a\n-b\n+B\n+C\n"
@@ -244,6 +245,23 @@ class Discussions(unittest.TestCase):
         self.assertTrue(found["external"]["resolved_externally"])
         # Внешний корень не превращается во второй локальный тред «Общих»
         self.assertEqual(len(self.discussions()), 1)
+
+
+class ThreadKeys(unittest.TestCase):
+    """Единая проверка внешнего id треда: её зовут каталог, сессия и обсуждения PR/MR."""
+
+    def test_external_id_needs_gh_or_gl_prefix_with_payload(self):
+        self.assertTrue(discussions.is_external_id("gh:PRRT_1"))
+        self.assertTrue(discussions.is_external_id("gl:disc1"))
+        for bad in ("gh:", "gl:", "gh", "x:1", 1, None, ""):
+            self.assertFalse(discussions.is_external_id(bad), bad)
+
+    def test_parse_thread_key_accepts_integer_and_external_id_only(self):
+        self.assertEqual(discussions.parse_thread_key(3), 3)
+        self.assertEqual(discussions.parse_thread_key("gh:1"), "gh:1")
+        for bad in (0, -1, True, "gh:", "просто строка", None):
+            with self.assertRaises(ValueError):
+                discussions.parse_thread_key(bad)
 
 
 if __name__ == "__main__":

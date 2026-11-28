@@ -30,6 +30,8 @@ _RESOLVED = "resolved.json"
 # Импортированные из PR/MR открытые inline-треды — отдельный файл каталога: их пишет сервер, а человек их не правит
 _THREADS = "threads.json"
 _RESOLVED_LOCK = "resolved.lock"
+# Вокруг чтения-слияния-записи threads.json: файл пишут --prepare, сервер и --publish, в том числе без сервера
+_THREADS_LOCK = "threads.lock"
 _LOCK = "next.lock"
 _OWNER = "next.owner"
 _ALIVE = "agent.alive"
@@ -73,6 +75,8 @@ MAX_IMAGES_BYTES = 25 * 1024 * 1024
 
 # Замок на операции со статусами в процессе; между процессами — flock на resolved.lock
 _resolved_lock = threading.Lock()
+# Замок на чтение-слияние-запись threads.json в процессе; между процессами — flock на threads.lock
+_threads_lock = threading.Lock()
 # Замок на запись в journal.jsonl внутри процесса (единая точка записи — HTTP-сервер)
 _journal_lock = threading.Lock()
 
@@ -212,6 +216,20 @@ def write_threads(path, threads):
     os.replace(name + ".tmp", name)
 
 
+def update_threads(path, merge_fn):
+    """Транзакционно обновляет threads.json: под threads.lock читает файл, сливает merge_fn(old) и пишет.
+
+    Возвращает (old, updated). Сетевой вызов gh/glab остаётся снаружи замка: под ним только чтение,
+    слияние и запись, поэтому медленная сеть не держит остальных писателей."""
+    os.makedirs(path, exist_ok=True)
+    with _threads_lock, open(_file(path, _THREADS_LOCK), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        old = read_threads(path)
+        updated = merge_fn(old)
+        write_threads(path, updated)
+        return old, updated
+
+
 def data_version(path):
     """Версия данных страницы — время правки и размер разбора, живых данных, журнала, статусов и внешних тредов."""
     stamps = []
@@ -222,11 +240,6 @@ def data_version(path):
         except OSError:
             stamps.append("0:0")
     return "|".join(stamps)
-
-
-def _external_key(value):
-    """Внешний id импортированного треда: gh:<id> или gl:<id>."""
-    return isinstance(value, str) and value.startswith(("gh:", "gl:")) and len(value) > 3
 
 
 def read_resolved(path):
@@ -249,7 +262,7 @@ def read_resolved(path):
             num = None
         if num is not None and num >= 1:
             out[num] = v
-        elif _external_key(k):
+        elif discussions.is_external_id(k):
             out[k] = v
     return out
 
@@ -266,8 +279,7 @@ def set_status(path, discussion, status):
     """Ставит треду discussion (целый номер корневого сообщения или внешний id) статус status; иначе ValueError."""
     if status not in STATUSES:
         raise ValueError(f"статус {status!r}: ждали open или resolved")
-    if not (_is_pos_int(discussion) or _external_key(discussion)):
-        raise ValueError("нет id треда")
+    discussion = discussions.parse_thread_key(discussion)
     with _resolved_lock, open(_file(path, _RESOLVED_LOCK), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         statuses = read_resolved(path)
@@ -547,7 +559,7 @@ class Journal:
             if self.is_deleted(thread):
                 raise ValueError(f"тред #{thread} не найден или удалён")
         external_id = message.get("external_id")
-        if external_id is not None and not _external_key(external_id):
+        if external_id is not None and not discussions.is_external_id(external_id):
             raise ValueError(f"некорректный внешний id треда: {external_id!r}")
         # Первое локальное сообщение в импортированном треде — корень треда с привязкой к внешнему id;
         # ответы в нём идут обычным thread и привязку не дублируют

@@ -22,7 +22,6 @@ import catalog
 from agent import (
     next_messages,
     parse_annotate_stdin,
-    publish,
     send_reply,
     unanswered,
 )
@@ -100,6 +99,33 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(payload["state"], "messages")
         self.assertEqual(payload["next_cmd"], f"{TOOL} --next {self.dir}")
         self.assertEqual(self.client.post(self.dir, "alive", {"tab": "t1"}), {"listening": True, "delivered": 1})
+
+    def test_reads_threads_file_once_per_batch_and_shows_external_threads(self):
+        catalog.write_threads(
+            self.dir,
+            [
+                {
+                    "external_id": "gh:1",
+                    "source": "github",
+                    "url": "https://gh/t1",
+                    "messages": [{"author": "dev", "body": "зачем?"}],
+                },
+                {
+                    "external_id": "gl:2",
+                    "source": "gitlab",
+                    "url": "https://gl/t2",
+                    "messages": [{"author": "rev", "body": "почему?"}],
+                },
+            ],
+        )
+        self.queue({"text": "раз", "external_id": "gh:1"}, {"text": "два", "external_id": "gl:2"})
+        with mock.patch.object(catalog, "read_threads", wraps=catalog.read_threads) as read:
+            payload = self.next_()
+        self.assertEqual(read.call_count, 1)
+        lines = payload["display"].split("\n")
+        self.assertIn("  внешний тред GitHub: https://gh/t1", lines)
+        self.assertIn("  внешний тред GitLab: https://gl/t2", lines)
+        self.assertEqual([m.get("source") for m in payload["messages"]], ["github", "gitlab"])
 
     def test_fragment_replaces_code_in_block_and_comes_in_json(self):
         self.queue({**MESSAGE, "start_col": 5, "end_col": 9, "fragment": "= 1"})
@@ -341,70 +367,6 @@ class AgentTest(unittest.TestCase):
         )
         with self.assertRaises(catalog.AnnotateError):
             parse_annotate_stdin("  ")
-
-
-class PublishTest(unittest.TestCase):
-    """Публикация в PR/MR: ответ в импортированный тред и новый inline-комментарий к локальному."""
-
-    def setUp(self):
-        self.dir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.dir)
-        catalog.write_analysis(
-            self.dir,
-            {
-                "title": "t",
-                "head": "h",
-                "root": ".",
-                "files": [{"old": "a.py", "new": "a.py", "category": "read", "patch": PATCH, "key": "k"}],
-                "review": {"kind": "pr", "number": 1, "host": "github.com", "repo": "o/r"},
-            },
-            "",
-            "",
-        )
-        catalog.write_threads(self.dir, [{"external_id": "gh:PRRT_1"}])
-        self.journal = catalog.Journal(self.dir)
-        self.session = ReviewSession(self.dir, journal=self.journal, timings=Timings(listen_poll=0))
-        self.client = InProcessClient(self.session)
-
-    def publish(self, thread):
-        answer = ({"url": "https://gh/c", "display": "опубликовано"}, None)
-        with (
-            mock.patch("external.publish_comment", return_value=answer) as call,
-            mock.patch("external.fetch_threads", return_value=([], None)),
-        ):
-            res = publish(self.dir, "текст", thread=thread, client=self.client)
-        return res, call
-
-    def test_reply_goes_to_external_thread_of_local_root(self):
-        root = self.journal.add_human_message({"text": "вопрос", "external_id": "gh:PRRT_1"})
-        res, call = self.publish(root["id"])
-        self.assertEqual(res["display"], "опубликовано")
-        self.assertEqual(call.call_args.kwargs["external_id"], "gh:PRRT_1")
-
-    def test_local_thread_without_external_id_becomes_new_comment(self):
-        root = self.journal.add_human_message(
-            {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "new2", "text": "замечание"}
-        )
-        _, call = self.publish(root["id"])
-        self.assertIsNone(call.call_args.kwargs["external_id"])
-        self.assertEqual(
-            (call.call_args.kwargs["path"], call.call_args.kwargs["side"], call.call_args.kwargs["line"]),
-            ("a.py", "new", 3),
-        )
-
-    def test_open_server_refreshes_threads_after_publish(self):
-        root = self.journal.add_human_message({"text": "вопрос", "external_id": "gh:PRRT_1"})
-        with (
-            mock.patch("external.publish_comment", return_value=({"url": "u", "display": "d"}, None)),
-            mock.patch("external.fetch_threads", return_value=([], None)) as fetch,
-        ):
-            publish(self.dir, "текст", thread=root["id"], client=self.client)
-        fetch.assert_called_once()
-
-    def test_without_review_refused(self):
-        catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
-        with self.assertRaises(ValueError):
-            publish(self.dir, "текст", external_id="gh:1", client=self.client)
 
 
 if __name__ == "__main__":

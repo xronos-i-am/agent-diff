@@ -42,9 +42,6 @@ ACTIONS = frozenset(
     }
 )
 
-# Обновление threads.json: два запроса кнопки не должны писать файл одновременно
-_threads_lock = threading.Lock()
-
 
 @dataclasses.dataclass(frozen=True)
 class Timings:
@@ -87,35 +84,6 @@ class Timings:
     stop_poll: float = 0.1 * POLL_SCALE
     # Как часто serve_forever смотрит, не просят ли его погаснуть: столько ждёт shutdown после --stop
     shutdown_poll: float = 0.5 * POLL_SCALE
-
-
-def refresh_external_threads(path):
-    """Перечитывает открытые треды PR/MR, сливает их с threads.json и возвращает счётчики и предупреждение."""
-    m = catalog.read_analysis(path)
-    review = m.get("review")
-    if not review:
-        raise ValueError("разбор не по PR/MR — обновлять нечего")
-    root = m.get("root") or ((m.get("live") or {}).get("root"))
-    if not root:
-        raise ValueError("в карте нет корня репозитория — запустите --prepare заново")
-    with _threads_lock:
-        fetched, warning = external.fetch_threads(root, review, m.get("files"))
-        if fetched is None:
-            return {"added": 0, "updated": 0, "resolved": 0, "total": 0, "warning": warning}
-        old = catalog.read_threads(path)
-        old_ids = {t.get("external_id") for t in old}
-        fresh_ids = {t.get("external_id") for t in fetched}
-        merged = external.merge_threads(old, fetched)
-        catalog.write_threads(path, merged)
-        added = [t for t in fetched if t.get("external_id") not in old_ids]
-        resolved = [t for t in old if t.get("external_id") not in fresh_ids and not t.get("resolved_externally")]
-        return {
-            "added": len(added),
-            "updated": len(fetched) - len(added),
-            "resolved": len(resolved),
-            "total": len(merged),
-            "warning": warning,
-        }
 
 
 def pending_events(path, version, keys=(), journal=None):
@@ -166,6 +134,7 @@ class ReviewSession:
         on_stop=None,
         clock=time.time,
         idle_limit=None,
+        external_runner=None,
     ):
         self.path = path
         self.timings = timings if timings is not None else Timings()
@@ -174,6 +143,7 @@ class ReviewSession:
         self.idle_limit = idle_limit if idle_limit is not None else 30 * 60
         self.url = ""
         self._refresh_fn = refresh_fn if refresh_fn is not None else lambda: live.refresh(path)
+        self._external_runner = external_runner
         self.open_window_fn = open_window_fn
         self._on_stop = on_stop
         self.cond = threading.Condition()
@@ -262,12 +232,7 @@ class ReviewSession:
 
     def thread_key(self, body):
         """id треда: целый номер корневого сообщения или внешний id импортированного треда."""
-        key = body.get("id")
-        if isinstance(key, int) and not isinstance(key, bool) and key >= 1:
-            return key
-        if isinstance(key, str) and key.startswith(("gh:", "gl:")) and len(key) > 3:
-            return key
-        raise ValueError("нет id треда")
+        return discussions.parse_thread_key(body.get("id"))
 
     def alive(self, body):
         with self.lock:
@@ -322,7 +287,7 @@ class ReviewSession:
         return {}
 
     def refresh_threads(self, body):
-        res = refresh_external_threads(self.path)
+        res = external.refresh_threads(self.path, runner=self._external_runner)
         self.notify()
         return res
 

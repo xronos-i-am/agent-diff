@@ -12,7 +12,7 @@ import catalog
 import discussions
 import external
 from client import SERVER_GONE, TOOL, HttpClient
-from session import Timings, refresh_external_threads
+from session import Timings
 
 # Состояния ответов --next и --reply: по ним агент решает, что делать дальше
 STATE_MESSAGES = "messages"
@@ -157,15 +157,17 @@ _AGENT_ORIGIN_LABELS = {
 }
 
 
-def external_thread_of(path, r, journal):
-    """Внешний тред импортированного обсуждения, к которому относится сообщение r: (id, запись) или None."""
+def external_thread_of(r, journal, threads):
+    """Внешний тред импортированного обсуждения, к которому относится сообщение r: (id, запись) или None.
+
+    threads — уже загруженные внешние треды по external_id: пачка --next не перечитывает threads.json
+    на каждое сообщение."""
     root_id = discussions.of_message(r)
     root = journal.messages.get(root_id) or r
     ext_id = root.get("external_id") or r.get("external_id")
     if not ext_id:
         return None
-    thread = next((t for t in catalog.read_threads(path) if t.get("external_id") == ext_id), None)
-    return ext_id, thread
+    return ext_id, threads.get(ext_id)
 
 
 def publish_cmd(path, external_id):
@@ -175,7 +177,7 @@ def publish_cmd(path, external_id):
 
 def external_lines(path, ext_id, thread):
     """Строки блока агента о внешнем треде: источник, ссылка, первые сообщения и команда ответа."""
-    source = "GitHub" if ext_id.startswith("gh:") else "GitLab"
+    source = external.label_of(ext_id)
     lines = [f"  внешний тред {source}: {thread.get('url')}" if thread and thread.get("url") else ""]
     for msg in ((thread or {}).get("messages") or [])[:3]:
         body = (msg.get("body") or "").split("\n")[0][:300]
@@ -184,9 +186,9 @@ def external_lines(path, ext_id, thread):
     return [line for line in lines if line]
 
 
-def message_block(path, r, journal, wait=None):
+def message_block(path, r, journal, wait=None, threads=None):
     """Блок `◆ agent-diff #N` сообщения r для агента; journal — состояние журнала, для тредов;
-    wait — --wait, с которым ждёт команда ответа."""
+    wait — --wait, с которым ждёт команда ответа; threads — внешние треды по external_id."""
     # Выделенный фрагмент точнее строк: он и печатается, когда он есть
     if r.get("fragment") is not None:
         lines = r["fragment"].split("\n")
@@ -241,7 +243,7 @@ def message_block(path, r, journal, wait=None):
             out_ += [f"  │ {line}" for line in lines[:MESSAGE_CODE_LINES]]
             if len(lines) > MESSAGE_CODE_LINES:
                 out_.append(f"  │ … ещё {len(lines) - MESSAGE_CODE_LINES} строк — #{r['id']} в {source}")
-    ext = external_thread_of(path, r, journal)
+    ext = external_thread_of(r, journal, threads or {})
     if ext is not None:
         out_ += external_lines(path, *ext)
     if wants_reply(r):
@@ -266,7 +268,7 @@ def reply_cmd(path, message_id, wait=None):
     return f"{TOOL} --reply {path} {message_id}{wait_arg(wait)}"
 
 
-def message(path, r, journal, wait=None):
+def message(path, r, journal, wait=None, threads=None):
     """Сообщение ответа --next: данные строки и команда, которой на него отвечают."""
     item = {
         "id": r["id"],
@@ -289,11 +291,11 @@ def message(path, r, journal, wait=None):
     images = r.get("images") or []
     if images:
         item["images"] = [catalog.stored_image_file(path, img["file"]) for img in images]
-    ext = external_thread_of(path, r, journal)
+    ext = external_thread_of(r, journal, threads or {})
     if ext is not None:
         ext_id, thread = ext
         item["external_id"] = ext_id
-        item["source"] = "github" if ext_id.startswith("gh:") else "gitlab"
+        item["source"] = external.source_of(ext_id)
         if thread and thread.get("url"):
             item["external_url"] = thread["url"]
         item["publish_cmd"] = publish_cmd(path, ext_id)
@@ -329,7 +331,9 @@ def next_messages(path, wait=None, client=None, timings=None):
             seen = journal.delivered
             fresh = [r for r in journal.human_messages() if r["id"] > seen]
             if fresh:
-                blocks = [message_block(path, r, journal, wait) for r in fresh]
+                # Внешние треды читаются один раз на пачку, а не на каждое сообщение
+                threads = external.index_threads(catalog.read_threads(path))
+                blocks = [message_block(path, r, journal, wait, threads) for r in fresh]
                 blocks.append(
                     "ждать следующих: ответ на последнее сообщение ждёт сам, а без строки «ответ — текст в stdin» — "
                     f"{next_cmd(path, wait)}"
@@ -337,7 +341,7 @@ def next_messages(path, wait=None, client=None, timings=None):
                 _mark_delivered(path, fresh[-1]["id"], client)
                 return {
                     "state": STATE_MESSAGES,
-                    "messages": [message(path, r, journal, wait) for r in fresh],
+                    "messages": [message(path, r, journal, wait, threads) for r in fresh],
                     "display": "\n".join(blocks),
                     "next_cmd": next_cmd(path, wait),
                 }
@@ -364,49 +368,6 @@ def next_messages(path, wait=None, client=None, timings=None):
                 "next_cmd": next_cmd(path, wait),
             }
         time.sleep(timings.listen_poll)
-
-
-def publish(path, text, thread=None, external_id=None, file=None, side=None, line=None, client=None):
-    """Публикует текст в PR/MR и обновляет импортированные треды.
-
-    Ответ в тред ищется по внешнему id корня локальной переписки (--thread N) или приходит готовым
-    (--external-id ID); без них текст становится новым inline-комментарием к файлу и строке."""
-    client = client if client is not None else HttpClient()
-    m = catalog.read_analysis(path)
-    review = m.get("review")
-    if not review:
-        raise ValueError("разбор не по PR/MR — публиковать некуда")
-    if thread is not None:
-        journal = catalog.load_journal(path)
-        msg = journal.messages.get(thread)
-        if msg is None or journal.is_deleted(thread):
-            raise ValueError(f"нет сообщения #{thread} или оно удалено")
-        root = journal.messages.get(msg["thread"]) if msg.get("thread") is not None else msg
-        external_id = (root or msg).get("external_id") or msg.get("external_id")
-        if not external_id:
-            file, side, line = msg.get("path"), msg.get("side"), msg.get("start")
-    root_dir = m.get("root") or ((m.get("live") or {}).get("root"))
-    if not root_dir:
-        raise ValueError("в карте нет корня репозитория — запустите --prepare заново")
-    res, warning = external.publish_comment(
-        root_dir,
-        review,
-        text,
-        path=file,
-        side=side,
-        line=line,
-        external_id=external_id,
-        head=m.get("head"),
-    )
-    if res is None:
-        raise ValueError(warning or "комментарий не опубликован")
-    # Открытая страница получает новый тред сразу; без сервера файл обновляется здесь же
-    try:
-        client.post(path, "refresh-threads", {}, wake=False)
-    except (OSError, ValueError):
-        with contextlib.suppress(Exception):
-            refresh_external_threads(path)
-    return res
 
 
 def send_reply(path, message_id, text, wait=None, client=None, timings=None):

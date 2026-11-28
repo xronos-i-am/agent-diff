@@ -107,6 +107,10 @@ class FileIndexCase(unittest.TestCase):
         self.assertEqual(index.index("new.py"), 2)
         self.assertIsNone(index.index("nope.py"))
         self.assertEqual(index.new_index("new.py"), 2)
+        self.assertEqual(index.old_index("gone.py"), 1)
+        self.assertIsNone(index.old_index("new.py"))
+        self.assertEqual(index.side_path(1, "old"), "gone.py")
+        self.assertIsNone(index.side_path(1, "new"))
         self.assertEqual(index.for_paths(("old-name.py", "gone.py")), 1)
         self.assertEqual(index.name(1, "new"), "gone.py")
         self.assertTrue(index.has_line(0, "new", 2))
@@ -213,6 +217,79 @@ class Plan(unittest.TestCase):
         self.assertEqual(result["ids"], [1])
         self.assertEqual([ev["type"] for ev in journal.events], ["message"])
         self.assertEqual(journal.message(1)["text"], "суть")
+
+    def test_summary_replacement_deletes_previous(self):
+        journal = FakeJournal(messages=[{"id": 1, "author": "agent", "origin": "annotation_summary", "text": "старое"}])
+        events, result = annotate.plan(journal, [{"op": "summary", "text": "новое"}], FILES, "h")
+        self.assertEqual(result["ids"], [2])
+        self.assertEqual(events[0], {"type": "delete", "id": 1})
+        self.assertEqual(events[1]["id"], 2)
+        self.assertEqual(events[1]["text"], "новое")
+
+    def test_groups_reuse_same_description_and_delete_replaced(self):
+        journal = FakeJournal(
+            messages=[
+                {"id": 1, "author": "agent", "origin": "annotation_group", "text": "остаётся"},
+                {"id": 2, "author": "agent", "origin": "annotation_group", "text": "устарело"},
+            ],
+            groups=[
+                {"title": "G1", "files": [{"path": "a.py", "role": "read", "note": ""}], "description_id": 1},
+                {"title": "G2", "files": [{"path": "gone.py", "role": "read", "note": ""}], "description_id": 2},
+            ],
+        )
+        events, result = annotate.plan(
+            journal,
+            [
+                {
+                    "op": "groups",
+                    "groups": [
+                        {"title": "G1", "description_id": 1, "files": [{"path": "a.py"}]},
+                        {"title": "G2", "description": "обновлено", "files": [{"path": "gone.py"}]},
+                    ],
+                }
+            ],
+            FILES,
+            "h",
+        )
+        self.assertEqual(result["results"], [{"op": "groups", "description_ids": [1, 3]}])
+        self.assertIn({"type": "delete", "id": 2}, events)
+        self.assertNotIn({"type": "delete", "id": 1}, events)
+        self.assertEqual(next(ev for ev in events if ev["type"] == "message")["id"], 3)
+
+    def test_groups_reject_scattered_themes_extra_fields_and_missing_read_files(self):
+        journal = FakeJournal()
+        with self.assertRaises(annotate.AnnotateError) as ctx:
+            annotate.plan(
+                journal,
+                [
+                    {
+                        "op": "groups",
+                        "extra": 1,
+                        "groups": [
+                            {"title": "A", "theme": "T1", "files": [{"path": "a.py"}]},
+                            {"title": "B", "theme": "T2", "files": [{"path": "new.py", "role": "same"}]},
+                            {"title": "C", "theme": "T1", "files": []},
+                        ],
+                    }
+                ],
+                FILES,
+                "h",
+            )
+        joined = "\n".join(ctx.exception.violations)
+        self.assertIn("лишнее поле extra", joined)
+        self.assertIn("T1", joined)
+        self.assertIn("gone.py", joined)
+
+    def test_delete_rejects_human_and_already_deleted_messages(self):
+        journal = FakeJournal(
+            messages=[
+                {"id": 1, "author": "human", "text": "вопрос"},
+                {"id": 2, "author": "agent", "origin": "annotation", "text": "удалён", "deleted": True},
+            ]
+        )
+        with self.assertRaises(annotate.AnnotateError) as ctx:
+            annotate.plan(journal, [{"op": "delete", "id": 1}, {"op": "delete", "id": 2}], FILES, "h")
+        self.assertEqual(len(ctx.exception.violations), 2)
 
 
 class LoadGroups(unittest.TestCase):

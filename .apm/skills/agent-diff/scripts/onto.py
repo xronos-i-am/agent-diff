@@ -30,12 +30,11 @@ def groups(ann_groups, was, files, d):
     """Группы аннотации разобранных файлов was на файлах files нового снимка, к которому ведёт дельта d:
     группы едут за файлом, а файл «читать», которого не было в разборе, — в группу «Без разбора»."""
     index = annotate.FileIndex(files)
-    by_old = {f["old"]: i for i, f in enumerate(files) if f["old"]}
 
     def where(i):
         new = d.path(was[i]["new"]) if was[i]["new"] else None
         # Файл без новой стороны остаётся в MR, только если был в базе: там он под старым путём
-        return index.new_index(new) if new else by_old.get(was[i]["old"])
+        return index.new_index(new) if new else index.old_index(was[i]["old"])
 
     seen, moved = set(), []
     for g in ann_groups:

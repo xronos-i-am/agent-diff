@@ -219,8 +219,7 @@ def anchor_threads(files, threads):
             thread["line"] = None
             continue
         thread["lost"] = False
-        f = index.files[i]
-        target = f.get("new") if thread.get("side") == "new" else f.get("old")
+        target = index.side_path(i, thread.get("side"))
         if target:
             thread["path"] = target
         line = thread.get("line")

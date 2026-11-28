@@ -338,7 +338,7 @@ class ReviewSession:
         place = (
             None
             if file is None
-            else annotate.ask_anchor(shown["files"], shown["head"], file, body.get("side"), body.get("line"))
+            else annotate.ask_anchor(shown["files"], shown.get("head"), file, body.get("side"), body.get("line"))
         )
         record = self.journal.add_question(body.get("text"), place)
         self.notify()

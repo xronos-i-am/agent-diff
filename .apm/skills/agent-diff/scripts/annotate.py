@@ -59,10 +59,16 @@ class FileIndex:
     def __init__(self, files=None):
         self.files = list(files or [])
         self._by_path = {}
+        self._by_new = {}
+        self._by_old = {}
         for i, f in enumerate(self.files):
-            for path in (f.get("old"), f.get("new")):
-                if path:
-                    self._by_path.setdefault(path, i)
+            old, new = f.get("old"), f.get("new")
+            if old:
+                self._by_path.setdefault(old, i)
+                self._by_old.setdefault(old, i)
+            if new:
+                self._by_path.setdefault(new, i)
+                self._by_new.setdefault(new, i)
         self._lines = {}
 
     def index(self, path):
@@ -71,7 +77,16 @@ class FileIndex:
 
     def new_index(self, path):
         """Индекс файла по новому пути; None — файла с таким новым путём нет."""
-        return next((i for i, f in enumerate(self.files) if f.get("new") == path), None)
+        return self._by_new.get(path)
+
+    def old_index(self, path):
+        """Индекс файла по старому пути; None — файла с таким старым путём нет."""
+        return self._by_old.get(path)
+
+    def side_path(self, i, side):
+        """Путь файла i ровно на стороне side (None, если этой стороны у файла нет)."""
+        f = self.files[i]
+        return f.get("new") if side == "new" else f.get("old")
 
     def for_paths(self, paths):
         """Индекс файла, у которого старый или новый путь из paths; None — такого файла нет."""

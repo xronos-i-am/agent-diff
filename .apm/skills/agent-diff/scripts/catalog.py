@@ -74,8 +74,8 @@ MAX_IMAGES_BYTES = 25 * 1024 * 1024
 _resolved_lock = threading.Lock()
 # Замок на чтение-слияние-запись threads.json в процессе; между процессами — flock на threads.lock
 _threads_lock = threading.Lock()
-# Замок на запись в journal.jsonl внутри процесса (единая точка записи — HTTP-сервер)
-_journal_lock = threading.Lock()
+# Замок на операции с журналом внутри процесса (реентерабельный: методы чтения вызываются и изнутри transact)
+_journal_lock = threading.RLock()
 
 STATUSES = ("open", "resolved")
 
@@ -134,16 +134,15 @@ def append_log(path):
 
     Вывод окна идёт в этот файл, а по смещению сервер потом читает только то, что написал сам."""
     f = open(_file(path, _LOG), "a", errors="replace")  # noqa: SIM115 — файл живёт у вызывающего, пока пишет окно
-    f.seek(0, os.SEEK_END)
-    return f, f.tell()
+    return f, os.fstat(f.fileno()).st_size
 
 
 def read_log_from(path, pos):
     """Хвост лога с байтового смещения pos без крайних пробелов; лога нет — пустая строка."""
     try:
-        with open(_file(path, _LOG), errors="replace") as f:
+        with open(_file(path, _LOG), "rb") as f:
             f.seek(pos)
-            return f.read().strip()
+            return f.read().decode("utf-8", errors="replace").strip()
     except OSError:
         return ""
 
@@ -513,27 +512,31 @@ class Journal:
 
     def current_groups(self):
         """Текущий снимок групп аннотации или None, если аннотации ещё не было."""
-        return copy.deepcopy(self._groups)
+        with _journal_lock:
+            return copy.deepcopy(self._groups)
 
     def snapshot_messages(self):
         """Копия всех сообщений по номерам, включая удалённые и отменённые: для проверок по текущему состоянию."""
-        return {mid: dict(msg) for mid, msg in self._messages.items()}
+        with _journal_lock:
+            return {mid: dict(msg) for mid, msg in self._messages.items()}
 
     def is_deleted(self, message_id):
         """Удалено ли само сообщение или его корневой тред."""
-        msg = self._messages.get(message_id)
-        if msg is None or msg.get("deleted") or msg.get("canceled"):
-            return True
-        thread = msg.get("thread")
-        if thread is not None:
-            root = self._messages.get(thread)
-            if root is None or root.get("deleted") or root.get("canceled"):
+        with _journal_lock:
+            msg = self._messages.get(message_id)
+            if msg is None or msg.get("deleted") or msg.get("canceled"):
                 return True
-        return False
+            thread = msg.get("thread")
+            if thread is not None:
+                root = self._messages.get(thread)
+                if root is None or root.get("deleted") or root.get("canceled"):
+                    return True
+            return False
 
     def active_messages(self):
         """Все неудалённые и неотменённые сообщения по порядку создания."""
-        return [self._messages[mid] for mid in self.order if not self.is_deleted(mid)]
+        with _journal_lock:
+            return [self._messages[mid] for mid in self.order if not self.is_deleted(mid)]
 
     def human_messages(self):
         """Активные сообщения человека по порядку (для --next и проверки unanswered)."""

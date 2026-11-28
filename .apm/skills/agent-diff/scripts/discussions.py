@@ -45,10 +45,15 @@ def _with_images(entry, msg):
     return entry
 
 
-def collect(journal, ann_groups, resolved=None, carried=None):
-    """Треды страницы из журнала journal, групп ann_groups, статусов resolved и перенесённых якорей carried."""
+def collect(journal, ann_groups, resolved=None, carried=None, external=None):
+    """Треды страницы из журнала journal, групп ann_groups, статусов resolved, перенесённых якорей carried
+    и импортированных из PR/MR тредов external.
+
+    Внешний тред — карточка из двух секций: ветка сообщений PR/MR и локальная переписка с агентом. Её id —
+    внешний «gh:…» или «gl:…», поэтому локальный «решено» живёт отдельно от статуса в PR/MR."""
     resolved = resolved or {}
     carried = carried or {}
+    external = external or []
 
     threads = {}
     for msg in journal.active_messages():
@@ -102,6 +107,56 @@ def collect(journal, ann_groups, resolved=None, carried=None):
             }
         )
 
+    # Локальный корень импортированного треда: первое сообщение человека с привязкой к внешнему id
+    local_roots = {}
+    for msg in journal.active_messages():
+        ext_id = msg.get("external_id")
+        if ext_id and msg.get("thread") is None and msg.get("author") == "human":
+            local_roots.setdefault(ext_id, msg)
+
+    for thread in external:
+        ext_id = thread.get("external_id")
+        if not ext_id:
+            continue
+        root = local_roots.get(ext_id)
+        messages = [
+            {
+                "id": m.get("id"),
+                "author": m.get("author") or "",
+                "body": m.get("body") or "",
+                "created_at": m.get("created_at") or "",
+                "url": m.get("url") or "",
+            }
+            for m in thread.get("messages") or []
+        ]
+        first_body = messages[0]["body"] if messages else ""
+        found.append(
+            {
+                "id": ext_id,
+                "author": "human",
+                "origin": "external",
+                "anchor": _anchor(
+                    thread.get("path"),
+                    thread.get("side"),
+                    thread.get("line"),
+                    thread.get("line"),
+                    thread.get("lost", False),
+                ),
+                "text": root.get("text", "") if root else first_body,
+                **({"local_id": root["id"]} if root else {}),
+                "replies": format_replies(root["id"]) if root else [],
+                "status": resolved.get(ext_id, "open"),
+                "external": {
+                    "id": ext_id,
+                    "source": thread.get("source"),
+                    "url": thread.get("url"),
+                    "outdated": bool(thread.get("outdated")),
+                    "resolved_externally": bool(thread.get("resolved_externally")),
+                    "messages": messages,
+                },
+            }
+        )
+
     def make_thread(msg, author, origin):
         mid = msg["id"]
         n = carried.get(mid, msg)
@@ -126,7 +181,12 @@ def collect(journal, ann_groups, resolved=None, carried=None):
                 found.append(make_thread(msg, "agent", origin))
 
     for msg in active:
-        if msg.get("author") == "human" and msg.get("thread") is None and msg.get("kind") != REANALYZE:
+        if (
+            msg.get("author") == "human"
+            and msg.get("thread") is None
+            and msg.get("external_id") is None
+            and msg.get("kind") != REANALYZE
+        ):
             found.append(make_thread(msg, "human", "human_question"))
 
     return found

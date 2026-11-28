@@ -42,6 +42,43 @@ class BuildPage(unittest.TestCase):
             )
         return page.build_page(tmp)
 
+    def test_external_threads_reach_static_page(self):
+        """Импортированный тред PR/MR попадает в данные и в статический HTML, а не только на живой странице."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        files = [
+            {"status": "M", "old": "a", "new": "a", "category": "read", "patch": "@@ -1 +1 @@\n-a\n+b\n", "key": "k"}
+        ]
+        catalog.write_analysis(
+            tmp, {"title": "t", "root": "/secret/repo", "files": files, "review": {"kind": "pr", "number": 1}}, "", ""
+        )
+        catalog.write_threads(
+            tmp,
+            [
+                {
+                    "external_id": "gh:PRRT_1",
+                    "source": "github",
+                    "url": "https://github.com/o/r/pull/1#c1",
+                    "path": "a",
+                    "side": "new",
+                    "line": 1,
+                    "outdated": False,
+                    "resolved_externally": False,
+                    "messages": [{"id": "1", "author": "rev", "body": "почему?", "created_at": "", "url": ""}],
+                }
+            ],
+        )
+        data = page.page_data(tmp)
+        [thread] = data["discussions"]
+        self.assertEqual(thread["id"], "gh:PRRT_1")
+        self.assertEqual(thread["external"]["messages"][0]["body"], "почему?")
+        self.assertNotIn("root", data)
+        html = page.build_page(tmp)
+        self.assertIn("gh:PRRT_1", html)
+        self.assertIn("почему?", html)
+        # Локальный путь репозитория остаётся в map.json, но не уезжает ни на страницу, ни в сохранённую копию
+        self.assertNotIn("/secret/repo", html)
+
     def test_page_code_is_embedded_once(self):
         html = self.build("")
         for name in ASSETS:

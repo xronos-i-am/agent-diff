@@ -27,12 +27,16 @@ export interface ToolbarProps {
   thinkingIds: number[];
   reask: ReaskState | null;
   agentOff: string | null;
+  // Разбор по PR/MR: кнопка сама перечитывает открытые обсуждения через сервер
+  canRefreshThreads: boolean;
+  refreshingThreads: boolean;
   // Адрес формы фидбека из данных страницы: в экспорте кнопка — ссылка на неё
   feedback?: string;
   onTogglePanel: () => void;
   onExpandAll: () => void;
   onCollapseAll: () => void;
   onReanalyze: () => void;
+  onRefreshThreads: () => void;
   onSaveHtml: () => void;
   onFeedback: (anchorEl: HTMLElement) => void;
   // Клик по номеру в строке «Агент думает над #N» ведёт к сообщению, как ссылка из панели тредов
@@ -61,11 +65,14 @@ export function Toolbar({
   thinkingIds,
   reask,
   agentOff,
+  canRefreshThreads,
+  refreshingThreads,
   feedback,
   onTogglePanel,
   onExpandAll,
   onCollapseAll,
   onReanalyze,
+  onRefreshThreads,
   onSaveHtml,
   onFeedback,
   onOpenThinking,
@@ -129,6 +136,24 @@ export function Toolbar({
         <button type="button" class={TOOLBAR_BTN_CLS} data-a="close" onClick={onCollapseAll}>
           🔼 Свернуть всё
         </button>
+        {canRefreshThreads && !view && (
+          <button
+            type="button"
+            class={`${TOOLBAR_BTN_CLS} gap-1.5`}
+            data-a="refresh-threads"
+            data-loading={refreshingThreads ? '1' : undefined}
+            disabled={refreshingThreads}
+            title="Перечитать открытые обсуждения PR/MR прямо через GitHub или GitLab, без агента"
+            onClick={onRefreshThreads}
+          >
+            {refreshingThreads ? (
+              <span class="loading loading-spinner loading-xs" />
+            ) : (
+              <span aria-hidden="true">🔄</span>
+            )}{' '}
+            Обсуждения PR/MR
+          </button>
+        )}
         {hasLive && !view && (
           <>
             <button

@@ -21,6 +21,7 @@ import urllib.request
 import ask as ask_mod
 import catalog
 import discussions
+import external
 import feedback
 import live
 from gitcmd import DATA, ENV, NOTHING, OK, USAGE
@@ -41,6 +42,9 @@ STATE_WAITING = "waiting"
 
 # Множитель всех пауз опроса ниже: тесты ставят 0 и не ждут интервалов, у человека переменной нет, и паузы как есть
 POLL_SCALE = float(os.environ.get("AGENT_DIFF_POLL_SCALE", "1"))
+
+# Обновление threads.json: два запроса кнопки не должны писать файл одновременно
+_threads_lock = threading.Lock()
 
 
 # Вкладка шлёт alive раз в минуту: молчит три — закрыта, даже если bye не дошёл
@@ -86,6 +90,35 @@ STOP_WAIT = 5
 START_WAIT = 60
 # start запускает сервер отдельным процессом той же командой, что и человек, только с --foreground
 TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-diff")
+
+
+def refresh_external_threads(path):
+    """Перечитывает открытые треды PR/MR, сливает их с threads.json и возвращает счётчики и предупреждение."""
+    m = catalog.read_analysis(path)
+    review = m.get("review")
+    if not review:
+        raise ValueError("разбор не по PR/MR — обновлять нечего")
+    root = m.get("root") or ((m.get("live") or {}).get("root"))
+    if not root:
+        raise ValueError("в карте нет корня репозитория — запустите --prepare заново")
+    with _threads_lock:
+        fetched, warning = external.fetch_threads(root, review, m.get("files"))
+        if fetched is None:
+            return {"added": 0, "updated": 0, "resolved": 0, "total": 0, "warning": warning}
+        old = catalog.read_threads(path)
+        old_ids = {t.get("external_id") for t in old}
+        fresh_ids = {t.get("external_id") for t in fetched}
+        merged = external.merge_threads(old, fetched)
+        catalog.write_threads(path, merged)
+        added = [t for t in fetched if t.get("external_id") not in old_ids]
+        resolved = [t for t in old if t.get("external_id") not in fresh_ids and not t.get("resolved_externally")]
+        return {
+            "added": len(added),
+            "updated": len(fetched) - len(added),
+            "resolved": len(resolved),
+            "total": len(merged),
+            "warning": warning,
+        }
 
 
 def pending_events(path, version, keys=(), journal=None):
@@ -256,6 +289,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 "withdraw",
                 "reply",
                 "deliver",
+                "refresh-threads",
             )
             if action not in allowed or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self.reply_error(
@@ -273,7 +307,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
             except ValueError as e:
                 return self.reply_error(400, f"битый JSON запроса: {e}", "обновите страницу")
             try:
-                getattr(self, f"post_{action}")(body)
+                getattr(self, f"post_{action.replace('-', '_')}")(body)
             except Exception as e:  # noqa: BLE001 — страница получает ответ на запрос при любом сбое
                 self.reply_error(500, str(e), "закройте окно и откройте страницу заново через --open")
 
@@ -325,13 +359,30 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 raise ValueError("нет номера сообщения")
             return message_id
 
+        def thread_key(self, body):
+            """id треда: целый номер корневого сообщения или внешний id импортированного треда."""
+            key = body.get("id")
+            if isinstance(key, int) and not isinstance(key, bool) and key >= 1:
+                return key
+            if isinstance(key, str) and key.startswith(("gh:", "gl:")) and len(key) > 3:
+                return key
+            raise ValueError("нет id треда")
+
         def post_resolve(self, body):
             try:
-                catalog.set_status(path, self.message_number(body), body.get("status"))
+                catalog.set_status(path, self.thread_key(body), body.get("status"))
             except ValueError as e:
                 return self.reply_error(400, str(e), "обновите страницу")
             notify()
             self.reply_json(200, {})
+
+        def post_refresh_threads(self, body):
+            try:
+                res = refresh_external_threads(path)
+            except ValueError as e:
+                return self.reply_error(400, str(e), "обновите страницу")
+            notify()
+            self.reply_json(200, res)
 
         def post_message(self, message):
             try:
@@ -793,6 +844,33 @@ _AGENT_ORIGIN_LABELS = {
 }
 
 
+def external_thread_of(path, r, journal):
+    """Внешний тред импортированного обсуждения, к которому относится сообщение r: (id, запись) или None."""
+    root_id = discussions.of_message(r)
+    root = journal.messages.get(root_id) or r
+    ext_id = root.get("external_id") or r.get("external_id")
+    if not ext_id:
+        return None
+    thread = next((t for t in catalog.read_threads(path) if t.get("external_id") == ext_id), None)
+    return ext_id, thread
+
+
+def publish_cmd(path, external_id):
+    """Команда публикации ответа в существующий тред PR/MR: текст агент подаёт в stdin."""
+    return f"{TOOL} --publish {shlex.quote(path)} --external-id {shlex.quote(external_id)}"
+
+
+def external_lines(path, ext_id, thread):
+    """Строки блока агента о внешнем треде: источник, ссылка, первые сообщения и команда ответа."""
+    source = "GitHub" if ext_id.startswith("gh:") else "GitLab"
+    lines = [f"  внешний тред {source}: {thread.get('url')}" if thread and thread.get("url") else ""]
+    for msg in ((thread or {}).get("messages") or [])[:3]:
+        body = (msg.get("body") or "").split("\n")[0][:300]
+        lines.append(f"  {msg.get('author') or '?'}: {body}")
+    lines.append(f"  ответ в PR/MR: {publish_cmd(path, ext_id)}")
+    return [line for line in lines if line]
+
+
 def message_block(path, r, journal, wait=None):
     """Блок `◆ agent-diff #N` сообщения r для агента; journal — состояние журнала, для тредов;
     wait — --wait, с которым ждёт команда ответа."""
@@ -850,6 +928,9 @@ def message_block(path, r, journal, wait=None):
             out_ += [f"  │ {line}" for line in lines[:MESSAGE_CODE_LINES]]
             if len(lines) > MESSAGE_CODE_LINES:
                 out_.append(f"  │ … ещё {len(lines) - MESSAGE_CODE_LINES} строк — #{r['id']} в {source}")
+    ext = external_thread_of(path, r, journal)
+    if ext is not None:
+        out_ += external_lines(path, *ext)
     if wants_reply(r):
         if r.get("text"):
             out_.append(f"  комментарий: {r['text']}")
@@ -895,6 +976,14 @@ def message(path, r, journal, wait=None):
     images = r.get("images") or []
     if images:
         item["images"] = [catalog.stored_image_file(path, img["file"]) for img in images]
+    ext = external_thread_of(path, r, journal)
+    if ext is not None:
+        ext_id, thread = ext
+        item["external_id"] = ext_id
+        item["source"] = "github" if ext_id.startswith("gh:") else "gitlab"
+        if thread and thread.get("url"):
+            item["external_url"] = thread["url"]
+        item["publish_cmd"] = publish_cmd(path, ext_id)
     if wants_reply(r):
         item["reply_cmd"] = reply_cmd(path, r["id"], wait)
     return item
@@ -983,6 +1072,48 @@ def server_gone(path):
         catalog.remove_url(path)
         return True
     return False
+
+
+def publish(path, text, thread=None, external_id=None, file=None, side=None, line=None):
+    """Публикует текст в PR/MR и обновляет импортированные треды.
+
+    Ответ в тред ищется по внешнему id корня локальной переписки (--thread N) или приходит готовым
+    (--external-id ID); без них текст становится новым inline-комментарием к файлу и строке."""
+    m = catalog.read_analysis(path)
+    review = m.get("review")
+    if not review:
+        raise ValueError("разбор не по PR/MR — публиковать некуда")
+    if thread is not None:
+        journal = catalog.load_journal(path)
+        msg = journal.messages.get(thread)
+        if msg is None or journal.is_deleted(thread):
+            raise ValueError(f"нет сообщения #{thread} или оно удалено")
+        root = journal.messages.get(msg["thread"]) if msg.get("thread") is not None else msg
+        external_id = (root or msg).get("external_id") or msg.get("external_id")
+        if not external_id:
+            file, side, line = msg.get("path"), msg.get("side"), msg.get("start")
+    root_dir = m.get("root") or ((m.get("live") or {}).get("root"))
+    if not root_dir:
+        raise ValueError("в карте нет корня репозитория — запустите --prepare заново")
+    res, warning = external.publish_comment(
+        root_dir,
+        review,
+        text,
+        path=file,
+        side=side,
+        line=line,
+        external_id=external_id,
+        head=m.get("head"),
+    )
+    if res is None:
+        raise ValueError(warning or "комментарий не опубликован")
+    # Открытая страница получает новый тред сразу; без сервера файл обновляется здесь же
+    try:
+        post_server(path, "refresh-threads", {}, wake=False)
+    except (OSError, ValueError):
+        with contextlib.suppress(Exception):
+            refresh_external_threads(path)
+    return res
 
 
 def send_reply(path, message_id, text, wait=None):

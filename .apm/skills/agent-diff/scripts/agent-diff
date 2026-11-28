@@ -62,6 +62,10 @@ git remote set-head origin <ветка>.
                                 без --path вопрос общий, с --path — к файлу, с --line — к строке диффа;
                                 печатает номер #N; ответ человека придёт блоком --next
   agent-diff --withdraw DIR N   снять вопрос агента #N, как кнопка «✓ решено»: агент нашёл ответ сам
+  agent-diff --publish DIR [--thread N | --external-id ID] [--path ФАЙЛ [--side old|new] [--line N]]
+                                опубликовать текст из stdin в PR или MR: ответ в существующий inline-тред
+                                (по локальному #N или внешнему id) или новый комментарий к строке диффа;
+                                после успеха обновляет импортированные обсуждения
 
 Механика посчитана git и difftastic, а не пересказана; комментарии агента на странице помечены.
 
@@ -91,7 +95,8 @@ if sys.platform.startswith("win"):
     print("agent-diff: Windows не поддерживается — только Linux и macOS", file=sys.stderr)
     sys.exit(3)
 import catalog
-from analysis import Analysis
+import external
+from analysis import Analysis, env_text
 from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, check_git, out, repo_root
 from output import emit
 from prepare import prepare
@@ -104,6 +109,7 @@ from server import (
     next_messages,
     open_page,
     parse_annotate_stdin,
+    publish,
     send_reply,
     serve,
     start,
@@ -204,6 +210,16 @@ def main():
         help="вопрос агента человеку на странице: текст — слова после DIR или stdin",
     )
     p.add_argument("--withdraw", nargs=2, metavar=("DIR", "N"), help="снять вопрос агента #N, на который ответ найден")
+    p.add_argument(
+        "--publish",
+        metavar="DIR",
+        help="опубликовать текст из stdin в PR или MR: ответ в тред по --thread N или --external-id ID, "
+        "а без них — новый комментарий к строке --path --side --line",
+    )
+    p.add_argument(
+        "--thread", type=int, metavar="N", help="номер локального сообщения, в чей внешний тред отвечает --publish"
+    )
+    p.add_argument("--external-id", metavar="ID", help="внешний id треда (gh:… или gl:…) для ответа --publish")
     p.add_argument("--path", help="файл, к которому относится --ask")
     p.add_argument("--side", choices=("old", "new"), help="сторона файла для --ask с --path")
     p.add_argument("--line", type=int, metavar="N", help="строка стороны --side для --ask с --path")
@@ -229,8 +245,12 @@ def main():
     if args.wait is not None and args.wait <= 0:
         p.error("--wait — положительное число секунд")
 
-    if (args.path or args.side or args.line is not None) and not args.ask:
-        p.error("--path, --side и --line — только с --ask")
+    if (args.thread is not None or args.external_id is not None) and not args.publish:
+        p.error("--thread и --external-id — только с --publish")
+    if args.thread is not None and args.external_id is not None:
+        p.error("--thread и --external-id называют один и тот же тред — оставьте одно")
+    if (args.path or args.side or args.line is not None) and not (args.ask or args.publish):
+        p.error("--path, --side и --line — только с --ask или --publish")
     if (args.side or args.line is not None) and not args.path:
         p.error("--side и --line — только с --path")
     if args.line is not None and args.line <= 0:
@@ -260,6 +280,24 @@ def main():
         if args.withdraw:
             qid = parse_pos_int(args.withdraw[1], "вопроса")
             emit(withdraw_question(os.path.abspath(args.withdraw[0]), qid))
+            return
+        if args.publish:
+            text = sys.stdin.read().strip()
+            if not text:
+                die("нужен текст комментария в stdin", USAGE)
+            if args.thread is not None and args.thread < 1:
+                die("--thread — положительный номер сообщения", USAGE)
+            emit(
+                publish(
+                    os.path.abspath(args.publish),
+                    text,
+                    thread=args.thread,
+                    external_id=args.external_id,
+                    file=args.path,
+                    side=args.side,
+                    line=args.line,
+                )
+            )
             return
         if args.serve and args.foreground:
             serve(os.path.abspath(args.serve), not args.no_open, args.port, args.idle_minutes, args.ready_fd)
@@ -350,18 +388,34 @@ def analysis(args):
         emit({"span": target.span, "display": message})
         sys.exit(NOTHING)
 
+    path = args.prepare
+    if not path and args.prepare is not None:
+        path = default_prepare_dir(root, args)
+    path = os.path.abspath(path) if path else None
+
+    # Обсуждения PR/MR импортируются при --prepare; нет gh, glab или сети — предупреждение, а страница живёт
+    threads, warning = None, None
+    if path and target.review:
+        threads, warning = external.fetch_threads(root, target.review, result.data()["files"])
+        if threads is not None:
+            catalog.write_threads(path, external.merge_threads(catalog.read_threads(path), threads))
+        if warning:
+            result.env.append({"problem": warning, "impact": "на странице разбор без обсуждений PR/MR"})
+            result.env_text = env_text(result.env)
+
     payload = {
         "card": result.card,
         "display": result.card + result.env_text,
         "span": target.span,
         "env": result.env,
+        # Сводка открытых тредов PR/MR: агент не должен повторять уже сказанное
+        "threads": external.compact_threads(
+            threads if threads is not None else (catalog.read_threads(path) if path else [])
+        ),
+        **({"threads_warning": warning} if warning else {}),
     }
 
-    path = args.prepare
-    if not path and args.prepare is not None:
-        path = default_prepare_dir(root, args)
     if path:
-        path = os.path.abspath(path)
         # Рабочее дерево меняется и после разбора: сервер страницы снимает его заново теми же аргументами;
         # если цель кончается на его HEAD — живой режим тоже остаётся включённым
         is_live = not args.target or args.doc or at_head(root, target, args.target)

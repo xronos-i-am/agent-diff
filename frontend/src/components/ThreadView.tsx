@@ -199,11 +199,14 @@ export function ThreadItemContent({
   slice,
   view,
   actions,
+  hideActions = false,
 }: {
   thread: Thread;
   slice: ThreadSlice;
   view: boolean;
   actions: ThreadActions;
+  // У импортированного треда ответ, публикация и «решено» стоят в футере карточки, а не у последней строки
+  hideActions?: boolean;
 }) {
   if (slice.resolvedMessage !== undefined) {
     return <>{`✓ решено · ${slice.resolvedMessage} ${plural(slice.resolvedMessage)} ▸`}</>;
@@ -212,7 +215,7 @@ export function ThreadItemContent({
   if (!item) return null;
 
   const isQuestion = slice.isFirst && thread.origin === 'agent_question';
-  const actionable = !view && slice.isLast && !thread.resolved;
+  const actionable = !hideActions && !view && slice.isLast && !thread.resolved;
   const showReply = actionable && thread.canReply;
   // Пока ход у агента — «думает…» или сообщение в очереди, — решать нечего: решённый тред свернулся бы,
   // и ответ агента с кнопками «изменить/отменить» пропал бы из виду
@@ -225,8 +228,12 @@ export function ThreadItemContent({
     !view && !thread.resolved && item.type === 'sent' && item.state === 'late' ? item.id : undefined;
   // Публикация итога в PR/MR: у треда должна быть строка в диффе, и разбор — по PR/MR
   const onToReview = actions.onToReview;
+  // У импортированного треда строка может быть устаревшей или отсутствовать: публиковать ответ всё равно есть куда
   const showToReview =
-    actionable && thread.canReply && thread.start !== null && thread.file >= 0 && onToReview !== undefined;
+    actionable &&
+    thread.canReply &&
+    (thread.external !== undefined || (thread.start !== null && thread.file >= 0)) &&
+    onToReview !== undefined;
   // Тред фидбека строк в диффе не имеет: кнопка смотрит на его вид, а не на якорь
   const onToIssue = actions.onToIssue;
   const showToIssue = actionable && thread.canReply && thread.kind === 'feedback' && onToIssue !== undefined;
@@ -357,7 +364,179 @@ function boxSliceClass(slice: ThreadSlice, isResolved: boolean, isSummary: boole
   return `border-l-[3px] ${tone} ${spacing} ${padAndText}${cursor}`;
 }
 
+const EXTERNAL_BADGE_CLS = 'badge badge-sm badge-outline text-base-content/70 border-base-content/25';
+
+function ExternalBadges({thread}: {thread: Thread}) {
+  const ext = thread.external;
+  if (!ext) return null;
+  return (
+    <>
+      <span class={EXTERNAL_BADGE_CLS} data-external-source={ext.source}>
+        {ext.source === 'github' ? 'GitHub' : 'GitLab'}
+      </span>
+      {ext.outdated && (
+        <span class="badge badge-sm badge-warning" data-external-outdated="1">
+          устарело
+        </span>
+      )}
+      {ext.resolved_externally && (
+        <span class="badge badge-sm badge-info" data-external-resolved="1">
+          Решён в PR/MR
+        </span>
+      )}
+    </>
+  );
+}
+
+function ExternalHeader({thread}: {thread: Thread}) {
+  const ext = thread.external;
+  if (!ext) return null;
+  return (
+    <div class="flex flex-wrap items-center gap-1.5 px-2.5 pt-1.5 text-sm" data-external-header="1">
+      <ExternalBadges thread={thread} />
+      {ext.url && (
+        <a
+          class="ml-auto text-primary hover:underline text-[13px]"
+          data-external-url="1"
+          href={ext.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={e => e.stopPropagation()}
+        >
+          Открыть в PR/MR ↗
+        </a>
+      )}
+    </div>
+  );
+}
+
+// Карточка импортированного треда: сверху ветка PR/MR, ниже — локальное обсуждение с агентом. Локальный
+// «решено» сворачивает её в строку, а статус в PR/MR показывается бейджем и карточку не убирает
+export function ExternalThreadCard({thread, view, actions}: {thread: Thread; view: boolean; actions: ThreadActions}) {
+  const ext = thread.external;
+  if (!ext) return null;
+  const count = ext.messages.length + thread.items.length;
+  const preview = thread.text || ext.messages[0]?.body || '(без текста)';
+  if (!view && thread.resolved) {
+    return (
+      <div
+        data-sent-file={thread.key}
+        data-external-card="1"
+        data-external-id={ext.id}
+        class="border border-base-content/15 rounded-md my-1"
+      >
+        {/* biome-ignore lint/a11y/useSemanticElements: превью содержит markdown-строку, поэтому button не подходит */}
+        <div
+          class="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 text-sm text-base-content/60 cursor-pointer"
+          role="button"
+          tabIndex={0}
+          data-external-collapsed="1"
+          onClick={() => actions.onReopen(thread.key)}
+          onKeyDown={e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              actions.onReopen(thread.key);
+            }
+          }}
+        >
+          <span>✓ решено</span>
+          <ExternalBadges thread={thread} />
+          <span class="text-base-content/80 min-w-0 truncate">{preview.trim().split('\n')[0].slice(0, 160)}</span>
+          <span class="flex-none">
+            · {count} {plural(count)} ▸
+          </span>
+        </div>
+      </div>
+    );
+  }
+  const slices = buildThreadSlices(thread);
+  const actionable = !view && !thread.resolved;
+  const lastItem = thread.items[thread.items.length - 1];
+  const awaitingAgent = lastItem?.type === 'wait' || (lastItem?.type === 'sent' && lastItem.state !== 'fail');
+  return (
+    <div
+      data-sent-file={thread.key}
+      data-external-card="1"
+      data-external-id={ext.id}
+      class="border border-base-content/15 rounded-md my-1"
+    >
+      <ExternalHeader thread={thread} />
+      <div
+        class="mx-2.5 mt-1.5 mb-1 border-l-[3px] border-l-primary bg-base-200 px-2 py-1 text-sm"
+        data-external-messages="1"
+      >
+        {ext.messages.length ? (
+          ext.messages.map((m, i) => (
+            <div key={`${m.id}-${i}`} class="my-1">
+              <div class="text-xs text-base-content/60">
+                <span class="font-semibold">{m.author}</span>
+                {m.created_at ? ` · ${m.created_at.slice(0, 16).replace('T', ' ')}` : null}
+              </div>
+              <Markdown text={m.body} />
+            </div>
+          ))
+        ) : (
+          <div class="text-base-content/60">сообщений нет</div>
+        )}
+      </div>
+      {thread.items.length > 0 && (
+        <div class="mx-2.5 border-t border-dashed border-base-content/25 pt-1 text-xs text-base-content/60">
+          Локальное обсуждение с агентом · не уходит в PR/MR
+        </div>
+      )}
+      {slices.map((slice, idx) => {
+        const cls = boxSliceClass(slice, false, false, view);
+        const agentId = sliceAgentId(slice);
+        const msgId = sliceMessageId(slice);
+        return (
+          <div key={idx} id={msgId !== undefined ? `m${msgId}` : undefined} class={cls} data-msg-id={agentId}>
+            <ThreadItemContent thread={thread} slice={slice} view={view} actions={actions} hideActions />
+          </div>
+        );
+      })}
+      {actionable && (
+        <div class="mx-2.5 mb-1.5 flex gap-1.5" data-external-footer="1">
+          {thread.canReply && (
+            <button
+              type="button"
+              class={THREAD_BTN_CLS}
+              data-a="reply"
+              data-thread={thread.key}
+              onClick={e => actions.onReply(thread.key, e.currentTarget)}
+            >
+              ↩ ответить
+            </button>
+          )}
+          {actions.onToReview !== undefined && thread.canReply && (
+            <button
+              type="button"
+              class={THREAD_BTN_CLS}
+              data-a="to-review"
+              data-thread={thread.key}
+              onClick={() => actions.onToReview?.(thread.key)}
+            >
+              В PR/MR
+            </button>
+          )}
+          {thread.id !== undefined && !awaitingAgent && (
+            <button
+              type="button"
+              class={THREAD_BTN_CLS}
+              data-a="resolve"
+              data-thread={thread.key}
+              onClick={() => actions.onResolve(thread.key)}
+            >
+              ✓ решено
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ThreadBox({thread, view, actions}: {thread: Thread; view: boolean; actions: ThreadActions}) {
+  if (thread.external) return <ExternalThreadCard thread={thread} view={view} actions={actions} />;
   const slices = buildThreadSlices(thread);
   const isSummary = thread.origin === 'annotation_summary';
   const content = (

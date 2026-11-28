@@ -33,6 +33,11 @@ def head_lines(root, e, head, patch):
     return text.split("\n")[:-1] if text.endswith("\n") else text.split("\n")
 
 
+def env_text(env):
+    """Блок «окружение:» для человека и агента; без проблем — пустая строка."""
+    return "".join(["\nокружение:\n", *(f"  {e['problem']} — {e['impact']}\n" for e in env)]) if env else ""
+
+
 def file_key(f):
     """Ключ файла разбора меняется только с ним: по ключу страница перерисовывает только изменившиеся файлы."""
     return hashlib.sha1(json.dumps(f, sort_keys=True).encode()).hexdigest()[:16]
@@ -52,9 +57,7 @@ class Analysis:
         self.card = card_text(target, self.items, self.moved, self.groups)
         # Только проблемы: без них ни на странице, ни в терминале окружения нет
         self.env = [] if has_difft else [NO_DIFFT]
-        self.env_text = (
-            "".join(["\nокружение:\n", *(f"  {e['problem']} — {e['impact']}\n" for e in self.env)]) if self.env else ""
-        )
+        self.env_text = env_text(self.env)
 
     def file(self, e, category, fresh):
         """Файл разбора: fresh — его строки, которых не было в разобранном снимке."""
@@ -92,6 +95,8 @@ class Analysis:
             # review только у PR/MR: у прочих разборов ключа нет — по нему и кнопка «В PR/MR», и публикация агентом
             **({"review": self.target.review} if self.target.review else {}),
             "env": self.env,
+            # Корень репозитория: по нему сервер страницы зовёт gh или glab для обсуждений PR/MR
+            "root": self.root,
             "repo": os.path.basename(self.root),
             "old": self.target.old,
             "head": self.target.head,

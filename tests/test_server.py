@@ -41,6 +41,8 @@ from server import (
     next_messages,
     open_page,
     pending_events,
+    publish,
+    refresh_external_threads,
     send_reply,
     should_stop,
     stop,
@@ -249,6 +251,94 @@ class ExchangeTest(unittest.TestCase):
             for m in messages:
                 payload = {k: v for k, v in m.items() if k != "id"}
                 self.post("message", payload)
+
+    def test_refresh_threads_endpoint_imports_open_threads(self):
+        m = catalog.read_analysis(self.dir)
+        m["root"] = self.dir
+        m["review"] = {"kind": "pr", "number": 1, "host": "github.com", "repo": "o/r"}
+        catalog.write_analysis(self.dir, m, "", "")
+        thread = {
+            "data": {
+                "repository": {
+                    "pullRequest": {
+                        "reviewThreads": {
+                            "pageInfo": {"hasNextPage": False, "endCursor": None},
+                            "nodes": [
+                                {
+                                    "id": "PRRT_1",
+                                    "isResolved": False,
+                                    "isOutdated": False,
+                                    "path": "a.py",
+                                    "line": 2,
+                                    "originalLine": 2,
+                                    "diffSide": "RIGHT",
+                                    "subjectType": "LINE",
+                                    "comments": {
+                                        "nodes": [
+                                            {
+                                                "id": "c1",
+                                                "databaseId": 11,
+                                                "author": {"login": "rev", "__typename": "User"},
+                                                "body": "почему?",
+                                                "createdAt": "2026-01-01T00:00:00Z",
+                                                "url": "u",
+                                            }
+                                        ]
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                }
+            }
+        }
+        gh = os.path.join(self.bin, "gh")
+        with open(gh, "w") as f:
+            f.write(f"#!/bin/sh\ncat <<'JSON'\n{json.dumps(thread)}\nJSON\n")
+        os.chmod(gh, 0o755)
+
+        self.assertEqual(
+            self.post("refresh-threads", {}),
+            {"added": 1, "updated": 0, "resolved": 0, "total": 1, "warning": None},
+        )
+        [stored] = catalog.read_threads(self.dir)
+        self.assertEqual((stored["external_id"], stored["line"]), ("gh:PRRT_1", 2))
+
+    def test_external_thread_resolve_and_next_context(self):
+        m = catalog.read_analysis(self.dir)
+        m["root"] = self.dir
+        m["review"] = {"kind": "pr", "number": 1, "host": "github.com", "repo": "o/r"}
+        catalog.write_analysis(self.dir, m, "", "")
+        catalog.write_threads(
+            self.dir,
+            [
+                {
+                    "external_id": "gh:1",
+                    "source": "github",
+                    "url": "https://github.com/o/r/pull/1#c1",
+                    "path": "a.py",
+                    "side": "new",
+                    "line": 2,
+                    "outdated": False,
+                    "resolved_externally": False,
+                    "messages": [{"id": "1", "author": "rev", "body": "почему?", "created_at": "", "url": ""}],
+                }
+            ],
+        )
+        self.assertEqual(self.post("resolve", {"id": "gh:1", "status": "resolved"}), {})
+        self.assertEqual(catalog.read_resolved(self.dir), {"gh:1": "resolved"})
+        self.post("resolve", {"id": "gh:1", "status": "open"})
+
+        nxt = self.next_()
+        self.assertEqual(
+            self.post("message", {"text": "что тут?", "external_id": "gh:1"}), {"id": 1, "delivered": True}
+        )
+        out, _ = nxt.communicate(timeout=5)
+        payload = json.loads(out)
+        self.assertEqual(payload["messages"][0]["external_id"], "gh:1")
+        self.assertEqual(payload["messages"][0]["source"], "github")
+        self.assertIn("внешний тред GitHub", payload["display"])
+        self.assertIn("--publish", payload["display"])
 
     def test_output_contract(self):
         nxt = self.next_()
@@ -804,6 +894,113 @@ class StartTest(unittest.TestCase):
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertIn("не удалось открыть окно браузера", r.stderr)
         self.assertFalse(catalog.has_url(self.dir))
+
+
+class RefreshThreadsTest(unittest.TestCase):
+    """Импорт внешних тредов сервером: слияние, пометка «решён в PR/MR» и деградация без CLI."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        catalog.write_analysis(
+            self.dir,
+            {
+                "title": "t",
+                "head": "h",
+                "root": ".",
+                "files": [{"old": "a.py", "new": "a.py", "category": "read", "patch": PATCH, "key": "k"}],
+                "review": {"kind": "pr", "number": 1, "host": "github.com", "repo": "o/r"},
+            },
+            "",
+            "",
+        )
+
+    def test_merge_marks_missing_external_thread_resolved(self):
+        catalog.write_threads(self.dir, [{"external_id": "gh:2", "resolved_externally": False}])
+        fresh = [{"external_id": "gh:1", "resolved_externally": False, "messages": []}]
+        with mock.patch("external.fetch_threads", return_value=(fresh, None)):
+            res = refresh_external_threads(self.dir)
+        self.assertEqual((res["added"], res["updated"], res["resolved"], res["total"]), (1, 0, 1, 2))
+        threads = catalog.read_threads(self.dir)
+        self.assertEqual([t["external_id"] for t in threads], ["gh:1", "gh:2"])
+        self.assertTrue(threads[1]["resolved_externally"])
+
+    def test_warning_keeps_previous_threads(self):
+        catalog.write_threads(self.dir, [{"external_id": "gh:1"}])
+        with mock.patch("external.fetch_threads", return_value=(None, "нет gh")):
+            res = refresh_external_threads(self.dir)
+        self.assertEqual(res["warning"], "нет gh")
+        self.assertEqual(catalog.read_threads(self.dir), [{"external_id": "gh:1"}])
+
+    def test_without_review_refused(self):
+        catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
+        with self.assertRaises(ValueError):
+            refresh_external_threads(self.dir)
+
+
+class PublishTest(unittest.TestCase):
+    """Публикация в PR/MR: ответ в импортированный тред и новый inline-комментарий к локальному."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        catalog.write_analysis(
+            self.dir,
+            {
+                "title": "t",
+                "head": "h",
+                "root": ".",
+                "files": [{"old": "a.py", "new": "a.py", "category": "read", "patch": PATCH, "key": "k"}],
+                "review": {"kind": "pr", "number": 1, "host": "github.com", "repo": "o/r"},
+            },
+            "",
+            "",
+        )
+        catalog.write_threads(self.dir, [{"external_id": "gh:PRRT_1"}])
+        self.journal = catalog.Journal(self.dir)
+
+    def publish(self, thread):
+        answer = ({"url": "https://gh/c", "display": "опубликовано"}, None)
+        with (
+            mock.patch("external.publish_comment", return_value=answer) as call,
+            mock.patch("server.post_server", side_effect=FileNotFoundError),
+            mock.patch("server.refresh_external_threads", return_value={}),
+        ):
+            res = publish(self.dir, "текст", thread=thread)
+        return res, call
+
+    def test_reply_goes_to_external_thread_of_local_root(self):
+        root = self.journal.add_human_message({"text": "вопрос", "external_id": "gh:PRRT_1"})
+        res, call = self.publish(root["id"])
+        self.assertEqual(res["display"], "опубликовано")
+        self.assertEqual(call.call_args.kwargs["external_id"], "gh:PRRT_1")
+
+    def test_local_thread_without_external_id_becomes_new_comment(self):
+        root = self.journal.add_human_message(
+            {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "new2", "text": "замечание"}
+        )
+        _, call = self.publish(root["id"])
+        self.assertIsNone(call.call_args.kwargs["external_id"])
+        self.assertEqual(
+            (call.call_args.kwargs["path"], call.call_args.kwargs["side"], call.call_args.kwargs["line"]),
+            ("a.py", "new", 3),
+        )
+
+    def test_open_server_refreshes_threads_after_publish(self):
+        root = self.journal.add_human_message({"text": "вопрос", "external_id": "gh:PRRT_1"})
+        with (
+            mock.patch("external.publish_comment", return_value=({"url": "u", "display": "d"}, None)),
+            mock.patch("server.post_server", return_value={}) as post,
+            mock.patch("server.refresh_external_threads") as direct,
+        ):
+            publish(self.dir, "текст", thread=root["id"])
+        post.assert_called_once_with(self.dir, "refresh-threads", {}, wake=False)
+        direct.assert_not_called()
+
+    def test_without_review_refused(self):
+        catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
+        with self.assertRaises(ValueError):
+            publish(self.dir, "текст", external_id="gh:1")
 
 
 if __name__ == "__main__":

@@ -152,6 +152,8 @@ def page_data(path, journal=None):
     groups = load_groups(j, m["files"])
     cur = live.load(path, m.get("head"))
     data = cur or m
+    # Корень репозитория нужен серверу для gh/glab, а странице и сохранённой копии — нет
+    data.pop("root", None)
     carried_groups = live.carry_groups(groups, m, cur)
     summary = j.active_summary()
     data["ann"] = {"summary": summary["text"] if summary else "", "groups": carried_groups}
@@ -168,7 +170,9 @@ def page_data(path, journal=None):
     # Адрес формы фидбека отдаёт сервер: во фронтенде своей копии репозитория и шаблона нет
     data["feedback"] = feedback.template_url()
     data["version"] = version
-    data["discussions"] = discussions.collect(j, carried_groups, catalog.read_resolved(path), carried)
+    data["discussions"] = discussions.collect(
+        j, carried_groups, catalog.read_resolved(path), carried, catalog.read_threads(path)
+    )
     data["delivered"] = j.delivered
     limit_generated(data)
     return data

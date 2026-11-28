@@ -206,6 +206,45 @@ class Discussions(unittest.TestCase):
         self.j.delete_message(1)
         self.assertEqual(self.discussions(), [])
 
+    def test_external_thread_has_pr_branch_and_local_discussion_with_independent_status(self):
+        thread = {
+            "external_id": "gh:PRRT_1",
+            "source": "github",
+            "url": "https://github.com/o/r/pull/1#c1",
+            "path": "a.py",
+            "side": "new",
+            "line": 2,
+            "outdated": False,
+            "resolved_externally": True,
+            "messages": [
+                {
+                    "id": "c1",
+                    "author": "dev",
+                    "body": "так и надо?",
+                    "created_at": "2026-01-02T03:04:05Z",
+                    "url": "u",
+                }
+            ],
+        }
+        catalog.write_threads(self.dir, [thread])
+        root = self.j.add_human_message({"text": "обсудим", "external_id": "gh:PRRT_1"})
+        self.assertEqual(root["external_id"], "gh:PRRT_1")
+        self.j.add_reply(root["id"], "обсудили")
+        catalog.set_status(self.dir, "gh:PRRT_1", "resolved")
+
+        (found,) = self.discussions()
+        self.assertEqual(found["id"], "gh:PRRT_1")
+        self.assertEqual(found["origin"], "external")
+        self.assertEqual(found["status"], "resolved")
+        self.assertEqual(found["local_id"], root["id"])
+        self.assertEqual(found["text"], "обсудим")
+        self.assertEqual([r["text"] for r in found["replies"]], ["обсудили"])
+        self.assertEqual(found["anchor"], {"path": "a.py", "side": "new", "start": 2, "end": 2, "lost": False})
+        self.assertEqual(found["external"]["messages"][0]["body"], "так и надо?")
+        self.assertTrue(found["external"]["resolved_externally"])
+        # Внешний корень не превращается во второй локальный тред «Общих»
+        self.assertEqual(len(self.discussions()), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

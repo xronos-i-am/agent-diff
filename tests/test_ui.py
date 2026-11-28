@@ -201,6 +201,83 @@ class PageUiTest(unittest.TestCase):
             proc.wait()
             proc.stdout.close()
 
+    def external_thread(self, **extra):
+        thread = {
+            "external_id": "gh:PRRT_1",
+            "source": "github",
+            "url": "https://github.com/o/r/pull/1#c1",
+            "path": "src/app.py",
+            "side": "new",
+            "line": 2,
+            "outdated": False,
+            "resolved_externally": False,
+            "messages": [
+                {
+                    "id": "11",
+                    "author": "reviewer",
+                    "body": "А почему не 100?",
+                    "created_at": "2026-01-02T03:04:05Z",
+                    "url": "u",
+                }
+            ],
+        }
+        thread.update(extra)
+        return thread
+
+    def test_external_thread_card_has_two_sections_and_refresh_button(self):
+        m = catalog.read_analysis(self.review)
+        m["review"] = {"kind": "pr", "number": 1, "host": "github.com", "repo": "o/r"}
+        catalog.write_analysis(self.review, m, "", "")
+        catalog.write_threads(
+            self.review,
+            [
+                self.external_thread(),
+                self.external_thread(
+                    external_id="gh:PRRT_2",
+                    line=None,
+                    outdated=True,
+                    resolved_externally=True,
+                    messages=[{"id": "12", "author": "bot", "body": "старое замечание"}],
+                ),
+            ],
+        )
+        root = self.journal.add_human_message({"text": "обсудим локально", "external_id": "gh:PRRT_1"})
+        self.journal.add_reply(root["id"], "обсудили")
+
+        with self.serve() as url:
+            page = self._context.new_page()
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 0}'
+                ),
+            )
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("[data-external-card]")
+            card = page.locator('[data-external-card][data-external-id="gh:PRRT_1"]').first
+            self.assertEqual(card.locator("[data-external-source]").text_content(), "GitHub")
+            self.assertIn("А почему не 100?", card.locator("[data-external-messages]").text_content())
+            self.assertIn("Локальное обсуждение с агентом", card.text_content())
+            self.assertIn("обсудим локально", card.text_content())
+            self.assertTrue(card.locator('[data-a="to-review"]').count() > 0)
+            # Устаревший и зарезолвленный в PR/MR тред — в шапке файла с обоими бейджами
+            header = page.locator('[data-file-card][data-path="src/app.py"] .__ad-file-cmts')
+            self.assertIn("устарело", header.text_content())
+            self.assertIn("Решён в PR/MR", header.text_content())
+            self.assertTrue(page.locator('[data-a="refresh-threads"]').is_visible())
+            self.assertTrue(page.locator("[data-external-url]").first.get_attribute("href").startswith("https://"))
+
+            # Локальное «решено» сворачивает карточку в строку, но не снимает бейджи источника и статуса PR/MR
+            card.locator('[data-a="resolve"]').click()
+            collapsed = page.locator('[data-external-id="gh:PRRT_1"] [data-external-collapsed]')
+            collapsed.wait_for()
+            text = collapsed.text_content()
+            self.assertIn("✓ решено", text)
+            self.assertIn("GitHub", text)
+            self.assertIn("обсудим локально", text)
+            self.assertEqual(collapsed.locator("[data-external-resolved]").count(), 0)
+            page.close()
+
     def test_fragment_selection_across_lines(self):
         with self.serve() as url:
             page = self._context.new_page()

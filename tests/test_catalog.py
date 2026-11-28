@@ -321,6 +321,12 @@ class Statuses(CatalogCase):
             catalog.set_status(self.dir, 0, "resolved")
         self.assertEqual(catalog.read_resolved(self.dir), {})
 
+    def test_external_thread_ids_are_string_keys(self):
+        catalog.set_status(self.dir, "gh:PRRT_1", "resolved")
+        catalog.set_status(self.dir, "gl:disc1", "resolved")
+        catalog.set_status(self.dir, "gh:PRRT_1", "open")
+        self.assertEqual(catalog.read_resolved(self.dir), {"gh:PRRT_1": "open", "gl:disc1": "resolved"})
+
     def test_human_and_agent_reply_reopen_resolved_thread(self):
         j = catalog.Journal(self.dir)
         j.add_human_message({"text": "вопрос"})
@@ -341,6 +347,36 @@ class DataVersion(CatalogCase):
         self.assertNotEqual(after_q, before)
         catalog.set_status(self.dir, 1, "resolved")
         self.assertNotEqual(catalog.data_version(self.dir), after_q)
+
+
+class ExternalThreads(CatalogCase):
+    def test_threads_file_round_trip_and_version(self):
+        self.assertEqual(catalog.read_threads(self.dir), [])
+        before = catalog.data_version(self.dir)
+        threads = [{"external_id": "gh:1", "path": "a.py", "messages": []}]
+        catalog.write_threads(self.dir, threads)
+        self.assertEqual(catalog.read_threads(self.dir), threads)
+        self.assertNotEqual(catalog.data_version(self.dir), before)
+        self.assertTrue(catalog.threads_file(self.dir).endswith("threads.json"))
+
+    def test_broken_threads_file_reads_as_empty(self):
+        with open(catalog.threads_file(self.dir), "w") as f:
+            f.write("{")
+        self.assertEqual(catalog.read_threads(self.dir), [])
+
+    def test_first_local_message_attaches_external_id_and_replies_do_not_repeat_it(self):
+        catalog.write_threads(self.dir, [{"external_id": "gh:PRRT_1"}])
+        j = catalog.Journal(self.dir)
+        catalog.set_status(self.dir, "gh:PRRT_1", "resolved")
+        root = j.add_human_message({"text": "вопрос", "external_id": "gh:PRRT_1"})
+        self.assertEqual(root["external_id"], "gh:PRRT_1")
+        j.add_human_message({"text": "ещё", "thread": root["id"]})
+        self.assertNotIn("external_id", j.messages[2])
+        self.assertEqual(catalog.read_resolved(self.dir), {"gh:PRRT_1": "open"})
+        with self.assertRaises(ValueError):
+            j.add_human_message({"text": "нет", "external_id": "просто строка"})
+        with self.assertRaises(ValueError):
+            j.add_human_message({"text": "нет", "external_id": "gh:nope"})
 
 
 class WaitAndServerFiles(CatalogCase):

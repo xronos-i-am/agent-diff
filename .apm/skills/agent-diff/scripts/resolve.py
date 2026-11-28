@@ -12,8 +12,9 @@ from collections import namedtuple
 
 from gitcmd import ENV, USAGE, GitError, git, out
 
-# База, голова, заголовок карты, строка диапазона, признак основной ветки и review — {kind: "pr"|"mr", number}
-# у PR/MR: их знает кнопка «В PR/MR» и публикация комментария агентом; у прочих целей review нет
+# База, голова, заголовок карты, строка диапазона, признак основной ветки и review — {kind: "pr"|"mr", number,
+# host, repo} у PR/MR: их знает кнопка «В PR/MR», импорт обсуждений и публикация комментария агентом;
+# у прочих целей review нет
 Target = namedtuple("Target", "old head title span on_default review", defaults=(False, None))
 WorktreeBase = namedtuple("WorktreeBase", "old on_default branch in_worktree base_name")
 # Пустое дерево: у корневого коммита нет родителя, и все его файлы — новые
@@ -161,10 +162,19 @@ def head_name(root, remote, head, fallback):
     return names[0] if names else fallback
 
 
-def resolve_mr(root, kind, path, n, remote):
+def review_meta(root, kind, path, n, remote, host=None):
+    """Реквизиты PR/MR для страницы и API: вид, номер, хост и путь репозитория. У номера без ссылки хост
+    берётся из remote, у которого нашёлся PR или MR."""
+    if not host:
+        repos = remote_repos(root, remote)
+        host = repos[0][0] if repos else None
+    return {"kind": kind, "number": int(n), "host": host, "repo": path}
+
+
+def resolve_mr(root, kind, path, n, remote, host=None):
     """MR или PR без CLI: голова — fetch refs/pull/N/head или refs/merge-requests/N/head, база — основная ветка remote."""
     ref = f"refs/{kind}/{n}"
-    review = {"kind": kind, "number": int(n)}
+    review = review_meta(root, kind, path, n, remote, host)
     b = need_default_branch(root, f"{'PR' if kind == 'pr' else 'MR'} {n}", remote)
     head_ref = f"refs/pull/{n}/head" if kind == "pr" else f"refs/merge-requests/{n}/head"
     refspecs = [f"+{head_ref}:{ref}"]
@@ -596,7 +606,7 @@ def resolve(root, target, review_mode=False):
         return resolve_issue(root, kind, host, path, n)
     if link:
         kind, host, path, n = link
-        return resolve_mr(root, kind, path, n, remote_for(root, host, path))
+        return resolve_mr(root, kind, path, n, remote_for(root, host, path), host)
     if "..." in target:
         b, h = target.split("...", 1)
         old, head = out(root, "merge-base", b or "HEAD", h or "HEAD"), out(root, "rev-parse", h or "HEAD")

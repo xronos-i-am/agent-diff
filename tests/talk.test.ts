@@ -155,7 +155,7 @@ test('правка и отмена сообщения в треде агента
     discussions: [agent(1, 'a.py', 3, 'сменилось')],
   });
   const [x] = talk.fileThreads(0);
-  const reply = talk.send({...talk.select(x), text: 'а почему?', thread: x.id});
+  const reply = talk.send({...talk.select(x), text: 'а почему?', thread: x.id as number});
   talk.sent(reply.key, {id: 2, delivered: false});
 
   assert.equal(talk.edit(2, 'а почему так?'), x.key);
@@ -574,7 +574,7 @@ test('новое сообщение человека снова открывае
     discussions: [agent(1, 'a.py', 1, 'слово', {status: 'resolved'})],
   });
   const [a] = talk.fileThreads(0);
-  talk.send({path: 'a.py', side: 'new', start: 1, end: 1, code: 'c', text: 'а почему?', thread: a.id});
+  talk.send({path: 'a.py', side: 'new', start: 1, end: 1, code: 'c', text: 'а почему?', thread: a.id as number});
   assert.equal(talk.thread(a.key)?.resolved, false);
 });
 
@@ -745,7 +745,7 @@ test('вопрос агента: общий, ждёт ответа челове�
   const [q] = talk.general();
   assert.deepEqual([q.author, q.origin, q.id, q.canReply, q.waiting], ['agent', 'agent_question', 5, true, true]);
   assert.deepEqual(talk.counts(), {total: 1, waiting: 1});
-  const {payload} = talk.send({path: null, text: 'да', thread: q.id});
+  const {payload} = talk.send({path: null, text: 'да', thread: q.id as number});
   assert.equal(payload.thread, 5);
   assert.equal(talk.general().length, 1);
 });
@@ -922,6 +922,106 @@ test('фидбек без выделения встаёт в «Общие» и �
   assert.equal(t.kind, 'feedback');
   assert.equal(t.path, null);
   assert.equal(t.start, null);
+});
+
+const externalThread = (extra: Partial<ServerDiscussion> = {}): ServerDiscussion => ({
+  id: 'gh:PRRT_1',
+  author: 'human',
+  origin: 'external',
+  text: 'вопрос из PR',
+  replies: [],
+  status: 'open',
+  anchor: {path: 'a.py', side: 'new', start: 2, end: 2, lost: false},
+  external: {
+    id: 'gh:PRRT_1',
+    source: 'github',
+    url: 'https://github.com/o/r/pull/1#c1',
+    outdated: false,
+    resolved_externally: false,
+    messages: [{id: 'c1', author: 'dev', body: 'вопрос из PR'}],
+  },
+  ...extra,
+});
+
+test('внешний тред PR/MR виден на файле и допускает локальное обсуждение без сообщений', () => {
+  const talk = createTalk({files: FILES, discussions: [externalThread()]});
+  const [t] = talk.fileThreads(0);
+  assert.equal(t.origin, 'external');
+  assert.equal(t.external?.source, 'github');
+  assert.equal(t.external?.messages[0].body, 'вопрос из PR');
+  assert.equal(t.id, 'gh:PRRT_1');
+  assert.equal(t.canReply, true);
+  assert.equal(t.items.length, 0);
+  assert.deepEqual(talk.counts(), {total: 1, waiting: 0});
+});
+
+test('первое локальное сообщение в импортированном треде несёт external_id, а ответ — обычный thread', () => {
+  const talk = createTalk({files: FILES, discussions: [externalThread()]});
+  const [t] = talk.fileThreads(0);
+  const first = talk.send({...talk.select(t), text: 'разберём?', external_id: t.external?.id});
+  assert.equal(first.payload.external_id, 'gh:PRRT_1');
+  assert.equal(first.payload.thread, null);
+  talk.sent(first.key, {id: 5, delivered: true});
+
+  const second = talk.send({...talk.select(t), text: 'ещё', thread: 5});
+  assert.equal(second.payload.thread, 5);
+  assert.equal(second.payload.external_id, undefined);
+  assert.deepEqual(
+    talk.thread(t.key)?.items.map(item => (item.type === 'sent' ? item.text : item.type)),
+    ['разберём?', 'wait', 'ещё'],
+  );
+});
+
+test('внешний тред приносит локальную переписку и независимый статус по внешнему id', () => {
+  const talk = createTalk({
+    files: FILES,
+    discussions: [
+      externalThread({
+        local_id: 5,
+        text: 'обсудим',
+        replies: [{id: 6, author: 'agent', text: 'обсудили', reply_to: 5}],
+      }),
+    ],
+  });
+  const [t] = talk.fileThreads(0);
+  assert.equal(t.localId, 5);
+  assert.equal(t.canReply, true);
+  assert.deepEqual(
+    t.items.map(item => (item.type === 'sent' ? item.text : item.type === 'agent' ? item.text : item.type)),
+    ['обсудим', 'обсудили'],
+  );
+  assert.deepEqual(talk.setStatus(t.key, 'resolved'), {id: 'gh:PRRT_1', status: 'resolved', was: 'open'});
+  assert.equal(talk.thread(t.key)?.resolved, true);
+});
+
+test('обновление внешнего треда приносит новые сообщения и сохраняет локальные без дублей', () => {
+  const talk = createTalk({files: FILES, discussions: [externalThread()]});
+  talk.place({
+    files: FILES,
+    discussions: [
+      externalThread({
+        local_id: 5,
+        text: 'обсудим',
+        replies: [{id: 6, author: 'agent', text: 'обсудили', reply_to: 5}],
+        external: {
+          id: 'gh:PRRT_1',
+          source: 'github',
+          url: 'https://github.com/o/r/pull/1#c1',
+          outdated: false,
+          resolved_externally: true,
+          messages: [
+            {id: 'c1', author: 'dev', body: 'вопрос из PR'},
+            {id: 'c2', author: 'author', body: 'ответ автора'},
+          ],
+        },
+      }),
+    ],
+  });
+  const [t] = talk.fileThreads(0);
+  assert.equal(t.external?.resolved_externally, true);
+  assert.equal(t.external?.messages.length, 2);
+  assert.equal(t.items.length, 2);
+  assert.equal(talk.counts().total, 1);
 });
 
 test('фидбек сразу в issue несёт direct в payload, а черновик — нет', () => {

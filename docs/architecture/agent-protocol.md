@@ -21,6 +21,9 @@
 | `--reply` | `DIR N` | Отвечает из stdin на сообщение `#N` |
 | `--ask` | `DIR [ТЕКСТ ...]` | Задаёт вопрос человеку |
 | `--withdraw` | `DIR N` | Снимает вопрос агента `#N` |
+| `--publish` | `DIR` | Публикует текст из stdin в PR/MR: ответ в тред или новый inline-комментарий |
+| `--thread` | `N` | Локальное сообщение, в чей внешний тред отвечает `--publish` |
+| `--external-id` | `gh:…` / `gl:…` | Внешний тред для ответа `--publish` |
 | `--doc` | — | Режим вычитки: цели — пути и маски |
 | `--review` | — | Режим ревью ветки |
 | `--wait` | `S` | Срок `--next` и `--reply` в секундах |
@@ -29,11 +32,11 @@
 | `-M`, `--renames` | `int` | Порог переименований, по умолчанию 30 % |
 | `--min-lines` | `int` | Минимум строк переноса, по умолчанию 3 |
 | `--no-open` | — | Не открывать браузер |
-| `--path`, `--side`, `--line` | файл, `old`/`new`, `int` | Якорь вопроса для `--ask` |
+| `--path`, `--side`, `--line` | файл, `old`/`new`, `int` | Якорь вопроса для `--ask` или нового комментария `--publish` |
 
-Подкоманд нет, только флаги. `--review` несовместим с `--doc` и с целью; `--wait` — только с `--next` и `--reply`; `--path`, `--side`, `--line` — только с `--ask`, причём `--side` и `--line` требуют `--path`.
+Подкоманд нет, только флаги. `--review` несовместим с `--doc` и с целью; `--wait` — только с `--next` и `--reply`; `--path`, `--side`, `--line` — только с `--ask` или `--publish`, причём `--side` и `--line` требуют `--path`; `--thread` и `--external-id` — только с `--publish` и не вместе.
 
-stdin читают три команды: `--annotate` (весь поток), `--reply` (весь поток, `strip()`), `--ask` (если текста нет в аргументах и stdin не терминал).
+stdin читают четыре команды: `--annotate` (весь поток), `--reply` (весь поток, `strip()`), `--ask` (если текста нет в аргументах и stdin не терминал), `--publish` (весь поток, `strip()`).
 
 ## `--prepare` и обычный разбор
 
@@ -43,6 +46,8 @@ stdin читают три команды: `--annotate` (весь поток), `-
   "display": "…",
   "span": "…",
   "env": [],
+  "threads": [{"external_id": "gh:…", "source": "github", "path": "a.py", "side": "new", "line": 42,
+               "outdated": false, "author": "reviewer", "text": "…", "url": "https://…"}],
   "mode": "live",
   "mode_display": "live (следит за правками рабочего дерева)",
   "dir": "/abs/catalog",
@@ -55,6 +60,8 @@ stdin читают три команды: `--annotate` (весь поток), `-
 ```
 
 `mode` — `live` или `snapshot`. При отсутствии изменений печатается только `{"span", "display"}` и код `1`. Обычный разбор без `--prepare` — `{"card", "display", "span", "env"}`.
+
+`threads` — компактная сводка открытых inline-тредов PR/MR, которую импортирует `--prepare` (полные записи лежат в `threads.json`); у разбора не по PR/MR и без `--prepare` — пустой список. Если `gh`/`glab`, сети или прав нет, импорт пропускается, в `env` добавляется проблема, а в ответе появляется `threads_warning`.
 
 ## `--annotate`
 
@@ -121,6 +128,10 @@ stdin читают три команды: `--annotate` (весь поток), `-
 | `thread` | Номер корня треда | агент |
 | `snapshot` | Хеш снимка, на котором показаны строки | агент (`git show <хеш>:<путь>`) |
 | `images` | Абсолютные пути вложений | агент |
+| `external_id` | Внешний id импортированного треда (`gh:…` / `gl:…`) | агент |
+| `source` | `github` или `gitlab` у импортированного треда | агент |
+| `external_url` | Ссылка на обсуждение в PR/MR | агент |
+| `publish_cmd` | Готовая команда ответа в тред PR/MR через `--publish --external-id` | агент |
 | `reply_cmd` | Готовая команда ответа; нет у `reanalyze` и у сообщения без текста и картинок | агент |
 
 ## Текст, который видит агент
@@ -166,6 +177,19 @@ stdin читают три команды: `--annotate` (весь поток), `-
 
 Напоминание — первые 5 строк текста с префиксом `🤖 `; если строк больше, добавляется «… ещё K строк — #M в <путь к журналу>».
 
+### Импортированный тред PR/MR
+
+```
+◆ agent-diff #<N>
+  внешний тред <GitHub|GitLab>: <ссылка>
+  <автор>: <первая строка сообщения>
+  ответ в PR/MR: <инструмент> --publish <каталог> --external-id <gh:…|gl:…>
+  комментарий: <текст>
+  ответ — текст в stdin: <инструмент> --reply <каталог> <N>
+```
+
+Строка `внешний тред` появляется у локального сообщения, чей корень привязан к внешнему обсуждению. Ответ агенту идёт обычным `reply_cmd` и остаётся на странице, а `publish_cmd` публикует отдельный текст в PR/MR; после публикации `threads.json` обновляется сам.
+
 ### Фидбек и повторный анализ
 
 ```
@@ -207,6 +231,14 @@ stdin читают три команды: `--annotate` (весь поток), `-
 
 Вопрос без `--path` — общий. С `--path` сервер проверяет файл и строку по показанному снимку: нет файла или строки — код `4`. `--withdraw` не удаляет вопрос, а ставит треду статус `resolved`. `--delete` работает только с сообщением агента.
 
+## `--publish`
+
+```json
+{"url": "https://github.com/o/r/pull/1#issuecomment-…", "display": "комментарий в PR опубликован: <url>"}
+```
+
+Текст читается из stdin. `--thread N` берёт внешний id корня локальной переписки, `--external-id ID` задаёт его напрямую, а без них текст становится новым inline-комментарием к `--path` (`--side`, `--line`). Публикует `external.publish_comment` через `gh` или `glab` из `review` и `root` карты; ошибка CLI или пустой текст — код `4`. После успеха CLI просит живой сервер обновить обсуждения через `refresh-threads`, а без сервера обновляет `threads.json` сам.
+
 ## `--serve`, `--open`, `--stop`
 
 ```json
@@ -219,8 +251,8 @@ stdin читают три команды: `--annotate` (весь поток), `-
 
 По правилам скилла агент берёт из ответов:
 
-- `--prepare`: `card`, `display`, `span`, `mode`, `mode_display`, `dir`, `data`, `read.path`, `read.lines`, `other`, `revision`, `rules.mode`, `rules.path`, `rules.display`, `env`;
-- `--next` и `--reply`: `state`, `messages`, `display`, `next_cmd`; внутри сообщения — `id`, `path`, `side`, `start`, `end`, `code`, `comment`, `kind`, `direct`, `start_col`, `end_col`, `fragment`, `thread`, `snapshot`, `images`, `reply_cmd`;
+- `--prepare`: `card`, `display`, `span`, `mode`, `mode_display`, `dir`, `data`, `read.path`, `read.lines`, `other`, `revision`, `rules.mode`, `rules.path`, `rules.display`, `env`, `threads`, `threads_warning`;
+- `--next` и `--reply`: `state`, `messages`, `display`, `next_cmd`; внутри сообщения — `id`, `path`, `side`, `start`, `end`, `code`, `comment`, `kind`, `direct`, `start_col`, `end_col`, `fragment`, `thread`, `snapshot`, `images`, `external_id`, `source`, `external_url`, `publish_cmd`, `reply_cmd`;
 - `--serve`: `display`; URL для человека уже внутри;
 - `--open`: `display`, `next_cmd`.
 

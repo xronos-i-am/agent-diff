@@ -253,7 +253,7 @@ class PullRequest(Base):
         self.assertEqual((t.old, t.head), (self.main, self.feature))
         self.assertEqual(t.title, "PR #6 corp/app")
         self.assertEqual(t.span, f"upstream/main...PR #6 ({s7(self.main)}..{s7(self.feature)})")
-        self.assertEqual(t.review, {"kind": "pr", "number": 6})
+        self.assertEqual(t.review, {"kind": "pr", "number": 6, "host": "github.com", "repo": "corp/app"})
 
     def test_cli_is_never_called(self):
         resolve.resolve(self.work, "https://github.com/corp/app/pull/6")
@@ -273,7 +273,7 @@ class PullRequest(Base):
         t = resolve.resolve(self.work, "https://github.com/corp/app/pull/9")
         self.assertEqual((t.old, t.head), (self.main, self.m2))
         self.assertEqual(t.span, f"PR #9 влит в {s7(self.merge)}")
-        self.assertEqual(t.review, {"kind": "pr", "number": 9})
+        self.assertEqual(t.review, {"kind": "pr", "number": 9, "host": "github.com", "repo": "corp/app"})
 
     def test_merged_by_squash_is_unchanged(self):
         self.set_head("upstream", "trunk2")
@@ -314,7 +314,7 @@ class MergeRequest(Base):
         self.assertEqual((t.old, t.head), (self.main, self.feature))
         self.assertEqual(t.title, "MR !7 grp/sub/app")
         self.assertEqual(t.span, f"gl/main...MR !7 ({s7(self.main)}..{s7(self.feature)})")
-        self.assertEqual(t.review, {"kind": "mr", "number": 7})
+        self.assertEqual(t.review, {"kind": "mr", "number": 7, "host": "gitlab.example.com", "repo": "grp/sub/app"})
         self.assertEqual(self.cli_calls(), [])
 
     def test_merged_by_merge_commit_shows_its_commits(self):
@@ -479,6 +479,7 @@ class Bare(Base):
         t = resolve.resolve(self.work, "6")
         self.assertEqual((t.old, t.head), (self.main, self.feature))
         self.assertEqual(t.title, "PR #6 corp/app")
+        self.assertEqual(t.review, {"kind": "pr", "number": 6, "host": "github.com", "repo": "corp/app"})
         self.assertEqual(self.cli_calls(), [])
 
     def test_number_kind_follows_found_ref(self):

@@ -8,6 +8,7 @@ import {
   sliceAgentId,
   sliceMessageId,
   type ThreadActions,
+  ThreadBox,
   ThreadItemContent,
   type ThreadSliceKind,
 } from './components/ThreadView.tsx';
@@ -92,7 +93,12 @@ const renderedThreads = new WeakMap<Element, Map<number, RenderedThreadMeta>>();
 export function threadSignature(t: Thread, view: boolean): string {
   const images = (item: ThreadItem): string =>
     item.type === 'wait' ? '' : (item.images ?? []).map(i => i.url).join(',');
-  return `${view ? 1 : 0}:${t.key}:${t.resolved}:${t.canReply}:${t.id ?? ''}:${t.line}:${t.side}:${t.items
+  const external = t.external
+    ? `e:${t.external.id}:${t.external.outdated}:${t.external.resolved_externally}:${t.external.url ?? ''}:${t.external.messages
+        .map(m => `${m.id}:${m.author}:${m.body}`)
+        .join(',')}`
+    : '';
+  return `${view ? 1 : 0}:${t.key}:${t.resolved}:${t.canReply}:${t.id ?? ''}:${t.line}:${t.side}:${external}:${t.items
     .map(x =>
       x.type === 'sent'
         ? `s:${x.state}:${x.id ?? ''}:${x.text}:${x.err ?? ''}:${images(x)}`
@@ -129,6 +135,18 @@ function drawThreadRows(
   view: boolean,
   actions: ThreadActions,
 ): Array<[HTMLTableRowElement, HTMLTableRowElement]> {
+  // Импортированный тред — одна карточка из двух секций, а не строка на сообщение
+  if (t.external) {
+    const [realRow, ghostRow] = addRow(tr, other, {kind: 'agent'});
+    realRow.dataset.sent = String(t.key);
+    realRow.dataset.external = '1';
+    ghostRow.dataset.sent = String(t.key);
+    ghostRow.setAttribute('aria-hidden', 'true');
+    ghostRow.inert = true;
+    const body = realRow.querySelector<HTMLElement>('[data-cmt-body]');
+    if (body) render(h(ThreadBox, {thread: t, view, actions}), body);
+    return [[realRow, ghostRow]];
+  }
   const slices = buildThreadSlices(t);
   const created: Array<[HTMLTableRowElement, HTMLTableRowElement]> = [];
   for (let idx = slices.length - 1; idx >= 0; idx -= 1) {

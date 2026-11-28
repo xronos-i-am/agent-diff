@@ -25,8 +25,10 @@ _IMAGES = "images"
 # Единый append-only журнал: сообщения человека, ответы агента, вопросы, аннотация (summary, группы, комментарии),
 # правки/отмены до доставки, удаления и сдвиг delivered
 _JOURNAL = "journal.jsonl"
-# Статус «решено» по целочисленному id треда (номеру корневого сообщения)
+# Статус «решено» по id треда: целому номеру корневого сообщения или внешнему id импортированного треда
 _RESOLVED = "resolved.json"
+# Импортированные из PR/MR открытые inline-треды — отдельный файл каталога: их пишет сервер, а человек их не правит
+_THREADS = "threads.json"
 _RESOLVED_LOCK = "resolved.lock"
 _LOCK = "next.lock"
 _OWNER = "next.owner"
@@ -52,6 +54,7 @@ _MESSAGE_FIELDS = (
     "client_id",
     "direct",
     "images",
+    "external_id",
 )
 _ROLES = ("read", "same", "differs")
 _SIDES = ("old", "new")
@@ -186,10 +189,33 @@ def remove_live(path):
         os.remove(_file(path, _LIVE))
 
 
+def threads_file(path):
+    return _file(path, _THREADS)
+
+
+def read_threads(path):
+    """Импортированные внешние треды; файла нет или он битый — пустой список."""
+    try:
+        with open(_file(path, _THREADS)) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return data if isinstance(data, list) else []
+
+
+def write_threads(path, threads):
+    """Пишет threads.json атомарно: страница читает файл, пока его пишут, и видит прежний или новый целиком."""
+    os.makedirs(path, exist_ok=True)
+    name = _file(path, _THREADS)
+    with open(name + ".tmp", "w") as f:
+        json.dump(threads, f, ensure_ascii=False, indent=1)
+    os.replace(name + ".tmp", name)
+
+
 def data_version(path):
-    """Версия данных страницы — время правки и размер разбора, живых данных, журнала и статусов."""
+    """Версия данных страницы — время правки и размер разбора, живых данных, журнала, статусов и внешних тредов."""
     stamps = []
-    for name in (_ANALYSIS, _LIVE, _JOURNAL, _RESOLVED):
+    for name in (_ANALYSIS, _LIVE, _JOURNAL, _RESOLVED, _THREADS):
         try:
             st = os.stat(_file(path, name))
             stamps.append(f"{st.st_mtime_ns}:{st.st_size}")
@@ -198,8 +224,14 @@ def data_version(path):
     return "|".join(stamps)
 
 
+def _external_key(value):
+    """Внешний id импортированного треда: gh:<id> или gl:<id>."""
+    return isinstance(value, str) and value.startswith(("gh:", "gl:")) and len(value) > 3
+
+
 def read_resolved(path):
-    """Статусы тредов: {int_id: "open"|"resolved"}; файла нет или он битый — пустой словарь, все треды открыты."""
+    """Статусы тредов: {int_id | "gh:…" | "gl:…": "open"|"resolved"}; файла нет или он битый — пустой
+    словарь, все треды открыты."""
     try:
         with open(_file(path, _RESOLVED)) as f:
             data = json.load(f)
@@ -211,10 +243,14 @@ def read_resolved(path):
     for k, v in data.items():
         if v not in STATUSES:
             continue
-        with contextlib.suppress(ValueError, TypeError):
+        try:
             num = int(k)
-            if num >= 1:
-                out[num] = v
+        except (ValueError, TypeError):
+            num = None
+        if num is not None and num >= 1:
+            out[num] = v
+        elif _external_key(k):
+            out[k] = v
     return out
 
 
@@ -227,10 +263,10 @@ def _write_resolved(path, statuses):
 
 
 def set_status(path, discussion, status):
-    """Ставит треду discussion (целый номер корневого сообщения) статус status; иначе ValueError."""
+    """Ставит треду discussion (целый номер корневого сообщения или внешний id) статус status; иначе ValueError."""
     if status not in STATUSES:
         raise ValueError(f"статус {status!r}: ждали open или resolved")
-    if not isinstance(discussion, int) or isinstance(discussion, bool) or discussion < 1:
+    if not (_is_pos_int(discussion) or _external_key(discussion)):
         raise ValueError("нет id треда")
     with _resolved_lock, open(_file(path, _RESOLVED_LOCK), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -510,9 +546,19 @@ class Journal:
                 raise ValueError(f"некорректный id треда: {thread!r}")
             if self.is_deleted(thread):
                 raise ValueError(f"тред #{thread} не найден или удалён")
+        external_id = message.get("external_id")
+        if external_id is not None and not _external_key(external_id):
+            raise ValueError(f"некорректный внешний id треда: {external_id!r}")
+        # Первое локальное сообщение в импортированном треде — корень треда с привязкой к внешнему id;
+        # ответы в нём идут обычным thread и привязку не дублируют
+        if thread is not None:
+            external_id = None
+            message = {k: v for k, v in message.items() if k != "external_id"}
+        elif external_id is not None and not any(t.get("external_id") == external_id for t in read_threads(self.path)):
+            raise ValueError(f"нет импортированного треда {external_id}")
         # Новое сообщение человека в треде снова открывает решённый тред
-        if thread is not None and not message.get("kind"):
-            set_status(self.path, thread, "open")
+        if not message.get("kind") and (thread is not None or external_id is not None):
+            set_status(self.path, thread if thread is not None else external_id, "open")
         reanalyze = message.get("kind") == discussions.REANALYZE
         with _journal_lock:
             text = message.get("text")

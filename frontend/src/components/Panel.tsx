@@ -89,11 +89,19 @@ function PanelThreadItem({
   onOpen: (key: number) => void;
   onOpenMessage: (key: number, index: number) => void;
 }) {
-  const meta = thread.lost ? '⚠ строка изменилась' : '';
+  // Источник и метки импортированного треда: локальный статус живёт отдельно от статуса в PR/MR
+  const meta = [
+    thread.external ? (thread.external.source === 'github' ? 'GitHub' : 'GitLab') : '',
+    thread.external?.outdated ? 'устарело' : '',
+    thread.external?.resolved_externally ? 'Решён в PR/MR' : '',
+    thread.lost ? '⚠ строка изменилась' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const pathText = withPath && thread.path !== null ? thread.path : '';
   const {links, hidden} = messageLinks(thread);
   const totalMessages = thread.replies + 1;
-  const rootUnread = thread.author === 'agent' && thread.id !== undefined && unreadIds.has(thread.id);
+  const rootUnread = thread.author === 'agent' && typeof thread.id === 'number' && unreadIds.has(thread.id);
   const rootItem = thread.items[0];
   const rootImages = rootItem && rootItem.type !== 'wait' ? rootItem.images : undefined;
 

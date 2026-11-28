@@ -19,6 +19,8 @@ import {ImageThumb} from './ImageThumb.tsx';
 export interface PickedSelection extends SelectedSpan {
   rows: HTMLTableRowElement[];
   thread?: number;
+  // Первое локальное сообщение в импортированном треде PR/MR
+  external_id?: string;
   context?: string;
   range?: Range;
   fallbackRect?: DOMRect;

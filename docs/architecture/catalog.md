@@ -8,11 +8,12 @@
 
 | Файл | Кто пишет | Кто читает | Что лежит |
 | --- | --- | --- | --- |
-| `map.json` | `--prepare` | сервер, `--ask`, `--annotate` | JSON разбора: `title`, `head`, `files[]`, `pairs[]`, `live`, `rules`, `card` |
+| `map.json` | `--prepare` | сервер, `--ask`, `--annotate`, `--publish` | JSON разбора: `title`, `root`, `head`, `files[]`, `pairs[]`, `live`, `rules`, `card`, необязательный `review` |
 | `read.diff` | `--prepare` | агент по `read.path` | Нумерованный дифф файлов к прочтению |
 | `other.diff` | `--prepare` | агент по `other` | Механика и удалённые файлы |
 | `journal.jsonl` | только сервер | `--next`, `--reply`, сервер, страница через сервер | Append-only журнал сообщений, аннотации, статусов доставки |
-| `resolved.json` | сервер | сервер; страница через HTTP | Статусы тредов: `open` или `resolved` |
+| `resolved.json` | сервер | сервер; страница через HTTP | Статусы тредов: `open` или `resolved` по номеру `#N` или внешнему id |
+| `threads.json` | `--prepare`, сервер | сервер; страница через HTTP | Открытые inline-треды PR/MR, импортированные через `gh` или `glab` |
 | `live.json` | сервер | сервер; страница через HTTP | Данные страницы на более новом снимке рабочего дерева |
 | `images/<хеш>.<ext>` | сервер | страница, агент | Вложения сообщений: до 10 файлов, до 10 МиБ каждый, до 25 МиБ на сообщение |
 | `server.url` | сервер при старте | `--next`, `--stop`, `--open`, CLI | Строка `http://127.0.0.1:<порт>/<токен>/` |
@@ -41,7 +42,7 @@
 | `groups` | `groups` | Текущий снимок групп аннотации целиком |
 | `delivered` | `id` | Наибольший номер, полученный агентом |
 
-Поля сообщения — тот же белый список, что у `POST message`: `kind`, `path`, `side`, `start`, `end`, `start_col`, `end_col`, `code`, `fragment`, `text`, `thread`, `snapshot`, `client_id`, `direct`, `images`. Отсутствующие поля просто не пишутся; `direct` пишется только при `true`; `start_col`, `end_col`, `fragment` у ответа в треде выбрасываются; картинки лежат ссылками `{"file": "images/<хеш>.<ext>", "mime", "name"}`, а не base64.
+Поля сообщения — тот же белый список, что у `POST message`: `kind`, `path`, `side`, `start`, `end`, `start_col`, `end_col`, `code`, `fragment`, `text`, `thread`, `snapshot`, `client_id`, `direct`, `images`, `external_id`. Отсутствующие поля просто не пишутся; `direct` пишется только при `true`; `start_col`, `end_col`, `fragment` у ответа в треде выбрасываются; картинки лежат ссылками `{"file": "images/<хеш>.<ext>", "mime", "name"}`, а не base64.
 
 `author` — `human` или `agent`. `origin` человека — `human_question` (корень треда) или `human_reply` (есть `thread`); агента — `agent_question`, `agent_reply`, `annotation` (комментарий к строке), `annotation_summary`, `annotation_group` (описание группы).
 
@@ -66,13 +67,15 @@
 {"1": "resolved", "2": "open"}
 ```
 
-Ключи на диске строковые, при чтении становятся целыми. Статус меняют `POST resolve`, новый ответ человека в треде (снова `open`), ответ агента (тоже `open`) и `--withdraw` (`resolved`). Запись атомарна: `.tmp` и `os.replace`, поэтому читатель видит старую или новую версию целиком, но не половину. Вокруг файла — `flock` на `resolved.lock` и внутрипроцессный замок.
+Ключи на диске строковые, при чтении становятся целыми, а внешние id импортированных тредов (`gh:…`, `gl:…`) остаются строками. Статус меняют `POST resolve`, новый ответ человека в треде (снова `open`), ответ агента (тоже `open`) и `--withdraw` (`resolved`). Запись атомарна: `.tmp` и `os.replace`, поэтому читатель видит старую или новую версию целиком, но не половину. Вокруг файла — `flock` на `resolved.lock` и внутрипроцессный замок.
 
 Повторный анализ очищает файл в `{}`, но только если он существует.
 
 ## `map.json`, `live.json`, `read.diff`, `other.diff`
 
-`map.json` — итог разбора: `title`, `range`, `repo`, `old`, `head`, `files[]`, `pairs[]`, `card`, необязательный `review`, а также добавленные `--prepare` поля `live` и `rules`. У каждого файла есть `key` — по нему страница узнаёт файл, который уже показывает, и сервер может прислать его сокращённо.
+`map.json` — итог разбора: `title`, `range`, `repo`, `root`, `old`, `head`, `files[]`, `pairs[]`, `card`, необязательный `review` (`kind`, `number`, `host`, `repo`), а также добавленные `--prepare` поля `live` и `rules`. У каждого файла есть `key` — по нему страница узнаёт файл, который уже показывает, и сервер может прислать его сокращённо.
+
+`threads.json` — открытые inline-треды PR/MR: `external_id`, `source`, `url`, `path`, `old_path`, `side`, `line`, `outdated`, `resolved_externally`, `lost`, `reply_target` и `messages[]`. Пишется атомарно, как `live.json`; импорт при `--prepare` и обновление по кнопке сливают записи по `external_id`, а исчезнувшие из открытых помечают `resolved_externally`. Локальная переписка и «решено» живут не здесь, а в `journal.jsonl` и `resolved.json`.
 
 `live.json` — данные страницы на более новом снимке рабочего дерева. Пишет сервер, когда живой разбор переснимает дерево; замена тоже атомарная. Если файла нет, страница показывает разобранный снимок.
 
@@ -105,5 +108,6 @@
 | `resolved.lock` | между процессами | `resolved.json`: чтение-изменение-запись |
 | `_journal_lock` | внутри процесса сервера | Единственная точка записи журнала |
 | `_resolved_lock` | внутри процесса сервера | Статусы в памяти и на диске |
+| `_threads_lock` | внутри процесса сервера | Импорт и слияние `threads.json` |
 
 `next.owner` и `agent.alive` — не замки: первый решает, кто ждёт, второй сообщает, что агент жив. `live.json` и `resolved.json` пишутся через `.tmp` и `os.replace`, поэтому отдельный замок читателю не нужен.

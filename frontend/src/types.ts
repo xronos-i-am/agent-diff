@@ -80,6 +80,27 @@ export interface Anchor {
   lost?: boolean;
 }
 
+// Открытый inline-тред PR/MR, импортированный сервером: его сообщения не входят в сквозную нумерацию #N
+export interface ExternalMessage {
+  id: string;
+  author: string;
+  body: string;
+  created_at?: string;
+  url?: string;
+}
+
+export interface ExternalThread {
+  // gh:<id> или gl:<id>: этим же ключом живёт локальный статус «решено»
+  id: string;
+  source: 'github' | 'gitlab';
+  url?: string;
+  // Строки треда в актуальном диффе нет: карточка стоит в шапке файла
+  outdated: boolean;
+  // Тред зарезолвили в PR/MR после импорта: локальная копия остаётся, статус не меняется
+  resolved_externally: boolean;
+  messages: ExternalMessage[];
+}
+
 export interface DiscussionReply {
   id?: number;
   author: 'human' | 'agent';
@@ -91,9 +112,14 @@ export interface DiscussionReply {
 }
 
 export interface ServerDiscussion {
-  id?: number;
+  // Целый номер корневого сообщения или внешний id импортированного треда
+  id?: number | string;
   author: 'human' | 'agent';
   origin: string;
+  // Импортированный из PR/MR тред: верхняя секция карточки и независимый локальный статус
+  external?: ExternalThread;
+  // Номер корня локальной переписки в импортированном треде
+  local_id?: number;
   // Номер группы аннотации у треда с origin «annotation_group»
   group?: number;
   anchor?: Anchor;
@@ -120,8 +146,8 @@ export interface PageData {
   old: string;
   head: string;
   range?: string;
-  // PR или MR, когда разбор по нему: кнопка «В PR/MR» в тредах есть только здесь
-  review?: {kind: 'pr' | 'mr'; number: number} | null;
+  // PR или MR, когда разбор по нему: кнопка «В PR/MR» и обновление обсуждений есть только здесь
+  review?: {kind: 'pr' | 'mr'; number: number; host?: string; repo?: string} | null;
   analyzed?: string;
   rules?: string | null;
   // Названия разделов тредов: их отдаёт сервер, а страница только подставляет

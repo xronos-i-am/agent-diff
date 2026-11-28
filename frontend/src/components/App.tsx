@@ -102,7 +102,7 @@ const ANNOTATION_ORIGINS = new Set(['annotation', 'annotation_summary', 'annotat
 
 function annotationMessageIds(data: PageData): number[] {
   return (data.discussions ?? []).flatMap(disc =>
-    disc.author === 'agent' && disc.id !== undefined && ANNOTATION_ORIGINS.has(disc.origin) ? [disc.id] : [],
+    disc.author === 'agent' && typeof disc.id === 'number' && ANNOTATION_ORIGINS.has(disc.origin) ? [disc.id] : [],
   );
 }
 
@@ -114,7 +114,9 @@ function threadPicked(talk: TalkApi, t: Thread): PickedSelection {
     start_col: undefined,
     end_col: undefined,
     fragment: undefined,
-    thread: t.id,
+    // В импортированном треде без локальной переписки ответ создаёт её корень с привязкой к внешнему id
+    thread: t.localId ?? (t.external ? undefined : (t.id as number | undefined)),
+    ...(t.external && t.localId === undefined ? {external_id: t.external.id} : {}),
     rows: [],
   };
   if (t.author === 'agent') {
@@ -214,6 +216,7 @@ export function App({initialData, categories}: AppProps) {
   const [curPath, setCurPath] = useState<string | null>(null);
   const [lastOpened, setLastOpened] = useState<number | null>(null);
   const [reask, setReask] = useState<ReaskState | null>(null);
+  const [refreshingThreads, setRefreshingThreads] = useState(false);
   const [agentOff, setAgentOff] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [unreadToasts, setUnreadToasts] = useState<UnreadMessage[]>([]);
@@ -1015,7 +1018,8 @@ export function App({initialData, categories}: AppProps) {
   // Кнопка «В PR/MR»: в тред уходит обычное сообщение-просьба с фиксированным текстом, по нему агент
   // опознаёт публикацию итога треда; без предпросмотра — ответ агента придёт в тот же тред
   const handleToReview = useCallback(
-    (threadKey: number) => handleFixed(threadKey, TO_REVIEW_TEXT, t => t.start !== null && t.file >= 0),
+    (threadKey: number) =>
+      handleFixed(threadKey, TO_REVIEW_TEXT, t => t.external !== undefined || (t.start !== null && t.file >= 0)),
     [handleFixed],
   );
 
@@ -1069,6 +1073,25 @@ export function App({initialData, categories}: AppProps) {
       setReask({...next, state: 'fail', err: (err as Error).message});
     }
   }, [scheduleHeartbeat, showToast, talk, bumpTalk]);
+
+  // Обновление обсуждений PR/MR идёт напрямую через сервер: gh или glab зовёт он, агент не участвует
+  const handleRefreshThreads = useCallback(async () => {
+    setRefreshingThreads(true);
+    try {
+      const res = await postJson('refresh-threads', {});
+      if (res.warning) {
+        showToast(`Обсуждения не обновлены: ${res.warning}`);
+      } else {
+        showToast(
+          `Обсуждения обновлены: всего ${res.total ?? 0}, новых ${res.added ?? 0}, решено в PR/MR ${res.resolved ?? 0}`,
+        );
+      }
+    } catch (err) {
+      showToast(`Обсуждения не обновлены: ${(err as Error).message}`);
+    } finally {
+      setRefreshingThreads(false);
+    }
+  }, [showToast]);
 
   const handleSaveHtml = useCallback(async () => {
     const cur = dataRef.current;
@@ -1331,6 +1354,8 @@ export function App({initialData, categories}: AppProps) {
         thinkingIds={thinkingIds}
         reask={reask}
         agentOff={agentOff}
+        canRefreshThreads={Boolean(data.review)}
+        refreshingThreads={refreshingThreads}
         feedback={data.feedback}
         onTogglePanel={() => {
           if (!panelOpen) setPanelTab('talk');
@@ -1339,6 +1364,7 @@ export function App({initialData, categories}: AppProps) {
         onExpandAll={() => handleExpandAll(true)}
         onCollapseAll={() => handleExpandAll(false)}
         onReanalyze={() => void handleReanalyze()}
+        onRefreshThreads={() => void handleRefreshThreads()}
         onSaveHtml={() => void handleSaveHtml()}
         onFeedback={handleFeedback}
         onOpenThinking={handleOpenThinking}

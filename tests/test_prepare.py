@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from typing import ClassVar
 from unittest import mock
 
 # __pycache__ рядом с модулями попал бы в установленный скилл
@@ -1090,6 +1091,153 @@ class Command(RepoCase):
         r = self.tool("6", cwd=self.repo)
         self.assertEqual(r.returncode, 2)
         self.assertTrue(r.stderr.startswith("agent-diff: 6 — не ссылка и не диапазон; дайте ссылку"), r.stderr)
+
+
+class PrepareThreads(unittest.TestCase):
+    """--prepare по PR: сводка обсуждений, threads.json и деградация без gh."""
+
+    GITHUB: ClassVar[dict] = {
+        "data": {
+            "repository": {
+                "pullRequest": {
+                    "reviewThreads": {
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": [
+                            {
+                                "id": "PRRT_1",
+                                "isResolved": False,
+                                "isOutdated": False,
+                                "path": "a.py",
+                                "line": 2,
+                                "originalLine": 2,
+                                "diffSide": "RIGHT",
+                                "subjectType": "LINE",
+                                "comments": {
+                                    "nodes": [
+                                        {
+                                            "id": "c1",
+                                            "databaseId": 11,
+                                            "author": {"login": "rev", "__typename": "User"},
+                                            "body": "а почему 200?",
+                                            "createdAt": "2026-01-01T00:00:00Z",
+                                            "url": "https://github.com/corp/app/pull/1#c11",
+                                        }
+                                    ]
+                                },
+                            }
+                        ],
+                    }
+                }
+            }
+        }
+    }
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="agent-diff-threads-")
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.env = dict(
+            os.environ,
+            GIT_CONFIG_GLOBAL=os.path.join(self.tmp, "gitconfig"),
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_AUTHOR_NAME="t",
+            GIT_AUTHOR_EMAIL="t@t",
+            GIT_COMMITTER_NAME="t",
+            GIT_COMMITTER_EMAIL="t@t",
+            XDG_CONFIG_HOME=os.path.join(self.tmp, "config"),
+        )
+        hub = os.path.join(self.tmp, "hub")
+        self.git("init", "-q", "-b", "main", hub)
+        self.write(hub, "a.py", "def f():\n    return 1\n")
+        self.git("-C", hub, "add", "-A")
+        self.git("-C", hub, "commit", "-qm", "init")
+        self.git("-C", hub, "checkout", "-qb", "feature")
+        self.write(hub, "a.py", "def f():\n    return 200\n")
+        self.git("-C", hub, "commit", "-qam", "feat")
+        self.git("-C", hub, "update-ref", "refs/pull/1/head", "HEAD")
+        self.git("-C", hub, "checkout", "-q", "main")
+        self.work = os.path.join(self.tmp, "work")
+        self.git("clone", "-q", hub, self.work)
+        self.git("-C", self.work, "config", f"url.{hub}.insteadOf", "https://github.com/corp/app")
+        self.git("-C", self.work, "remote", "set-url", "origin", "https://github.com/corp/app")
+        self.bin = os.path.join(self.tmp, "bin")
+        os.makedirs(self.bin)
+        self.gh = os.path.join(self.bin, "gh")
+        with open(self.gh, "w") as f:
+            f.write(f"#!/usr/bin/env python3\nimport sys\nprint({json.dumps(json.dumps(self.GITHUB))})\n")
+        os.chmod(self.gh, 0o755)
+
+    def git(self, *args):
+        subprocess.run(["git", *args], check=True, capture_output=True, env=self.env)
+
+    def write(self, root, name, text):
+        with open(os.path.join(root, name), "w") as f:
+            f.write(text)
+
+    def prepare(self, path=None):
+        if path:
+            search = self.bin + os.pathsep + os.environ["PATH"]
+        else:
+            # Путь без gh: из нужных prepare инструментов оставляем git, difftastic не обязателен
+            nogh = os.path.join(self.tmp, "nogh")
+            os.makedirs(nogh, exist_ok=True)
+            for tool in ("git", "difft"):
+                found = shutil.which(tool)
+                if found:
+                    os.symlink(found, os.path.join(nogh, tool))
+            search = nogh
+        env = dict(self.env, PATH=search)
+        out = os.path.join(self.tmp, "out")
+        r = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                os.path.join(SCRIPTS, "agent-diff"),
+                "https://github.com/corp/app/pull/1",
+                "--prepare",
+                out,
+            ],
+            cwd=self.work,
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        return r, out
+
+    def test_prepare_imports_open_threads_and_prints_compact_summary(self):
+        r, out = self.prepare(path=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        payload = json.loads(r.stdout)
+        self.assertEqual(
+            payload["threads"],
+            [
+                {
+                    "external_id": "gh:PRRT_1",
+                    "source": "github",
+                    "path": "a.py",
+                    "side": "new",
+                    "line": 2,
+                    "outdated": False,
+                    "author": "rev",
+                    "text": "а почему 200?",
+                    "url": "https://github.com/corp/app/pull/1#c11",
+                }
+            ],
+        )
+        with open(os.path.join(out, "threads.json")) as f:
+            [thread] = json.load(f)
+        self.assertEqual((thread["external_id"], thread["line"]), ("gh:PRRT_1", 2))
+        data = catalog.read_analysis(out)
+        self.assertEqual(data["review"], {"kind": "pr", "number": 1, "host": "github.com", "repo": "corp/app"})
+
+    def test_without_gh_import_is_skipped_with_warning(self):
+        r, out = self.prepare()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        payload = json.loads(r.stdout)
+        self.assertEqual(payload["threads"], [])
+        self.assertIn("нет gh", payload["threads_warning"])
+        self.assertTrue(any("нет gh" in e["problem"] for e in payload["env"]))
+        self.assertFalse(os.path.exists(os.path.join(out, "threads.json")))
 
 
 if __name__ == "__main__":

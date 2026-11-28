@@ -5,6 +5,7 @@ import type {
   DiscussionKind,
   DiscussionReply,
   DiscussionStatus,
+  ExternalThread,
   MessageImage,
   ReplyState,
   ServerDiscussion,
@@ -59,6 +60,8 @@ export interface SendInput {
   fragment?: string;
   text: string;
   thread?: number | null;
+  // Первое локальное сообщение в импортированном треде: привязка к внешнему обсуждению PR/MR
+  external_id?: string;
   // Вид обращения: «feedback» — претензия или пожелание владельцу скилла, а не замечание к диффу
   kind?: DiscussionKind;
   // Фидбек этого сообщения агент отправляет в issue сразу, не дожидаясь просмотра черновика
@@ -70,6 +73,7 @@ export interface SendInput {
 export interface MessagePayload extends Selection {
   text: string;
   thread: number | null;
+  external_id?: string;
   client_id: string;
   kind?: DiscussionKind;
   direct?: true;
@@ -105,9 +109,14 @@ export interface UnreadMessage {
 
 export interface Thread {
   key: number;
-  id: number | undefined;
+  // Целый номер локального треда или внешний id импортированного
+  id: number | string | undefined;
   author: 'human' | 'agent';
   origin: string;
+  // Импортированный тред PR/MR: верхняя ветка сообщений и независимый локальный статус
+  external: ExternalThread | undefined;
+  // Номер локального корня в импортированном треде: ответы в него идут обычным thread
+  localId: number | undefined;
   // Вид обращения человека: «feedback» — претензия или пожелание владельцу скилла
   kind: DiscussionKind | undefined;
   group: number | null;
@@ -160,7 +169,7 @@ export interface TalkApi {
   setStatus(
     key: number,
     status: DiscussionStatus,
-  ): {id: number; status: DiscussionStatus; was: DiscussionStatus} | null;
+  ): {id: number | string; status: DiscussionStatus; was: DiscussionStatus} | null;
   place(data: TalkInitial): number[];
   thread(key: number): Thread | null;
   // Тред группы аннотации по номеру группы в D.ann.groups
@@ -207,9 +216,11 @@ type InternalEntry = HumanEntry | AgentEntry;
 
 interface InternalDiscussion {
   key: number;
-  id: number | undefined;
+  id: number | string | undefined;
   author: 'human' | 'agent';
   origin: string;
+  external: ExternalThread | undefined;
+  localId: number | undefined;
   kind: DiscussionKind | undefined;
   group: number | null;
   path: string | null;
@@ -258,7 +269,9 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     files.findIndex(f => pathOf(f, sel.side) === sel.path);
   const fileFor = (disc: InternalDiscussion) => (disc.path === null ? -1 : fileOfSelection(disc));
   const byKey = (key: number) => discs.find(disc => disc.key === key);
-  const byId = (id: number) => discs.find(disc => disc.id === id);
+  // Внешний тред живёт под внешним id, а его локальная переписка — под номером корня в localId
+  const byId = (id: number | string) => discs.find(disc => disc.id === id || disc.localId === id);
+  const byExternal = (id: string) => discs.find(disc => disc.external?.id === id);
 
   const humanEntryBy = (
     match: (entry: HumanEntry) => boolean,
@@ -340,14 +353,21 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       id: disc.id,
       author: disc.author,
       origin: disc.origin,
+      external: disc.external,
+      localId: disc.localId,
       kind: disc.kind,
       group: disc.group,
       file: fileFor(disc),
       ...selectionOf(disc),
       lost: disc.lost,
       line: disc.end,
-      // Продолжать разговор не на что, пока агент не ответил; на слово агента без сообщений человека ответить можно сразу
-      canReply: items.length > 0 && last.type === 'agent' && disc.status !== 'resolved',
+      // Продолжать разговор не на что, пока агент не ответил; на слово агента без сообщений человека ответить
+      // можно сразу, а в импортированном треде можно начать локальное обсуждение и без сообщений
+      canReply:
+        disc.status !== 'resolved' &&
+        (disc.external !== undefined
+          ? items.length === 0 || last.type === 'agent'
+          : items.length > 0 && last.type === 'agent'),
       resolved: disc.status === 'resolved',
       text: spoken.length ? spoken[0].text : '',
       replies: Math.max(spoken.length - 1, 0),
@@ -384,13 +404,19 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       err: undefined,
       images: message.images ?? [],
     };
-    let disc = message.thread ? byId(message.thread) : undefined;
+    let disc = message.thread
+      ? byId(message.thread)
+      : message.external_id
+        ? byExternal(message.external_id)
+        : undefined;
     if (!disc) {
       disc = {
         key: nextKey++,
         id: undefined,
         author: 'human',
         origin: 'human_question',
+        external: undefined,
+        localId: undefined,
         kind: message.kind,
         group: null,
         path: message.path,
@@ -416,6 +442,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       thread: message.thread ?? null,
       client_id,
     };
+    if (message.external_id) payload.external_id = message.external_id;
     if (message.kind) payload.kind = message.kind;
     if (message.direct) payload.direct = true;
     if (message.images?.length) payload.images = message.images;
@@ -427,7 +454,10 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     if (!found) return null;
     found.entry.id = res.id;
     found.entry.state = res.delivered ? 'ok' : 'late';
-    if (found.disc.id === undefined && found.disc.entries[0] === found.entry) found.disc.id = res.id;
+    if (found.disc.entries[0] === found.entry) {
+      if (found.disc.external) found.disc.localId = res.id;
+      else if (found.disc.id === undefined) found.disc.id = res.id;
+    }
     return found.disc.key;
   }
 
@@ -486,7 +516,8 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   function incomingEntries(inc: ServerDiscussion): DiscussionReply[] {
     const out: DiscussionReply[] = [
       {
-        id: inc.id,
+        // Внешний id живёт у карточки, а не у локального сообщения #N
+        id: typeof inc.id === 'number' ? inc.id : undefined,
         author: inc.author,
         text: inc.text || '',
         client_id: inc.client_id,
@@ -517,6 +548,8 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         id: undefined,
         author: inc.author,
         origin: inc.origin,
+        external: undefined,
+        localId: undefined,
         kind: undefined,
         group: null,
         path: null,
@@ -536,6 +569,8 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         id: inc.id,
         author: inc.author,
         origin: inc.origin,
+        external: inc.external,
+        localId: inc.local_id,
         kind: inc.kind,
         group: inc.group ?? null,
         path: orNull(anchor?.path),
@@ -551,7 +586,24 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       if ((disc.status || 'open') !== (inc.status || 'open')) statusChanged.push(disc.key);
       disc.status = inc.status || 'open';
 
-      const serverEntries = incomingEntries(inc);
+      // В импортированном треде внешний корень — не сообщение #N: локальная переписка начинается с local_id
+      const serverEntries: DiscussionReply[] = inc.external
+        ? [
+            ...(inc.local_id !== undefined
+              ? [
+                  {
+                    id: inc.local_id,
+                    author: 'human' as const,
+                    text: inc.text || '',
+                    client_id: inc.client_id,
+                    state: 'ok' as const,
+                    images: inc.images,
+                  },
+                ]
+              : []),
+            ...(inc.replies || []),
+          ]
+        : incomingEntries(inc);
       const merged: InternalEntry[] = serverEntries.map(item => {
         if (item.author === 'agent') {
           const id = item.id ?? 0;
@@ -733,6 +785,10 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         replies,
       };
       if (first?.images?.length) item.images = first.images;
+      if (disc.external) {
+        item.external = disc.external;
+        if (first?.author === 'human' && first.id !== undefined) item.local_id = first.id;
+      }
       if (disc.kind) item.kind = disc.kind;
       if (disc.start_col !== null && disc.start_col !== undefined) item.start_col = disc.start_col;
       if (disc.end_col !== null && disc.end_col !== undefined) item.end_col = disc.end_col;

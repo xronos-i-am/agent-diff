@@ -19,6 +19,7 @@ sys.path.insert(0, SCRIPTS)
 # Паузы опроса сервера — ожидание без проверки: в тестах их нет, и подпроцессы наследуют переменную
 os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
 import catalog
+import client as client_mod
 from session import (
     ReviewSession,
     Timings,
@@ -372,6 +373,24 @@ class SessionTest(unittest.TestCase):
         self.session.bye({"tab": "t1"})
         self.assertEqual(self.session.tabs, {})
         self.assertGreater(self.session.bye_at, 0)
+
+    def test_refresh_threads_dispatches_and_wakes_page(self):
+        with mock.patch(
+            "session.refresh_external_threads", return_value={"threads": [{"id": "gh:1"}], "warning": None}
+        ):
+            res = self.session.dispatch("refresh-threads", {})
+        self.assertEqual(res, {"threads": [{"id": "gh:1"}], "warning": None})
+
+    def test_in_process_client_respects_stopped_and_stop_uses_client(self):
+        client = client_mod.InProcessClient(self.session)
+        self.assertEqual(
+            client_mod.stop(self.dir, client=client, timings=self.timings), {"display": "сервер остановлен"}
+        )
+        self.assertTrue(self.session.stopped)
+        with self.assertRaises(FileNotFoundError):
+            client.post(self.dir, "alive", {"tab": "t1"}, wake=False)
+        with self.assertRaises(ValueError):
+            client_mod.stop(self.dir, client=client, timings=self.timings)
 
 
 if __name__ == "__main__":

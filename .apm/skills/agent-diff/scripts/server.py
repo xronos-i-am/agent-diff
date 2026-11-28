@@ -40,6 +40,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
     timings = Timings()
     # Процессы окон, которые открыл сервер: закрыты все — страницу закрыли, а не ушли в другую вкладку
     windows = []
+    windows_lock = threading.Lock()
 
     def shutdown(reason):
         print(reason, flush=True)
@@ -73,7 +74,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
         session.mark_window_opened()
         # Команда-открыватель выходит, как только передала адрес браузеру: её выход не значит, что страницу закрыли
         if cmd[0] not in LAUNCHERS:
-            with session.lock:
+            with windows_lock:
                 windows.append(proc)
         return True, None
 
@@ -87,7 +88,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
     sys.stdout.reconfigure(line_buffering=True)
     # SIGTERM до первого файла каталога: без обработчика finally не убрал бы server.url, и next ждал бы погасший сервер
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    # Проверяем, что каталог разбора существует и актуальной версии до старта сервера
+    # Проверяем, что каталог разметки существует и актуальной версии до старта сервера
     m = catalog.read_analysis(path)
     if any("key" not in f for f in m.get("files", ())):
         raise ValueError("каталог разметки старой версии — запустите --prepare заново")
@@ -201,7 +202,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 continue
             last_check = now
             # poll заодно забирает код выхода закрытого окна, и зомби Chrome не остаётся
-            with session.lock:
+            with windows_lock:
                 window_closed = bool(windows) and all(w.poll() is not None for w in windows)
             if session.should_stop(window_closed):
                 shutdown("сервер остановлен: страница закрыта")

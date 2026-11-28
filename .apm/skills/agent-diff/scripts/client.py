@@ -36,7 +36,7 @@ TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-diff")
 class ServerClient:
     """Шов CLI ↔ сервер: HTTP в проде и тот же интерфейс в процессе для тестов."""
 
-    def post(self, path, action, body, wake=True):
+    def post(self, path, action, body, *, wake=True):
         raise NotImplementedError
 
     def has_server(self, path):
@@ -48,27 +48,29 @@ class ServerClient:
         raise NotImplementedError
 
 
+def _raise_http_error(e):
+    """Переводит HTTPError живого сервера в AnnotateError или ValueError с текстом ошибки."""
+    try:
+        err = json.loads(e.read().decode(errors="replace"))
+    except ValueError:
+        raise ValueError(f"сервер ответил {e.code}") from None
+    if isinstance(err, dict) and err.get("violations"):
+        raise catalog.AnnotateError(err["violations"]) from None
+    raise ValueError(err.get("error") if isinstance(err, dict) else str(e)) from None
+
+
 def _http_post(url, action, body):
-    """Отправляет JSON POST на сервер и возвращает декодированный ответ; на 4xx бросает AnnotateError или ValueError."""
+    """Отправляет JSON POST на сервер и возвращает декодированный ответ; на 4xx/5xx бросает HTTPError."""
     raw = json.dumps(body, ensure_ascii=False).encode()
     req = urllib.request.Request(url + action, raw, {"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
-            return json.load(r)
-    except urllib.error.HTTPError as e:
-        try:
-            err = json.loads(e.read().decode(errors="replace"))
-        except ValueError:
-            raise ValueError(f"сервер ответил {e.code}") from None
-        if isinstance(err, dict) and err.get("violations"):
-            raise catalog.AnnotateError(err["violations"]) from None
-        raise ValueError(err.get("error") if isinstance(err, dict) else str(e)) from None
+    with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
+        return json.load(r)
 
 
 class HttpClient(ServerClient):
     """Продакшен-адаптер: server.url, urllib и пробуждение сервера, когда он спит."""
 
-    def post(self, path, action, body, wake=True):
+    def post(self, path, action, body, *, wake=True):
         """Отправляет POST на сервер каталога path; если сервер спит и wake=True — будит его в фоне с --no-open."""
         url = None
         with contextlib.suppress(FileNotFoundError):
@@ -76,6 +78,14 @@ class HttpClient(ServerClient):
         if url:
             try:
                 return _http_post(url, action, body)
+            except urllib.error.HTTPError as e:
+                alive = catalog.server_alive(path)
+                # Чужой процесс на том же порту или протухший токен при мёртвом/неизвестном замке — сервер погас
+                if alive is False or (e.code == 404 and alive is not True):
+                    e.close()
+                    catalog.remove_url(path)
+                else:
+                    _raise_http_error(e)
             except OSError:
                 if catalog.server_alive(path) is True:
                     raise OSError(f"{SANDBOX}: {url}") from None
@@ -85,7 +95,10 @@ class HttpClient(ServerClient):
         code, payload = start(path, open_browser=False, port=0)
         if code != OK or not payload:
             raise ValueError(f"не удалось запустить сервер для {path} (код {code})")
-        return _http_post(payload["url"], action, body)
+        try:
+            return _http_post(payload["url"], action, body)
+        except urllib.error.HTTPError as e:
+            _raise_http_error(e)
 
     def has_server(self, path):
         return catalog.has_url(path)
@@ -100,7 +113,9 @@ class InProcessClient(ServerClient):
     def __init__(self, session):
         self.session = session
 
-    def post(self, path, action, body, wake=True):
+    def post(self, path, action, body, *, wake=True):
+        if self.session.stopped and not wake:
+            raise FileNotFoundError(SERVER_GONE)
         return self.session.dispatch(action, body)
 
     def has_server(self, path):
@@ -110,7 +125,7 @@ class InProcessClient(ServerClient):
         return self.session.stopped
 
 
-def post_server(path, action, body, wake=True):
+def post_server(path, action, body, *, wake=True):
     """Отправляет POST на сервер каталога path HTTP-адаптером по умолчанию."""
     return HttpClient().post(path, action, body, wake=wake)
 
@@ -193,13 +208,13 @@ def start(path, open_browser, port, idle_minutes=30):
     return (proc.returncode if proc.returncode in (NOTHING, USAGE, ENV, DATA) else ENV), None
 
 
-def stop(path, client=None):
+def stop(path, client=None, timings=None):
     """Просит сервер страницы из path погаснуть и ждёт, пока он не удалит server.url; сервера нет — ValueError.
 
     Просьба идёт по адресу с токеном, а не сигналом по pid: погасший сервер не отвечает, и чужой процесс
     с тем же pid её не получит. Возвращает ответ команды с display для чата."""
     client = client if client is not None else HttpClient()
-    timings = Timings()
+    timings = timings if timings is not None else Timings()
     try:
         client.post(path, "stop", {}, wake=False)
     except FileNotFoundError:
@@ -208,7 +223,7 @@ def stop(path, client=None):
         # Песочница: 127.0.0.1 недоступен, а сервер жив — просим его погаснуть через каталог
         catalog.request_stop(path)
     deadline = time.time() + STOP_WAIT
-    while catalog.has_url(path):
+    while client.has_server(path):
         if time.time() >= deadline:
             raise ValueError(f"сервер страницы не погас за {STOP_WAIT} с")
         time.sleep(timings.stop_poll)

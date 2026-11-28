@@ -4,6 +4,7 @@
 import base64
 import contextlib
 import http.client
+import http.server
 import io
 import json
 import os
@@ -184,7 +185,7 @@ class ExchangeTest(unittest.TestCase):
             self.assertEqual(r.headers["X-Content-Type-Options"], "nosniff")
             self.assertIn("immutable", r.headers["Cache-Control"])
             self.assertEqual(r.read(), PNG)
-        # Обход каталога и неизвестное имя — 404, а не файл из каталога разбора
+        # Обход каталога и неизвестное имя — 404, а не файл из каталога разметки
         for path in ("images/../journal.jsonl", "images/%2e%2e%2fjournal.jsonl", "images/nope.png"):
             with self.assertRaises(urllib.error.HTTPError) as e:
                 urllib.request.urlopen(self.url + path, timeout=5)
@@ -352,6 +353,37 @@ class StartTest(unittest.TestCase):
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertIn("не удалось открыть окно браузера", r.stderr)
         self.assertFalse(catalog.has_url(self.dir))
+
+    def test_stale_token_404_clears_url_on_stop_and_restarts_on_open(self):
+        class ForeignHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                self.send_response(404)
+                self.end_headers()
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), ForeignHandler)
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        stale_url = f"http://127.0.0.1:{srv.server_port}/stale/"
+
+        catalog.write_analysis(self.dir, {"title": "t", "head": "h", "files": []}, "", "")
+        catalog.write_url(self.dir, stale_url)
+        with self.assertRaises(ValueError) as e:
+            stop(self.dir)
+        self.assertIn("сервер страницы погас", str(e.exception))
+        self.assertFalse(catalog.has_url(self.dir))
+
+        catalog.write_url(self.dir, stale_url)
+        env = self.make_chrome("exit 0")
+        r = self.run_tool("--open", self.dir, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        payload = json.loads(r.stdout)
+        self.assertTrue(payload["restarted"])
+        self.assertNotEqual(payload["url"], stale_url)
 
 
 if __name__ == "__main__":

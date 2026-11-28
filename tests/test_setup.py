@@ -39,8 +39,8 @@ class Setup(unittest.TestCase):
     def test_project_copy_of_each_sample(self):
         for skill, sample, dest in (
             ("agent-diff", SAMPLE, "docs/agents/agent-diff-rules.md"),
-            ("agent-read-doc", READ_SAMPLE, "docs/agents/agent-diff-read-rules.md"),
-            ("agent-review-diff", REVIEW_SAMPLE, "docs/agents/agent-diff-review-rules.md"),
+            ("agent-read-doc", READ_SAMPLE, "docs/agents/agent-read-doc-rules.md"),
+            ("agent-review-diff", REVIEW_SAMPLE, "docs/agents/agent-review-diff-rules.md"),
         ):
             out = self.run_setup("copy-rules", "--from", skill, "--to", "project")
             self.assertEqual(out.returncode, 0, out.stderr)
@@ -48,9 +48,9 @@ class Setup(unittest.TestCase):
 
     def test_personal_copy(self):
         for skill, sample, dest in (
-            ("agent-diff", SAMPLE, "agent-diff/rules.md"),
-            ("agent-read-doc", READ_SAMPLE, "agent-diff-read/rules.md"),
-            ("agent-review-diff", REVIEW_SAMPLE, "agent-diff-review/rules.md"),
+            ("agent-diff", SAMPLE, "agent-diff/agent-diff-rules.md"),
+            ("agent-read-doc", READ_SAMPLE, "agent-diff/agent-read-doc-rules.md"),
+            ("agent-review-diff", REVIEW_SAMPLE, "agent-diff/agent-review-diff-rules.md"),
         ):
             out = self.run_setup("copy-rules", f"--from={skill}", "--to=personal")
             self.assertEqual(out.returncode, 0, out.stderr)

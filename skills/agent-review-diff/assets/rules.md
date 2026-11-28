@@ -1,4 +1,4 @@
-Образец правил ревью ветки для `agent-review-diff`. Скопируйте его в `docs/agents/agent-diff-review-rules.md` проекта или в `${XDG_CONFIG_HOME:-~/.config}/agent-diff-review/rules.md` и правьте под себя (`setup-agent-diff` сделает копию): файл берётся целиком, а не дополняет образец.
+Образец правил ревью ветки для `agent-review-diff`. Скопируйте его в `docs/agents/agent-review-diff-rules.md` проекта или в `${XDG_CONFIG_HOME:-~/.config}/agent-diff/agent-review-diff-rules.md` и правьте под себя (`setup-agent-diff` сделает копию): файл берётся целиком, а не дополняет образец.
 
 - Ревью ветки проводит скилл `code-review` (`npx skills add mattpocock/skills --skill code-review`); если скилла нет в окружении, агент сообщает об этом человеку и заканчивает ревью, а при повторном анализе заново запускает `--next <каталог>`.
 

@@ -20,23 +20,22 @@ class Kind(NamedTuple):
 # Разбор правок
 CHANGES = Kind(
     "docs/agents/agent-diff-rules.md",
-    "agent-diff/rules.md",
+    "agent-diff/agent-diff-rules.md",
     os.path.join(SKILLS, "agent-diff", "assets", "rules.md"),
     "agent-diff",
 )
 # Вычитка файлов: замечания к тексту, а не к правкам, поэтому свои правила.
-# Скилл переименован в agent-read-doc, а проектный и личный пути остались прежними: копии правил
-# у людей уже лежат по этим путям, и переименование не должно их терять
+# Скилл переименован в agent-read-doc, и файлы правил называются по скиллу
 READING = Kind(
-    "docs/agents/agent-diff-read-rules.md",
-    "agent-diff-read/rules.md",
+    "docs/agents/agent-read-doc-rules.md",
+    "agent-diff/agent-read-doc-rules.md",
     os.path.join(SKILLS, "agent-read-doc", "assets", "rules.md"),
     "agent-read-doc",
 )
 # Ревью ветки: чем ревьюить и как подавать Находки, поэтому свои правила
 REVIEW = Kind(
-    "docs/agents/agent-diff-review-rules.md",
-    "agent-diff-review/rules.md",
+    "docs/agents/agent-review-diff-rules.md",
+    "agent-diff/agent-review-diff-rules.md",
     os.path.join(SKILLS, "agent-review-diff", "assets", "rules.md"),
     "agent-review-diff",
 )

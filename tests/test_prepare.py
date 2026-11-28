@@ -233,7 +233,7 @@ class ProjectRules(RepoCase):
         out, _ = self.prepare()
         self.assertEqual(self.named(out), rules.display(os.path.realpath(rules.CHANGES.sample)))
 
-        personal = os.path.join(self.tmp, "config", "agent-diff", "rules.md")
+        personal = os.path.join(self.tmp, "config", "agent-diff", "agent-diff-rules.md")
         os.makedirs(os.path.dirname(personal))
         with open(personal, "w") as f:
             f.write("- личное\n")
@@ -362,9 +362,9 @@ class DocReading(RepoCase):
         out, data = self.read("README.md")
         self.assertEqual(data["rules"]["path"], os.path.realpath(rules.READING.sample))
         self.assertEqual(data["rules"]["mode"], "reading")
-        self.write("docs/agents/agent-diff-read-rules.md", "- правила вычитки\n")
+        self.write("docs/agents/agent-read-doc-rules.md", "- правила вычитки\n")
         out, data = self.read("README.md")
-        project = os.path.join(os.path.realpath(self.repo), "docs/agents/agent-diff-read-rules.md")
+        project = os.path.join(os.path.realpath(self.repo), "docs/agents/agent-read-doc-rules.md")
         self.assertEqual(data["rules"]["path"], project)
         self.assertEqual(json.loads(out.stdout)["rules"]["path"], project)
 
@@ -408,7 +408,7 @@ class ReviewMode(RepoCase):
 
     def test_review_uses_its_own_rules_hierarchy(self):
         self.write("docs/agents/agent-diff-rules.md", "- правила разбора правок\n")
-        self.write("docs/agents/agent-diff-read-rules.md", "- правила вычитки\n")
+        self.write("docs/agents/agent-read-doc-rules.md", "- правила вычитки\n")
         out_dir = os.path.join(self.tmp, "out")
         r = self.tool("--review", "--prepare", out_dir)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -417,7 +417,7 @@ class ReviewMode(RepoCase):
         self.assertEqual(data["rules"]["mode"], "review")
         self.assertEqual(json.loads(r.stdout)["rules"]["display"], rules.display(os.path.realpath(rules.REVIEW.sample)))
 
-        personal = os.path.join(self.tmp, "config", "agent-diff-review", "rules.md")
+        personal = os.path.join(self.tmp, "config", "agent-diff", "agent-review-diff-rules.md")
         os.makedirs(os.path.dirname(personal), exist_ok=True)
         with open(personal, "w") as f:
             f.write("- личные правила ревью\n")
@@ -425,10 +425,10 @@ class ReviewMode(RepoCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["rules"]["display"], rules.display(os.path.realpath(personal)))
 
-        self.write("docs/agents/agent-diff-review-rules.md", "- проектные правила ревью\n")
+        self.write("docs/agents/agent-review-diff-rules.md", "- проектные правила ревью\n")
         r = self.tool("--review", "--prepare", out_dir)
         self.assertEqual(r.returncode, 0, r.stderr)
-        project = os.path.join(os.path.realpath(self.repo), "docs/agents/agent-diff-review-rules.md")
+        project = os.path.join(os.path.realpath(self.repo), "docs/agents/agent-review-diff-rules.md")
         self.assertEqual(json.loads(r.stdout)["rules"]["display"], rules.display(project))
 
     def test_review_prepare_uses_isolated_default_dir_and_sets_live_flag(self):

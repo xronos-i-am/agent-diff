@@ -300,13 +300,23 @@ test('dispose не оживляет старый long-poll: после ново�
 });
 
 test('applyData сливает файлы по key и переносит раскрытый view при том же patch', () => {
-  const {session, rebuilt} = setup(
+  const seenBeforeRebuild: {old?: string | null; view?: string}[] = [];
+  const {session} = setup(
     page({files: [{key: 'k1', old: 'a.py', new: 'a.py', patch: 'p1', view: 'раскрытое'}]}),
+    {},
+    {
+      onBeforeRebuild: next => {
+        seenBeforeRebuild.push({old: next.files[0]?.old, view: next.files[0]?.view});
+      },
+    },
   );
-  session.applyData(page({version: 'v2', files: [{key: 'k1', old: 'a.py', new: 'a.py', patch: 'p1'}]}));
+  // Сервер по /events присылает неизменившийся файл сокращённой заглушкой {key}:
+  // слияние должно произойти до onBeforeRebuild, иначе mergeOpenState не узнает путь файла
+  session.applyData(page({version: 'v2', files: [{key: 'k1'} as PageData['files'][number]]}));
+  assert.equal(session.data.files[0].old, 'a.py');
   assert.equal(session.data.files[0].view, 'раскрытое');
   assert.equal(session.data.version, 'v2');
-  assert.equal(rebuilt.length, 1);
+  assert.deepEqual(seenBeforeRebuild, [{old: 'a.py', view: 'раскрытое'}]);
 
   // Файл без key узнаётся по пути: fresh обновился, patch тот же — view переезжает
   session.applyData(page({version: 'v3', files: [{old: 'a.py', new: 'a.py', patch: 'p1'}]}));

@@ -687,7 +687,8 @@ export function App({initialData, categories}: AppProps) {
         open: true,
         title: '',
         code: '',
-        picked,
+        // Своих строк диффа у ответа нет: подсвечивается только новое сообщение
+        picked: {...picked, rows: []},
         reference: anchorEl,
         edit: null,
       });

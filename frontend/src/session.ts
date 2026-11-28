@@ -115,8 +115,10 @@ export function createSession(opts: SessionOptions): SessionApi {
       return;
     }
     pendingData = null;
-    onBeforeRebuild(next);
+    // Сначала сливаем сокращённые {key}-заглушки с прежними файлами, чтобы onBeforeRebuild (mergeOpenState)
+    // видел полные пути и категории, а не пустые ключи
     mergeFiles(next);
+    onBeforeRebuild(next);
     talk.place(next);
     data = next;
     notify();

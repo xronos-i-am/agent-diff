@@ -57,8 +57,6 @@ export interface ReplySelection extends SelectedSpan {
   external_id?: string;
   // Слово агента вместо кода: у треда агента свой контекст
   context?: string;
-  // Своих строк диффа у ответа нет: подсвечивается только новое сообщение
-  rows: [];
 }
 
 export interface SendInput {
@@ -473,7 +471,6 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       // В импортированном треде без локальной переписки ответ создаёт её корень с привязкой к внешнему id
       thread: t.localId ?? (t.external ? undefined : (t.id as number | undefined)),
       ...(t.external && t.localId === undefined ? {external_id: t.external.id} : {}),
-      rows: [],
     };
     if (t.author === 'agent') {
       picked.code = undefined;

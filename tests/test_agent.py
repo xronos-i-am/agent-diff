@@ -1,0 +1,411 @@
+"""Текстовый протокол агента целиком в процессе: блоки ◆ agent-diff #N, ответы, вопросы,
+повторный анализ и публикация — через InProcessClient поверх ReviewSession, без подпроцессов."""
+
+import base64
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+# __pycache__ рядом с модулями попал бы в установленный скилл
+sys.dont_write_bytecode = True
+SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent-diff", "scripts")
+sys.path.insert(0, SCRIPTS)
+# Паузы опроса сервера — ожидание без проверки: в тестах их нет
+os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
+import catalog
+from agent import (
+    next_messages,
+    parse_annotate_stdin,
+    publish,
+    send_reply,
+    unanswered,
+)
+from client import InProcessClient
+from session import ReviewSession, Timings
+
+TOOL = os.path.abspath(os.path.join(SCRIPTS, "agent-diff"))
+PATCH = "@@ -1,3 +1,3 @@\n line1\n-old2\n+new2\n line3\n"
+# 1×1 PNG: сигнатура и структура настоящие, ядро их проверяет
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=")
+IMAGE = {"url": f"data:image/png;base64,{base64.b64encode(PNG).decode()}", "mime": "image/png", "name": "shot.png"}
+MESSAGE = {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "x = 1", "text": "зачем?"}
+
+
+class AgentTest(unittest.TestCase):
+    """Сценарии --next и --reply на InProcessClient: сервер, сокет и процессы не нужны."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        with open(os.path.join(self.dir, "map.json"), "w") as f:
+            json.dump(
+                {
+                    "title": "t",
+                    "head": "h",
+                    "files": [
+                        {"status": "M", "old": "a.py", "new": "a.py", "category": "read", "patch": PATCH, "key": "k"}
+                    ],
+                },
+                f,
+            )
+        self.timings = Timings(deliver_wait=0, listen_poll=0, events_wait=1, events_poll=0.01)
+        self.session = ReviewSession(self.dir, timings=self.timings)
+        self.client = InProcessClient(self.session)
+
+    def queue(self, *messages):
+        return [self.client.post(self.dir, "message", m)["id"] for m in messages]
+
+    def next_(self, wait=0.05):
+        return next_messages(self.dir, wait, client=self.client, timings=self.timings)
+
+    def test_output_contract(self):
+        self.queue(MESSAGE)
+        payload = next_messages(self.dir, None, client=self.client, timings=self.timings)
+        self.assertEqual(
+            payload["display"],
+            "\n".join(
+                [
+                    "◆ agent-diff #1 · a.py new:3",
+                    "  │ x = 1",
+                    "  комментарий: зачем?",
+                    f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1",
+                    (
+                        "ждать следующих: ответ на последнее сообщение ждёт сам, а без строки «ответ — текст в stdin» — "
+                        f"{TOOL} --next {self.dir}"
+                    ),
+                ]
+            ),
+        )
+        self.assertEqual(
+            payload["messages"],
+            [
+                {
+                    "id": 1,
+                    "path": "a.py",
+                    "side": "new",
+                    "start": 3,
+                    "end": 3,
+                    "code": "x = 1",
+                    "comment": "зачем?",
+                    "reply_cmd": f"{TOOL} --reply {self.dir} 1",
+                }
+            ],
+        )
+        self.assertEqual(payload["state"], "messages")
+        self.assertEqual(payload["next_cmd"], f"{TOOL} --next {self.dir}")
+        self.assertEqual(self.client.post(self.dir, "alive", {"tab": "t1"}), {"listening": True, "delivered": 1})
+
+    def test_fragment_replaces_code_in_block_and_comes_in_json(self):
+        self.queue({**MESSAGE, "start_col": 5, "end_col": 9, "fragment": "= 1"})
+        payload = self.next_()
+        self.assertEqual(
+            payload["display"].split("\n")[:3],
+            ["◆ agent-diff #1 · a.py new:3", "  │ = 1", "  комментарий: зачем?"],
+        )
+        self.assertEqual(
+            {k: payload["messages"][0][k] for k in ("start_col", "end_col", "fragment", "code")},
+            {"start_col": 5, "end_col": 9, "fragment": "= 1", "code": "x = 1"},
+        )
+
+    def test_image_message_saves_file_and_next_reports_absolute_path(self):
+        self.queue({**MESSAGE, "images": [IMAGE]})
+        payload = self.next_()
+        image_path = os.path.join(self.dir, "images")
+        names = os.listdir(image_path)
+        self.assertEqual(len(names), 1)
+        self.assertRegex(names[0], r"^[0-9a-f]{16}\.png$")
+        self.assertIn(f"  изображения:\n  {os.path.join(image_path, names[0])}\n", payload["display"])
+        self.assertEqual(payload["messages"][0]["images"], [os.path.join(image_path, names[0])])
+        with open(os.path.join(image_path, names[0]), "rb") as f:
+            self.assertEqual(f.read(), PNG)
+
+    def test_image_only_message_waits_for_reply_and_edit_keeps_images(self):
+        self.queue({"path": "a.py", "side": "new", "images": [IMAGE]})
+        # Правка текста не трогает вложения и разрешает оставить текст пустым
+        self.assertEqual(self.client.post(self.dir, "edit", {"id": 1, "text": ""}), {})
+        payload = self.next_()
+        self.assertNotIn("комментарий:", payload["display"])
+        self.assertIn("  изображения:\n", payload["display"])
+        self.assertEqual(payload["messages"][0]["comment"], "")
+        self.assertIn("reply_cmd", payload["messages"][0])
+        self.assertEqual(unanswered(self.dir), [1])
+
+        self.assertEqual(self.client.post(self.dir, "deliver", {"id": 1}), {"delivered": 1})
+        self.assertEqual(next_messages(self.dir, 0.05, client=self.client, timings=self.timings)["state"], "empty")
+
+    def test_feedback_images_reach_agent_and_get_absolute_paths(self):
+        self.queue({"kind": "feedback", "text": "", "images": [IMAGE]})
+        self.queue({"thread": 1, "text": "ещё вот тут", "images": [IMAGE]})
+        out = self.next_()
+        self.assertIn("◆ agent-diff #1 · фидбек\n", out["display"])
+        self.assertIn("изображения:", out["display"])
+        self.assertEqual(len(out["messages"][0]["images"]), 1)
+        self.assertIn("◆ agent-diff #2 · фидбек · ответ в треде #1\n", out["display"])
+        self.assertEqual(len(out["messages"][1]["images"]), 1)
+
+    def test_queued_messages_come_in_one_batch(self):
+        self.queue(MESSAGE, {**MESSAGE, "start": 7, "end": 9, "text": "а тут?"})
+        payload = self.next_()
+        self.assertEqual([f["id"] for f in payload["messages"]], [1, 2])
+        self.assertIn("◆ agent-diff #1 · a.py new:3\n", payload["display"])
+        self.assertIn("◆ agent-diff #2 · a.py new:7–9\n", payload["display"])
+        self.assertEqual(self.client.post(self.dir, "alive", {"tab": "t1"})["delivered"], 2)
+
+    def test_next_without_messages_times_out(self):
+        payload = next_messages(self.dir, 0.05, client=self.client, timings=self.timings)
+        self.assertEqual(
+            payload,
+            {
+                "state": "empty",
+                "messages": [],
+                "display": f"сообщений нет — ждать дальше: {TOOL} --next {self.dir} --wait 0.05",
+                "next_cmd": f"{TOOL} --next {self.dir} --wait 0.05",
+            },
+        )
+
+    def test_wait_carries_into_printed_commands(self):
+        self.queue(MESSAGE)
+        payload = next_messages(self.dir, 540, client=self.client, timings=self.timings)
+        self.assertIn(f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1 --wait 540\n", payload["display"])
+        self.assertEqual(payload["next_cmd"], f"{TOOL} --next {self.dir} --wait 540")
+        self.assertEqual(payload["messages"][0]["reply_cmd"], f"{TOOL} --reply {self.dir} 1 --wait 540")
+
+    def test_new_next_takes_over_waiting(self):
+        first, second = {}, {}
+
+        def wait_first():
+            first["payload"] = next_messages(self.dir, 5, client=self.client, timings=self.timings)
+
+        def wait_second():
+            second["payload"] = next_messages(self.dir, 5, client=self.client, timings=self.timings)
+
+        first_thread = threading.Thread(target=wait_first)
+        first_thread.start()
+        time.sleep(0.05)
+        second_thread = threading.Thread(target=wait_second)
+        second_thread.start()
+        time.sleep(0.05)
+        self.queue(MESSAGE)
+        first_thread.join(5)
+        second_thread.join(5)
+        self.assertEqual(first["payload"]["state"], "superseded")
+        self.assertIsNone(first["payload"]["next_cmd"])
+        self.assertTrue(second["payload"]["display"].startswith("◆ agent-diff #1 · a.py new:3\n"), second["payload"])
+
+    def test_reply_closes_only_specific_target_in_unanswered_and_waits_after_last(self):
+        self.queue(MESSAGE, {**MESSAGE, "text": "а тут?"})
+        self.next_()
+
+        # Отвечаем сначала на #2: #1 остаётся в unanswered!
+        second = send_reply(self.dir, 2, "ответ на второе", client=self.client, timings=self.timings)
+        self.assertEqual((second["id"], second["replied"], second["state"]), (3, 2, "waiting"))
+        self.assertIn("ответ #3 на #2 на странице\nждут ответа: #1", second["display"])
+        self.assertEqual(unanswered(self.dir), [1])
+
+        result = {}
+
+        def replier():
+            result["payload"] = send_reply(
+                self.dir, 1, "ответ на первое", wait=5, client=self.client, timings=self.timings
+            )
+
+        first = threading.Thread(target=replier)
+        first.start()
+        deadline = time.time() + 5
+        while time.time() < deadline and not catalog.load_journal(self.dir).messages.get(4):
+            time.sleep(0.01)
+        [third_id] = self.queue({**MESSAGE, "text": "третье?"})
+        first.join(5)
+        payload = result["payload"]
+        self.assertEqual(third_id, 5)
+        self.assertEqual((payload["id"], payload["replied"], payload["state"]), (4, 1, "messages"))
+        self.assertTrue(
+            payload["display"].startswith("ответ #4 на #1 на странице\n◆ agent-diff #5"), payload["display"]
+        )
+
+    def test_reply_to_agent_comment_question_summary_and_group_description_in_next(self):
+        self.client.post(
+            self.dir,
+            "annotate",
+            {
+                "ops": [
+                    {"op": "summary", "text": "суть MR\nвторая строка"},
+                    {
+                        "op": "groups",
+                        "groups": [{"title": "CLI", "description": "новый флаг", "files": [{"path": "a.py"}]}],
+                    },
+                    {"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "порт сменился"},
+                ]
+            },
+        )
+        self.client.post(self.dir, "ask", {"text": "так задумано?"})
+        # #1=summary, #2=group desc, #3=comment, #4=question
+        self.queue(
+            {"text": "уточни summary", "thread": 1},
+            {"text": "почему группа?", "thread": 2},
+            {"path": "a.py", "side": "new", "start": 2, "end": 2, "text": "а клиенты?", "thread": 3},
+            {"text": "намеренно", "thread": 4},
+        )
+        out = self.next_()["display"]
+        self.assertIn("◆ agent-diff #5 · ответ на summary #1\n  твоё summary:\n  🤖 суть MR\n  🤖 вторая строка", out)
+        self.assertIn("◆ agent-diff #6 · ответ на описание группы #2\n  твоё описание группы:\n  🤖 новый флаг", out)
+        self.assertIn(
+            "◆ agent-diff #7 · ответ на комментарий #3 · a.py new:2\n  твой комментарий:\n  🤖 порт сменился", out
+        )
+        self.assertIn("◆ agent-diff #8 · ответ на вопрос #4\n  твой вопрос:\n  🤖 так задумано?", out)
+
+    def test_thread_reply_shows_last_agent_answer_instead_of_code(self):
+        self.queue(MESSAGE)
+        self.client.post(self.dir, "reply", {"id": 1, "text": "старый ответ"})
+        self.client.post(self.dir, "reply", {"id": 1, "text": "чтобы `x` был задан"})
+        self.queue({**MESSAGE, "text": "а если нет?", "thread": 1})
+
+        out = self.next_()["display"]
+        thread_block = out.split("◆ agent-diff #4")[1]
+        self.assertTrue(thread_block.startswith(" · ответ в треде #1 · a.py new:3"), thread_block)
+        self.assertIn("  🤖 чтобы `x` был задан", thread_block)
+        self.assertNotIn("старый ответ", thread_block)
+        self.assertNotIn("x = 1", thread_block)
+        self.assertIn("комментарий: а если нет?", thread_block)
+
+    def test_feedback_thread_and_length_check(self):
+        self.queue({"kind": "feedback", "text": "не работает кнопка"})
+        with self.assertRaises(ValueError) as e:
+            send_reply(self.dir, 1, "я" * 700, wait=0.05, client=self.client, timings=self.timings)
+        self.assertIn("4 096 байт", str(e.exception))
+
+        payload = send_reply(
+            self.dir, 1, "### Что получилось\nничего", wait=0.05, client=self.client, timings=self.timings
+        )
+        self.assertEqual((payload["id"], payload["replied"]), (2, 1))
+
+        self.queue({"text": "и ещё вот это", "thread": 1})
+        out = self.next_()["display"]
+        self.assertIn("◆ agent-diff #3 · фидбек · ответ в треде #1\n", out)
+        self.assertIn("  твой последний ответ в треде:\n  🤖 ### Что получилось", out)
+
+    def test_direct_feedback_goes_straight_to_issue(self):
+        self.queue({"kind": "feedback", "text": "не работает кнопка", "direct": True})
+        payload = self.next_()
+        self.assertIn("◆ agent-diff #1 · фидбек · сразу в issue\n", payload["display"])
+        self.assertEqual(payload["messages"][0]["direct"], True)
+        self.assertEqual(payload["messages"][0]["kind"], "feedback")
+
+    def test_reanalysis_command_in_next(self):
+        root = os.path.join(self.dir, "мой репо")
+        with open(os.path.join(self.dir, "map.json"), "w") as f:
+            json.dump(
+                {
+                    "title": "t",
+                    "files": [],
+                    "live": {"root": root, "base": "dev", "renames": 50, "min_lines": 5},
+                },
+                f,
+            )
+        self.queue({"kind": "reanalyze"})
+        out = self.next_()["display"]
+        self.assertIn(f"  разобрать заново: cd '{root}' && {TOOL} -M 50 --min-lines 5 --prepare {self.dir}", out)
+
+    def test_reanalyze_hides_old_undelivered_messages_from_next(self):
+        self.queue({**MESSAGE, "text": "старое сообщение"})
+        self.queue({"kind": "reanalyze"})
+
+        payload = self.next_()
+        self.assertEqual([m["id"] for m in payload["messages"]], [2])
+        self.assertEqual(payload["messages"][0]["kind"], "reanalyze")
+        self.assertIn("повторный анализ", payload["display"])
+        self.assertNotIn("старое сообщение", payload["display"])
+        self.assertEqual(unanswered(self.dir), [])
+
+    def test_reply_to_unknown_or_deleted_message_fails(self):
+        self.client.post(self.dir, "ask", {"text": "вопрос?"})
+        self.client.post(self.dir, "delete", {"id": 1})
+        for num in (7, 1):
+            with self.assertRaisesRegex(ValueError, f"нет сообщения #{num} или оно удалено"):
+                send_reply(self.dir, num, "ответ", client=self.client, timings=self.timings)
+
+    def test_parse_annotate_stdin_accepts_array_jsonl_and_single_object(self):
+        self.assertEqual(parse_annotate_stdin('[{"op": "summary", "text": "s"}]'), [{"op": "summary", "text": "s"}])
+        self.assertEqual(
+            parse_annotate_stdin('{"op": "summary", "text": "s"}\n{"op": "summary", "text": "t"}'),
+            [{"op": "summary", "text": "s"}, {"op": "summary", "text": "t"}],
+        )
+        self.assertEqual(
+            parse_annotate_stdin('{\n "op": "summary",\n "text": "s"\n}'), [{"op": "summary", "text": "s"}]
+        )
+        with self.assertRaises(catalog.AnnotateError):
+            parse_annotate_stdin("  ")
+
+
+class PublishTest(unittest.TestCase):
+    """Публикация в PR/MR: ответ в импортированный тред и новый inline-комментарий к локальному."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        catalog.write_analysis(
+            self.dir,
+            {
+                "title": "t",
+                "head": "h",
+                "root": ".",
+                "files": [{"old": "a.py", "new": "a.py", "category": "read", "patch": PATCH, "key": "k"}],
+                "review": {"kind": "pr", "number": 1, "host": "github.com", "repo": "o/r"},
+            },
+            "",
+            "",
+        )
+        catalog.write_threads(self.dir, [{"external_id": "gh:PRRT_1"}])
+        self.journal = catalog.Journal(self.dir)
+        self.session = ReviewSession(self.dir, journal=self.journal, timings=Timings(listen_poll=0))
+        self.client = InProcessClient(self.session)
+
+    def publish(self, thread):
+        answer = ({"url": "https://gh/c", "display": "опубликовано"}, None)
+        with (
+            mock.patch("external.publish_comment", return_value=answer) as call,
+            mock.patch("external.fetch_threads", return_value=([], None)),
+        ):
+            res = publish(self.dir, "текст", thread=thread, client=self.client)
+        return res, call
+
+    def test_reply_goes_to_external_thread_of_local_root(self):
+        root = self.journal.add_human_message({"text": "вопрос", "external_id": "gh:PRRT_1"})
+        res, call = self.publish(root["id"])
+        self.assertEqual(res["display"], "опубликовано")
+        self.assertEqual(call.call_args.kwargs["external_id"], "gh:PRRT_1")
+
+    def test_local_thread_without_external_id_becomes_new_comment(self):
+        root = self.journal.add_human_message(
+            {"path": "a.py", "side": "new", "start": 3, "end": 3, "code": "new2", "text": "замечание"}
+        )
+        _, call = self.publish(root["id"])
+        self.assertIsNone(call.call_args.kwargs["external_id"])
+        self.assertEqual(
+            (call.call_args.kwargs["path"], call.call_args.kwargs["side"], call.call_args.kwargs["line"]),
+            ("a.py", "new", 3),
+        )
+
+    def test_open_server_refreshes_threads_after_publish(self):
+        root = self.journal.add_human_message({"text": "вопрос", "external_id": "gh:PRRT_1"})
+        with (
+            mock.patch("external.publish_comment", return_value=({"url": "u", "display": "d"}, None)),
+            mock.patch("external.fetch_threads", return_value=([], None)) as fetch,
+        ):
+            publish(self.dir, "текст", thread=root["id"], client=self.client)
+        fetch.assert_called_once()
+
+    def test_without_review_refused(self):
+        catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
+        with self.assertRaises(ValueError):
+            publish(self.dir, "текст", external_id="gh:1", client=self.client)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -22,7 +22,9 @@ import catalog
 import live
 import rules
 from page import page_data
-from server import EVENTS_WAIT
+from session import Timings
+
+EVENTS_WAIT = Timings().events_wait
 
 
 def sh(*args, cwd=None, env=None):

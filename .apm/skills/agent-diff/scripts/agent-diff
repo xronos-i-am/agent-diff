@@ -96,26 +96,24 @@ if sys.platform.startswith("win"):
     sys.exit(3)
 import catalog
 import external
-from analysis import Analysis, env_text
-from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, check_git, out, repo_root
-from output import emit
-from prepare import prepare
-from resolve import at_head, doc_specs, resolve, resolve_doc, short_target
-from server import (
+from agent import (
     NEXT_WAIT,
     annotate,
     ask_question,
     delete_message,
     next_messages,
-    open_page,
     parse_annotate_stdin,
     publish,
     send_reply,
-    serve,
-    start,
-    stop,
     withdraw_question,
 )
+from analysis import Analysis, env_text
+from client import open_page, start, stop
+from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, check_git, out, repo_root
+from output import emit
+from prepare import prepare
+from resolve import at_head, doc_specs, resolve, resolve_doc, short_target
+from server import serve
 
 
 def die(msg, code):

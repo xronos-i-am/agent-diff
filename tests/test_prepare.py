@@ -26,7 +26,7 @@ import mechanics
 import page
 import prepare
 import rules
-import server
+from agent import prepare_cmd
 from patch import numbered, side_lines
 from resolve import resolve
 
@@ -505,7 +505,7 @@ class DefaultPrepareDir(RepoCase):
         before_head = catalog.read_analysis(first)["head"]
 
         self.write("a.txt", "три\n")
-        cmd = server.prepare_cmd(first)
+        cmd = prepare_cmd(first)
         self.assertIsNotNone(cmd)
         r = subprocess.run(cmd, shell=True, capture_output=True, text=True, env=self.env, check=False)
         self.assertEqual(self.catalog_dir(r), first)

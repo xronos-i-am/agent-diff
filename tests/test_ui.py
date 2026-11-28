@@ -16,8 +16,8 @@ SCRIPTS = os.path.join(os.path.dirname(__file__), "..", ".apm", "skills", "agent
 sys.path.insert(0, SCRIPTS)
 os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
 import catalog
+import client as client_mod
 import page as page_mod
-import server as server_mod
 
 
 def launch_browser(pw, pw_error):
@@ -1072,7 +1072,7 @@ class PageUiTest(unittest.TestCase):
                 "() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.body.append(pad); }"
             )
             page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
-            server_mod.post_server(self.review, "reply", {"id": 4, "text": "ответ агента"})
+            client_mod.post_server(self.review, "reply", {"id": 4, "text": "ответ агента"})
 
             toast = page.locator("#toast [data-toast-unread]")
             toast.wait_for()
@@ -1115,7 +1115,7 @@ class PageUiTest(unittest.TestCase):
                 "() => { const row = document.querySelector('#root [data-cmt-row]:not([data-ghost])');"
                 " row.scrollIntoView({block: 'start'}); }"
             )
-            server_mod.post_server(self.review, "reply", {"id": 4, "text": "ответ рядом"})
+            client_mod.post_server(self.review, "reply", {"id": 4, "text": "ответ рядом"})
 
             page.wait_for_function(
                 "() => [...document.querySelectorAll('[data-msg-id]')]"
@@ -1148,7 +1148,7 @@ class PageUiTest(unittest.TestCase):
                 "() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.body.append(pad); }"
             )
             page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
-            server_mod.post_server(self.review, "reply", {"id": 4, "text": "ответ выше"})
+            client_mod.post_server(self.review, "reply", {"id": 4, "text": "ответ выше"})
 
             page.wait_for_function("() => document.querySelector('#count-btn [data-unread]').dataset.unread === '1'")
             top = page.evaluate(
@@ -1186,7 +1186,7 @@ class PageUiTest(unittest.TestCase):
                 "() => { Object.defineProperty(document, 'visibilityState', {configurable: true,"
                 " get: () => 'hidden'}); document.dispatchEvent(new Event('visibilitychange')); }"
             )
-            server_mod.post_server(self.review, "reply", {"id": 4, "text": "ответ в скрытую вкладку"})
+            client_mod.post_server(self.review, "reply", {"id": 4, "text": "ответ в скрытую вкладку"})
 
             page.wait_for_function("() => document.querySelector('#count-btn [data-unread]').dataset.unread === '1'")
             self.assertEqual(page.locator("#toast [data-toast-unread]").count(), 0)

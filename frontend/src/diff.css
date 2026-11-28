@@ -9,6 +9,8 @@
   --mine-edge: #54aeff;
   --fresh: #d0d7de;
   --fresh-fg: #424a53;
+  --md-error: #cf222e;
+  --md-error-bg: color-mix(in oklab, #cf222e 8%, transparent);
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -21,6 +23,7 @@
     --mine-edge: #1f6feb;
     --fresh: #30363d;
     --fresh-fg: #c9d1d9;
+    --md-error: #ff7b72;
   }
 }
 
@@ -313,6 +316,27 @@ td.__ad-expand button:hover {
 .__ad-md pre code.hljs {
   padding: 0;
   background: none;
+}
+/* Схема mermaid на вычитке: width="100%" от mermaid сжимает её до колонки, но не ниже 3/4 натуральной
+   ширины — дальше подписи мельчают, и схему прокручивает обёртка. Натуральная ширина — из viewBox (--ad-mermaid-w) */
+.__ad-md [data-mermaid] {
+  overflow-x: auto;
+  margin: 6px 0;
+}
+.__ad-md [data-mermaid] > svg {
+  display: block;
+  height: auto;
+  min-width: calc(var(--ad-mermaid-w, 0px) * 0.75);
+}
+/* Схема с ошибкой остаётся кодом, а под ним — короткий текст разбора */
+.__ad-md [data-mermaid-error] {
+  margin: 0 0 6px;
+  padding: 4px 8px;
+  font-size: 13px;
+  white-space: pre-wrap;
+  color: var(--md-error);
+  background: var(--md-error-bg);
+  border-radius: 6px;
 }
 .__ad-md table {
   border-collapse: collapse;

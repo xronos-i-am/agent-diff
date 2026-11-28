@@ -1,9 +1,56 @@
 // Markdown комментариев и ответов: что рендерится, что нет и чем кончается ошибка рендера.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createMarkup, type HljsCodeElement} from '../frontend/src/markup.ts';
+import {
+  createMarkup,
+  type DiagramCodeElement,
+  type DiagramPreElement,
+  type HljsCodeElement,
+} from '../frontend/src/markup.ts';
 
 const {render, highlight, blocks} = createMarkup();
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+class FakePre implements DiagramPreElement {
+  tagName = 'PRE';
+  isConnected = true;
+  inserted: Array<{position: string; html: string}> = [];
+  removed = false;
+  insertAdjacentHTML(position: string, html: string) {
+    this.inserted.push({position, html});
+  }
+  remove() {
+    this.removed = true;
+  }
+}
+
+const fakeCode = (
+  source: string,
+  pre: DiagramPreElement | null,
+  className = 'language-mermaid',
+  inMarkdown = true,
+): DiagramCodeElement & {inMarkdown: boolean} => ({
+  className,
+  textContent: source,
+  parentElement: pre,
+  inMarkdown,
+});
+
+// Как браузер по селектору: нужен и предок data-md (комментарий — не вычитка), и язык mermaid
+const MATCHES = /\[data-md\][^,]*code\.language-mermaid/;
+
+const fakeRoot = (
+  codes: Array<DiagramCodeElement & {inMarkdown: boolean}>,
+  seen: string[] = [],
+): {querySelectorAll(selector: string): DiagramCodeElement[]} => ({
+  querySelectorAll: (selector: string) => {
+    seen.push(selector);
+    return codes.filter(
+      code => MATCHES.test(selector) && code.inMarkdown && code.className.split(/\s+/).includes('language-mermaid'),
+    );
+  },
+});
 
 test('блок кода несёт язык в классе, код внутри экранирован', () => {
   const html = render('```python\nprint("<b>")\n```');
@@ -108,4 +155,122 @@ test('blocks: front matter — код, а номера строк после н�
 test('blocks: сырой HTML не исполняется, пустой текст — без блоков', () => {
   assert.doesNotMatch(blocks('<script>x</script>')[0].html, /<script>/);
   assert.deepEqual(blocks(''), []);
+});
+
+test('diagrams: успешный рендер заменяет <pre> на SVG в обёртке', async () => {
+  const {diagrams} = createMarkup();
+  const pre = new FakePre();
+  const seen: string[] = [];
+  let rendered = 0;
+  diagrams(
+    fakeRoot([fakeCode('graph TD; A-->B', pre)], seen),
+    async () => {
+      rendered += 1;
+      return '<svg id="d1" viewBox="0 0 752 1519"></svg>';
+    },
+    {theme: 'default'},
+  );
+  assert.equal(seen[0], '[data-md] code.language-mermaid');
+  await tick();
+  assert.equal(rendered, 1);
+  assert.equal(pre.inserted.length, 1);
+  assert.equal(pre.inserted[0].position, 'beforebegin');
+  // Натуральная ширина из viewBox уходит в обёртку: по ней CSS держит предел сжатия схемы
+  assert.match(
+    pre.inserted[0].html,
+    /^<div class="__ad-mermaid" data-mermaid="1" style="--ad-mermaid-w:752px"><svg id="d1" viewBox="0 0 752 1519"><\/svg><\/div>$/,
+  );
+  assert.equal(pre.removed, true);
+});
+
+test('diagrams: ошибка разбора оставляет <pre> и добавляет текст ошибки под ним', async () => {
+  const {diagrams} = createMarkup();
+  const pre = new FakePre();
+  let aligned = 0;
+  diagrams(
+    fakeRoot([fakeCode('graph TD; A-->', pre)]),
+    async () => {
+      throw new Error('Parse error on line 1');
+    },
+    {theme: 'default', onRendered: () => (aligned += 1)},
+  );
+  await tick();
+  assert.equal(pre.removed, false);
+  assert.equal(pre.inserted.length, 1);
+  assert.equal(pre.inserted[0].position, 'afterend');
+  assert.match(pre.inserted[0].html, /data-mermaid-error="1"/);
+  assert.match(pre.inserted[0].html, /Схема не отрисована: Parse error on line 1/);
+  assert.equal(aligned, 1);
+});
+
+test('diagrams: селектор берёт только mermaid внутри markdown вычитки', async () => {
+  const {diagrams} = createMarkup();
+  let rendered = 0;
+  const seen: string[] = [];
+  const inline = new FakePre();
+  inline.tagName = 'DIV';
+  diagrams(
+    fakeRoot(
+      [
+        fakeCode('const a = 1', new FakePre(), 'language-js'),
+        fakeCode('просто текст', new FakePre(), ''),
+        fakeCode('graph TD', inline),
+        fakeCode('без родителя', null),
+        // Блок mermaid в markdown комментария — не вычитка: его не выбирает [data-md]-селектор
+        fakeCode('graph TD', new FakePre(), 'language-mermaid', false),
+      ],
+      seen,
+    ),
+    async () => {
+      rendered += 1;
+      return '<svg></svg>';
+    },
+    {theme: 'default'},
+  );
+  await tick();
+  assert.equal(rendered, 0);
+  assert.match(seen[0], /\[data-md\][^,]*code\.language-mermaid/);
+});
+
+test('diagrams: кэш по теме и тексту схемы заменяет <pre> без повторного рендера', async () => {
+  const {diagrams} = createMarkup();
+  let rendered = 0;
+  const renderer = async () => {
+    rendered += 1;
+    return '<svg id="cached"></svg>';
+  };
+  const first = new FakePre();
+  diagrams(fakeRoot([fakeCode('graph TD; A-->B', first)]), renderer, {theme: 'default'});
+  await tick();
+  assert.equal(rendered, 1);
+  // Прошлая тема — другой ключ: кэш от неё не спасает
+  const other = new FakePre();
+  diagrams(fakeRoot([fakeCode('graph TD; A-->B', other)]), renderer, {theme: 'dark'});
+  await tick();
+  assert.equal(rendered, 2);
+  // Та же тема и текст — SVG из кэша встаёт синхронно, без ожидания промиса
+  const second = new FakePre();
+  diagrams(fakeRoot([fakeCode('graph TD; A-->B', second)]), renderer, {theme: 'default'});
+  assert.equal(rendered, 2);
+  assert.equal(second.removed, true);
+  assert.match(second.inserted[0].html, /<svg id="cached"><\/svg>/);
+});
+
+test('diagrams: недоступный CDN (рендерер вернул null) оставляет <pre> без сообщения', async () => {
+  const {diagrams} = createMarkup();
+  const pre = new FakePre();
+  diagrams(fakeRoot([fakeCode('graph TD', pre)]), async () => null, {theme: 'default'});
+  await tick();
+  assert.equal(pre.removed, false);
+  assert.equal(pre.inserted.length, 0);
+});
+
+test('diagrams: результат устаревшей перерисовки в отвязанный блок не пишется', async () => {
+  const {diagrams} = createMarkup();
+  const pre = new FakePre();
+  pre.isConnected = false;
+  diagrams(fakeRoot([fakeCode('graph TD', pre)]), async () => '<svg></svg>', {theme: 'default'});
+  await tick();
+  assert.equal(pre.inserted.length, 0);
+  assert.equal(pre.removed, false);
 });

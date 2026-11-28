@@ -32,6 +32,7 @@ const map = {
     'preact/hooks': moduleUrl('preact', 'hooks'),
     'preact/jsx-runtime': moduleUrl('preact', 'jsx-runtime'),
     'markdown-it': moduleUrl('markdown-it'),
+    mermaid: moduleUrl('mermaid'),
     '@floating-ui/dom': moduleUrl('@floating-ui/dom'),
     'diff2html/lib-esm/types.js': moduleUrl('diff2html', 'lib-esm/types.js'),
     'diff2html/lib-esm/ui/js/diff2html-ui-base.js': moduleUrl('diff2html', 'lib-esm/ui/js/diff2html-ui-base.js'),

@@ -4,6 +4,7 @@
     "preact/hooks": "https://cdn.jsdelivr.net/npm/preact@11.2.0/hooks/+esm",
     "preact/jsx-runtime": "https://cdn.jsdelivr.net/npm/preact@11.2.0/jsx-runtime/+esm",
     "markdown-it": "https://cdn.jsdelivr.net/npm/markdown-it@15.0.3/+esm",
+    "mermaid": "https://cdn.jsdelivr.net/npm/mermaid@11.17.2/+esm",
     "@floating-ui/dom": "https://cdn.jsdelivr.net/npm/@floating-ui/dom@1.8.0/+esm",
     "diff2html/lib-esm/types.js": "https://cdn.jsdelivr.net/npm/diff2html@3.4.56/lib-esm/types.js/+esm",
     "diff2html/lib-esm/ui/js/diff2html-ui-base.js": "https://cdn.jsdelivr.net/npm/diff2html@3.4.56/lib-esm/ui/js/diff2html-ui-base.js/+esm",

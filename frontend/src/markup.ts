@@ -52,9 +52,40 @@ export interface MarkupBlock {
   html: string;
 }
 
+export const MD_DIAGRAM_CODE = '[data-md] code.language-mermaid';
+
+export interface DiagramPreElement {
+  tagName: string;
+  isConnected: boolean;
+  insertAdjacentHTML(position: string, html: string): void;
+  remove(): void;
+}
+
+export interface DiagramCodeElement {
+  className: string;
+  textContent: string | null;
+  parentElement: DiagramPreElement | null;
+}
+
+export interface DiagramRoot {
+  querySelectorAll(selector: string): Iterable<DiagramCodeElement>;
+}
+
+// Схемы mermaid рисует в двух темах: тема запекается в цвета SVG, поэтому она часть ключа кэша
+export type DiagramTheme = 'dark' | 'default';
+
+// SVG схемы; null — рендерер недоступен (нет CDN), и блок молча остаётся кодом
+export type DiagramRenderer = (source: string, theme: DiagramTheme) => Promise<string | null>;
+
+export interface DiagramOptions {
+  theme: DiagramTheme;
+  onRendered?: () => void;
+}
+
 export interface MarkupApi {
   render(text: unknown): string;
   highlight(root: HljsRoot, hljs: HljsLike): void;
+  diagrams(root: DiagramRoot, render: DiagramRenderer, opts: DiagramOptions): void;
   blocks(text: unknown): MarkupBlock[];
 }
 
@@ -105,6 +136,59 @@ export function createMarkup(factory: MarkdownItFactory = markdownit as unknown 
     }
   }
 
+  // Схемы mermaid: только блоки markdown под root ([data-md]), чужие языки и обычный код не трогаются.
+  // SVG кэшируется по теме и тексту схемы: живой режим перерисовывает файл на каждом обновлении рабочего
+  // дерева, и без кэша схемы мигали бы. Рендерер приходит параметром, как hljs в highlight, и грузит
+  // библиотеку сам — страница без схем её не тянет. Пока схемы нет в кэше, <pre> остаётся на месте, и после
+  // отрисовки заменяется только он же живой: устаревшая перерисовка в отвязанный блок не пишет
+  const diagramCache = new Map<string, string>();
+  // Mermaid отдаёт width="100%": схема сжимается до колонки, но ниже 3/4 натуральной ширины подписи уже не
+  // читаются. Натуральная ширина из viewBox задаёт этот предел (--ad-mermaid-w), дальше схему прокручивает обёртка
+  const diagramHtml = (svg: string): string => {
+    const natural = Number.parseFloat(/viewBox="([^"]+)"/.exec(svg)?.[1].trim().split(/\s+/)[2] ?? '');
+    const width = Number.isFinite(natural) ? ` style="--ad-mermaid-w:${natural}px"` : '';
+    return `<div class="__ad-mermaid" data-mermaid="1"${width}>${svg}</div>`;
+  };
+  const diagramError = (text: string): string =>
+    `<div class="__ad-mermaid-error" data-mermaid-error="1">${esc(`Схема не отрисована: ${text}`)}</div>`;
+  // Вставка рядом с живым <pre>; отвязанный блок — устаревшая перерисовка, в неё не пишем
+  const place = (pre: DiagramPreElement, position: string, html: string, drop: boolean): boolean => {
+    if (!pre.isConnected) return false;
+    pre.insertAdjacentHTML(position, html);
+    if (drop) pre.remove();
+    return true;
+  };
+
+  function diagrams(root: DiagramRoot, renderDiagram: DiagramRenderer, opts: DiagramOptions): void {
+    for (const code of root.querySelectorAll(MD_DIAGRAM_CODE)) {
+      const pre = code.parentElement;
+      if (pre?.tagName !== 'PRE') continue;
+      const source = code.textContent ?? '';
+      const key = `${opts.theme}\n${source}`;
+      const cached = diagramCache.get(key);
+      if (cached !== undefined) {
+        place(pre, 'beforebegin', diagramHtml(cached), true);
+        continue;
+      }
+      renderDiagram(source, opts.theme).then(
+        svg => {
+          if (svg === null || !place(pre, 'beforebegin', diagramHtml(svg), true)) return;
+          diagramCache.set(key, svg);
+          // Живой режим добавляет ключ на каждую правку схемы: старые SVG вытесняются, кэш не растёт бесконечно
+          if (diagramCache.size > 64) {
+            const oldest = diagramCache.keys().next().value;
+            if (oldest !== undefined) diagramCache.delete(oldest);
+          }
+          opts.onRendered?.();
+        },
+        (err: unknown) => {
+          if (!place(pre, 'afterend', diagramError(err instanceof Error ? err.message : String(err)), false)) return;
+          opts.onRendered?.();
+        },
+      );
+    }
+  }
+
   // Блоки верхнего уровня документа для вычитки: у каждого номера первой и последней строки исходника (с 1) из
   // token.map и своя разметка. Блок рендерится отдельно, а не весь документ разом: страница ставит его напротив
   // первой строки блока. Front matter (--- в начале файла) — не markdown: он показывается как код
@@ -150,5 +234,5 @@ export function createMarkup(factory: MarkdownItFactory = markdownit as unknown 
     return result;
   }
 
-  return {render, highlight, blocks};
+  return {render, highlight, diagrams, blocks};
 }

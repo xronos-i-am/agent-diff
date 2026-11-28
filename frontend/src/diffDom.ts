@@ -15,6 +15,7 @@ import {isDoc, movedTitle, pairSide} from './format.ts';
 import {expand, expandable, gap, lineTargets, parsePatch} from './hunks.ts';
 import {esc, type HljsLike} from './markup.ts';
 import {markup} from './markupInstance.ts';
+import {diagramTheme, renderDiagram} from './mermaid.ts';
 import type {Thread, ThreadItem} from './talk.ts';
 import type {AnalysisFile, MovePair, PageData, Side} from './types.ts';
 
@@ -333,7 +334,7 @@ function tagDiffStructure(el: Element) {
 }
 
 // Каждый блок markdown встаёт в левую колонку напротив первой строки своего исходника
-function renderDoc(f: AnalysisFile, el: HTMLElement) {
+function renderDoc(f: AnalysisFile, el: HTMLElement, onRendered: () => void) {
   const sides = el.querySelectorAll('[data-diff-pane]');
   if (sides.length < 2) return;
   const L = [...sides[0].querySelectorAll('[data-diff-row]')];
@@ -356,6 +357,8 @@ function renderDoc(f: AnalysisFile, el: HTMLElement) {
     }
   }
   markup.highlight(sides[0], hljs);
+  // Схемы рисуются уже после подсветки: language-mermaid не известен hljs, и блок остаётся кодом до замены
+  markup.diagrams(sides[0], renderDiagram, {theme: diagramTheme(), onRendered});
 }
 
 function decorateMovesAndFresh(
@@ -510,7 +513,7 @@ export function drawDiff(
   ui.draw();
   ui.highlightCode();
   tagDiffStructure(staging);
-  if (isDoc(file, data)) renderDoc(file, staging);
+  if (isDoc(file, data)) renderDoc(file, staging, () => alignRows(el));
   decorateMovesAndFresh(file, data.pairs, staging, onJump);
   expandControls(file, staging, onBeforeExpand, onRedraw);
   const lost = syncThreadsInDiff(staging, threads, view, actions, false);

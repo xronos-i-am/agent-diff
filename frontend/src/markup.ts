@@ -142,8 +142,8 @@ export function createMarkup(factory: MarkdownItFactory = markdownit as unknown 
   // библиотеку сам — страница без схем её не тянет. Пока схемы нет в кэше, <pre> остаётся на месте, и после
   // отрисовки заменяется только он же живой: устаревшая перерисовка в отвязанный блок не пишет
   const diagramCache = new Map<string, string>();
-  // Mermaid отдаёт width="100%": схема сжимается до колонки, но ниже 3/4 натуральной ширины подписи уже не
-  // читаются. Натуральная ширина из viewBox задаёт этот предел (--ad-mermaid-w), дальше схему прокручивает обёртка
+  // Натуральная ширина из viewBox дублируется в --ad-mermaid-w: по ней превью держит схему в натуральную
+  // ширину, а большая схема вписывается в колонку
   const diagramHtml = (svg: string): string => {
     const natural = Number.parseFloat(/viewBox="([^"]+)"/.exec(svg)?.[1].trim().split(/\s+/)[2] ?? '');
     const width = Number.isFinite(natural) ? ` style="--ad-mermaid-w:${natural}px"` : '';

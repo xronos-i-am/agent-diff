@@ -12,6 +12,7 @@ import {
 } from '../diffDom.ts';
 import type {Thread} from '../talk.ts';
 import type {AnalysisFile, PageData, Side} from '../types.ts';
+import {type DiagramSource, DiagramWindow} from './DiagramWindow.tsx';
 import {type ThreadActions, ThreadBox} from './ThreadView.tsx';
 
 const LAZY_MARGIN = '1500px 0px';
@@ -53,6 +54,14 @@ export interface DiffIslandProps {
 
 const freshSignature = (fresh?: number[]): string => (fresh || []).join(',');
 
+// Копия отрисованной схемы с её натуральным размером: окно вписывает SVG, не вызывая mermaid заново
+function diagramSource(svg: SVGSVGElement): DiagramSource | null {
+  const box = svg.viewBox?.baseVal;
+  const rect = svg.getBoundingClientRect();
+  const size = {w: box?.width || rect.width, h: box?.height || rect.height};
+  return size.w > 0 && size.h > 0 ? {svg: svg.outerHTML, size} : null;
+}
+
 function clearFindCopy(detailsEl: HTMLElement) {
   detailsEl.querySelector('[data-find-copy]')?.remove();
   delete detailsEl.dataset.copy;
@@ -83,6 +92,7 @@ export function DiffIsland({
   const renderedPatchRef = useRef<string | null>(null);
   const renderedFreshRef = useRef<string>('');
   const [lostThreads, setLostThreads] = useState<LostThread[]>([]);
+  const [diagram, setDiagram] = useState<DiagramSource | null>(null);
 
   const patch = file.patch || '';
   const freshKey = freshSignature(file.fresh);
@@ -214,7 +224,23 @@ export function DiffIsland({
           ))}
         </div>
       )}
-      <div class="__ad-diff-view" data-diff-view="1" ref={diffRef} />
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: превью схемы открывается только мышью */}
+      <div
+        class="__ad-diff-view"
+        data-diff-view="1"
+        ref={diffRef}
+        onClick={e => {
+          const host = (e.target as Element | null)?.closest?.('[data-mermaid]');
+          const svg = host?.querySelector('svg');
+          if (!(svg instanceof SVGSVGElement)) return;
+          // Кликабельно само превью схемы, а не пустая полоса обёртки во всю ширину колонки
+          const rect = svg.getBoundingClientRect();
+          if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom)
+            return;
+          setDiagram(diagramSource(svg));
+        }}
+      />
+      <DiagramWindow diagram={diagram} onClose={() => setDiagram(null)} />
     </>
   );
 }

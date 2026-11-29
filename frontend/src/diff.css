@@ -317,16 +317,50 @@ td.__ad-expand button:hover {
   padding: 0;
   background: none;
 }
-/* Схема mermaid на вычитке: width="100%" от mermaid сжимает её до колонки, но не ниже 3/4 натуральной
-   ширины — дальше подписи мельчают, и схему прокручивает обёртка. Натуральная ширина — из viewBox (--ad-mermaid-w) */
+/* Превью схемы mermaid на вычитке: вписывается в колонку и рамку по высоте, а клик открывает окно.
+   Натуральную ширину держит --ad-mermaid-w из viewBox: маленькая схема не растягивается на всю колонку */
 .__ad-md [data-mermaid] {
-  overflow-x: auto;
+  position: relative;
   margin: 6px 0;
+  user-select: none;
 }
 .__ad-md [data-mermaid] > svg {
   display: block;
+  width: min(100%, var(--ad-mermaid-w, 100%));
   height: auto;
-  min-width: calc(var(--ad-mermaid-w, 0px) * 0.75);
+  max-height: 420px;
+  cursor: zoom-in;
+}
+/* Значок «развернуть» виден при наведении и не перехватывает клик по схеме */
+.__ad-md [data-mermaid]::after {
+  content: "⤢";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  font-size: 16px;
+  line-height: 1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+  color: var(--color-base-content);
+  background: color-mix(in oklab, var(--color-base-100) 85%, transparent);
+  border: 1px solid color-mix(in oklab, var(--color-base-content) 20%, transparent);
+  border-radius: 6px;
+}
+.__ad-md [data-mermaid]:hover::after {
+  opacity: 1;
+}
+/* Окно схемы: копия SVG заполняет свой натуральный прямоугольник, а масштаб и сдвиг задаёт transform */
+.__ad-diagram-canvas > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none !important;
 }
 /* Схема с ошибкой остаётся кодом, а под ним — короткий текст разбора */
 .__ad-md [data-mermaid-error] {

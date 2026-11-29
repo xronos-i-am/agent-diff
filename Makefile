@@ -53,7 +53,7 @@ test:
 		}; \
 	done
 	uv run --only-group dev python -B -m unittest discover -q -s tests
-	node --test --test-reporter=dot tests/hunks.test.ts tests/markup.test.ts tests/talk.test.ts tests/session.test.ts tests/toc.test.ts tests/format.test.ts
+	node --test --test-reporter=dot tests/diagramZoom.test.ts tests/hunks.test.ts tests/markup.test.ts tests/talk.test.ts tests/session.test.ts tests/toc.test.ts tests/format.test.ts
 
 # Те же проверки, что pre-commit в lefthook.yml, по всему репозиторию; правила — в pyproject.toml и biome.jsonc.
 # Исправить найденное: ruff check --fix . && ruff format . && biome check --write .

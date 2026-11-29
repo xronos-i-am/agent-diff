@@ -223,7 +223,7 @@ td.__ad-expand button:hover {
   line-height: 1.6;
 }
 .__ad-diff-view .__ad-doc-cell .__ad-md :is(h1, h2, h3, h4, h5, h6) {
-  margin: 0.7em 0 0.35em;
+  margin: 0;
 }
 .__ad-diff-view .__ad-doc-cell .__ad-md h1 {
   font-size: 1.7em;

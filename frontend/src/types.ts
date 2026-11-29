@@ -7,6 +7,9 @@ export type DiscussionStatus = 'open' | 'resolved';
 // Вид обращения человека в треде: пока только фидбек владельцу скилла
 export type DiscussionKind = 'feedback';
 
+// Действие кнопки: publish — итог треда в PR/MR, create_issue — issue из черновика, write_draft — черновик на просмотр
+export type DiscussionAction = 'publish' | 'create_issue' | 'write_draft';
+
 export type ReplyState = 'sending' | 'late' | 'ok' | 'fail';
 
 // Вложение сообщения: url — data URI у вставленной картинки до отправки и относительный images/<имя> у сохранённой

@@ -53,7 +53,7 @@ _MESSAGE_FIELDS = (
     "thread",
     "snapshot",
     "client_id",
-    "direct",
+    "action",
     "images",
     "external_id",
 )
@@ -598,10 +598,6 @@ class Journal:
             origin = "human_reply" if thread is not None else "human_question"
             data = {**message, "images": images} if images else {k: v for k, v in message.items() if k != "images"}
             fields = {k: data.get(k) for k in _MESSAGE_FIELDS if data.get(k) is not None}
-            # Флаг «сразу в issue» — только true: другого значения провод не несёт, а любое другое
-            # включило бы у агента заголовок отправки без черновика
-            if fields.get("direct") is not True:
-                fields.pop("direct", None)
             # Ответ в треде своего фрагмента не имеет: он берёт якорь и выделение корневого сообщения
             if thread is not None:
                 for key in ("start_col", "end_col", "fragment"):

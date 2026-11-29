@@ -11,14 +11,14 @@ import {
   type Thread,
 } from './talk.ts';
 import {filePath} from './toc.ts';
-import type {DiscussionKind, DiscussionStatus, MessageImage, PageData} from './types.ts';
+import type {DiscussionAction, DiscussionKind, DiscussionStatus, MessageImage, PageData} from './types.ts';
 
 const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
 const SERVER_OFF = 'Сервер страницы не отвечает: комментарии не дойдут';
-// Текст сообщения, которое кнопка «В PR/MR» постит в тред; тот же текст агент опознаёт по SKILL.md
-const TO_REVIEW_TEXT = 'Отправь итог этого треда комментарием в PR/MR.';
-// Текст сообщения, которое кнопка «Создать issue» в треде просит агента выпустить черновик фидбека; тот же текст в SKILL.md
-const TO_ISSUE_TEXT = 'Создай issue из этого черновика фидбека.';
+// Текст сообщения кнопки «В PR/MR»: действие несёт поле action, а текст остаётся сообщением для человека
+const TO_REVIEW_TEXT = 'Отправить итог треда в PR/MR.';
+// Текст сообщения кнопки «Создать issue» в треде фидбека: действие тоже в action
+const TO_ISSUE_TEXT = 'Создать issue из черновика.';
 
 // Живой режим: пока агент не слушает или есть недоставленное — чаще, иначе раз в минуту
 const HEARTBEAT_FAST_MS = 5000;
@@ -60,7 +60,7 @@ export interface SessionApi {
   scheduleHeartbeat(delayMs?: number): void;
   sendMessage(picked: MessageDraft, text: string, images: MessageImage[]): Promise<void>;
   // Корень нового треда фидбека — по нему страница открывает «Общие»; null — отправка не прошла
-  sendFeedback(text: string, images: MessageImage[], direct?: boolean): Promise<number | null>;
+  sendFeedback(text: string, images: MessageImage[], action?: DiscussionAction): Promise<number | null>;
   editMessage(message: number, text: string): Promise<void>;
   cancelMessage(message: number): Promise<void>;
   setStatus(key: number, status: DiscussionStatus): Promise<void>;
@@ -178,13 +178,13 @@ export function createSession(opts: SessionOptions): SessionApi {
     text: string,
     kind?: DiscussionKind,
     images: MessageImage[] = [],
-    direct?: boolean,
+    action?: DiscussionAction,
   ): Promise<{rootKey: number; res: SentResult}> {
     const {key, rootKey, payload} = talk.send({
       ...picked,
       text,
       ...(kind ? {kind} : {}),
-      ...(direct ? {direct: true as const} : {}),
+      ...(action ? {action} : {}),
       ...(images.length ? {images} : {}),
     });
     notify();
@@ -203,18 +203,23 @@ export function createSession(opts: SessionOptions): SessionApi {
 
   async function sendMessage(picked: MessageDraft, text: string, images: MessageImage[]) {
     if ((!text && !images.length) || agentOff) return;
+    await sendChecked(picked, text, images);
+  }
+
+  // Отправка с тостом о сбое: общая у сообщения страницы и у фиксированной просьбы в тред
+  async function sendChecked(picked: MessageDraft, text: string, images: MessageImage[], action?: DiscussionAction) {
     try {
-      await postMessage(picked, text, undefined, images);
+      await postMessage(picked, text, undefined, images, action);
     } catch (err) {
       onToast(`Комментарий не отправлен: ${(err as Error).message}`);
     }
   }
 
   // Черновик фидбека уходит и без слушающего агента: сообщение ждёт в очереди, а человек получает ссылку на форму
-  async function sendFeedback(text: string, images: MessageImage[], direct?: boolean): Promise<number | null> {
+  async function sendFeedback(text: string, images: MessageImage[], action?: DiscussionAction): Promise<number | null> {
     const picked = talk.select({path: null});
     try {
-      const {rootKey, res} = await postMessage(picked, text, 'feedback', images, direct);
+      const {rootKey, res} = await postMessage(picked, text, 'feedback', images, action);
       if (!res.delivered) onToast(`Агент не слушает — ${data.feedback ?? AGENT_OFF}`);
       return rootKey;
     } catch (err) {
@@ -255,8 +260,8 @@ export function createSession(opts: SessionOptions): SessionApi {
     }
   }
 
-  // Фиксированная просьба в тред: текст распознаёт агент, а подходит ли тред — его проверка
-  async function sendFixed(key: number, text: string, fits: (t: Thread) => boolean) {
+  // Фиксированная просьба в тред: что просят, называет action, а подходит ли тред — проверка страницы
+  async function sendFixed(key: number, text: string, action: DiscussionAction, fits: (t: Thread) => boolean) {
     if (agentOff) {
       onToast(agentOff);
       return;
@@ -264,13 +269,13 @@ export function createSession(opts: SessionOptions): SessionApi {
     const t = talk.thread(key);
     if (!t || !fits(t)) return;
     const picked = talk.replySelection(key);
-    if (picked) await sendMessage(picked, text, []);
+    if (picked) await sendChecked(picked, text, [], action);
   }
 
-  // Кнопка «В PR/MR»: ответ агента придёт в тот же тред, по фиксированному тексту он опознаёт публикацию итога
-  const toReview = (key: number) => sendFixed(key, TO_REVIEW_TEXT, t => t.canToReview);
-  // Кнопка «Создать issue»: черновик — последнее сообщение агента, а выпускает его агент по фиксированному тексту
-  const toIssue = (key: number) => sendFixed(key, TO_ISSUE_TEXT, t => t.canToIssue);
+  // Кнопка «В PR/MR»: ответ агента придёт в тот же тред, а action просит опубликовать итог переписки
+  const toReview = (key: number) => sendFixed(key, TO_REVIEW_TEXT, 'publish', t => t.canToReview);
+  // Кнопка «Создать issue»: черновик — последнее сообщение агента, а action выпускает его в issue
+  const toIssue = (key: number) => sendFixed(key, TO_ISSUE_TEXT, 'create_issue', t => t.canToIssue);
 
   async function reanalyze() {
     if (agentOff) return;

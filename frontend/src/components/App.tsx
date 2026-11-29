@@ -30,7 +30,7 @@ import {markup} from '../markupInstance.ts';
 import {createSession, type SessionApi} from '../session.ts';
 import type {Thread, UnreadMessage} from '../talk.ts';
 import * as fileToc from '../toc.ts';
-import type {CategoryKey, MessageImage, PageData, Side} from '../types.ts';
+import type {CategoryKey, DiscussionAction, MessageImage, PageData, Side} from '../types.ts';
 import {
   AskPopover,
   type AskPopoverHandle,
@@ -739,7 +739,7 @@ export function App({initialData, categories}: AppProps) {
   }, []);
 
   const handleSend = useCallback(
-    async (text: string, opts?: {direct?: boolean; images?: MessageImage[]}) => {
+    async (text: string, opts?: {action?: DiscussionAction; images?: MessageImage[]}) => {
       const cur = askRef.current;
       const images = opts?.images ?? [];
       if (!text && !images.length) return;
@@ -754,7 +754,7 @@ export function App({initialData, categories}: AppProps) {
       // Фидбек не ждёт слушающего агента: его тред и ссылка на форму нужны человеку и без агента
       if (cur.feedback) {
         closeAsk();
-        const rootKey = await session.sendFeedback(text, images, opts?.direct);
+        const rootKey = await session.sendFeedback(text, images, opts?.action);
         if (rootKey !== null) noteGeneralThread(rootKey);
         return;
       }

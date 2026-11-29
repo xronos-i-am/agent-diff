@@ -2,6 +2,7 @@
 // Источник — список тредов страницы (D.discussions) со сквозной нумерацией #N для всех сообщений.
 import type {
   AnalysisFile,
+  DiscussionAction,
   DiscussionKind,
   DiscussionReply,
   DiscussionStatus,
@@ -74,8 +75,8 @@ export interface SendInput {
   external_id?: string;
   // Вид обращения: «feedback» — претензия или пожелание владельцу скилла, а не замечание к диффу
   kind?: DiscussionKind;
-  // Фидбек этого сообщения агент отправляет в issue сразу, не дожидаясь просмотра черновика
-  direct?: true;
+  // Что человек просит кнопкой: publish — итог треда в PR/MR, create_issue — issue, write_draft — черновик
+  action?: DiscussionAction;
   images?: MessageImage[];
   [extra: string]: unknown;
 }
@@ -86,7 +87,7 @@ export interface MessagePayload extends Selection {
   external_id?: string;
   client_id: string;
   kind?: DiscussionKind;
-  direct?: true;
+  action?: DiscussionAction;
   images?: MessageImage[];
 }
 
@@ -532,7 +533,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     };
     if (message.external_id) payload.external_id = message.external_id;
     if (message.kind) payload.kind = message.kind;
-    if (message.direct) payload.direct = true;
+    if (message.action) payload.action = message.action;
     if (message.images?.length) payload.images = message.images;
     return {key, rootKey: disc.key, client_id, payload};
   }

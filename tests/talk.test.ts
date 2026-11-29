@@ -917,7 +917,7 @@ test('фидбек без выделения встаёт в «Общие» и �
   assert.equal(sent.payload.kind, 'feedback');
   assert.equal(sent.payload.path, null);
   assert.equal(sent.payload.thread, null);
-  assert.equal(sent.payload.direct, undefined);
+  assert.equal(sent.payload.action, undefined);
   const [t] = talk.general();
   assert.equal(t.kind, 'feedback');
   assert.equal(t.path, null);
@@ -1024,15 +1024,15 @@ test('обновление внешнего треда приносит новы
   assert.equal(talk.counts().total, 1);
 });
 
-test('фидбек сразу в issue несёт direct в payload, а черновик — нет', () => {
+test('фидбек сразу в issue несёт action create_issue, а черновик — write_draft', () => {
   const talk = createTalk({files: FILES});
-  const direct = talk.send({path: null, text: 'кнопка не работает', kind: 'feedback', direct: true});
-  assert.equal(direct.payload.kind, 'feedback');
-  assert.equal(direct.payload.direct, true);
+  const issue = talk.send({path: null, text: 'кнопка не работает', kind: 'feedback', action: 'create_issue'});
+  assert.equal(issue.payload.kind, 'feedback');
+  assert.equal(issue.payload.action, 'create_issue');
 
-  const draft = talk.send({path: null, text: 'ещё одно замечание', kind: 'feedback'});
+  const draft = talk.send({path: null, text: 'ещё одно замечание', kind: 'feedback', action: 'write_draft'});
   assert.equal(draft.payload.kind, 'feedback');
-  assert.equal(draft.payload.direct, undefined);
+  assert.equal(draft.payload.action, 'write_draft');
 });
 
 test('правила треда: решение, публикация в PR/MR и issue выведены из одного места', () => {

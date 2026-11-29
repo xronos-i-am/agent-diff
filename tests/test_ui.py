@@ -693,7 +693,7 @@ class PageUiTest(unittest.TestCase):
             page.fill("#ask [data-ask-input]", "кнопка не работает")
             page.click('#ask [data-a="send"]')
             self.assertEqual(posts[-1]["kind"], "feedback")
-            self.assertIs(posts[-1].get("direct"), True)
+            self.assertEqual(posts[-1].get("action"), "create_issue")
 
             branch = page.locator('#general [data-sent-file]:has-text("кнопка не работает")')
             branch.wait_for()
@@ -714,6 +714,14 @@ class PageUiTest(unittest.TestCase):
                 page.locator('#general [data-sent-file] [data-a="to-issue"]').count(),
                 0,
             )
+            # «Показать черновик» просит черновик на просмотр, а не создаёт issue
+            page.click('#barhost [data-a="feedback"]')
+            page.wait_for_selector("#ask", state="visible")
+            page.fill("#ask [data-ask-input]", "черновик на просмотр")
+            with page.expect_response("**/message"):
+                page.click('#ask [data-a="draft"]')
+            self.assertEqual(posts[-1]["kind"], "feedback")
+            self.assertEqual(posts[-1].get("action"), "write_draft")
 
             with page.expect_download() as dl_info:
                 page.evaluate("() => { delete window.showSaveFilePicker; }")

@@ -315,12 +315,34 @@ class AgentTest(unittest.TestCase):
         self.assertIn("◆ agent-diff #3 · фидбек · ответ в треде #1\n", out)
         self.assertIn("  твой последний ответ в треде:\n  🤖 ### Что получилось", out)
 
-    def test_direct_feedback_goes_straight_to_issue(self):
-        self.queue({"kind": "feedback", "text": "не работает кнопка", "direct": True})
+    def test_create_issue_feedback_goes_straight_to_issue(self):
+        self.queue({"kind": "feedback", "text": "не работает кнопка", "action": "create_issue"})
         payload = self.next_()
         self.assertIn("◆ agent-diff #1 · фидбек · сразу в issue\n", payload["display"])
-        self.assertEqual(payload["messages"][0]["direct"], True)
+        self.assertEqual(payload["messages"][0]["action"], "create_issue")
         self.assertEqual(payload["messages"][0]["kind"], "feedback")
+
+    def test_publish_and_thread_issue_actions_reach_agent(self):
+        # Публикация итога — ответ в треде комментария: действие приходит полем, заголовок остаётся обычным
+        self.queue(MESSAGE)
+        self.next_()
+        self.client.post(self.dir, "reply", {"id": 1, "text": "чтобы `x` был задан"})
+        self.queue({**MESSAGE, "text": "опубликуй", "thread": 1, "action": "publish"})
+        publish = self.next_()
+        self.assertIn("◆ agent-diff #3 · ответ в треде #1 · a.py new:3\n", publish["display"])
+        self.assertEqual(publish["messages"][0]["action"], "publish")
+
+        # «Создать issue» в треде фидбека: своего kind у ответа нет, но агент видит и вид треда, и действие
+        self.queue({"kind": "feedback", "text": "не работает кнопка"})
+        self.queue({"thread": 4, "text": "создай issue", "action": "create_issue"})
+        payload = self.next_()
+        self.assertIn("◆ agent-diff #5 · фидбек · ответ в треде #4\n", payload["display"])
+        issue = payload["messages"][1]
+        self.assertEqual((issue["kind"], issue["action"]), ("feedback", "create_issue"))
+
+        # Обычный фидбек просит черновик на просмотр
+        self.queue({"kind": "feedback", "text": "ещё одно", "action": "write_draft"})
+        self.assertEqual(self.next_()["messages"][0]["action"], "write_draft")
 
     def test_reanalysis_command_in_next(self):
         root = os.path.join(self.dir, "мой репо")

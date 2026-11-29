@@ -5,6 +5,12 @@
 REANALYZE = "reanalyze"
 FEEDBACK = "feedback"
 
+# Действия, которые человек просит кнопкой: к виду сообщения они не относятся, поэтому отдельное поле
+# publish — итог треда комментарием в PR/MR, create_issue — issue сразу, write_draft — черновик на просмотр
+PUBLISH = "publish"
+CREATE_ISSUE = "create_issue"
+WRITE_DRAFT = "write_draft"
+
 # Внешний id импортированного треда: префикс провайдера и payload за ним
 GITHUB = "gh:"
 GITLAB = "gl:"

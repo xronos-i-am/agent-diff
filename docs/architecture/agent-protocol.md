@@ -124,7 +124,7 @@ stdin читают четыре команды: `--annotate` (весь пото�
 | Поле | Смысл | Кто читает |
 | --- | --- | --- |
 | `kind` | `feedback` или `reanalyze` | агент |
-| `direct` | Фидбек выбран «сразу в issue» | агент |
+| `action` | Что просит кнопка: `publish`, `create_issue` или `write_draft` | агент |
 | `start_col`, `end_col` | Границы выделения в граничных строках | агент |
 | `fragment` | Выделенный текст | агент |
 | `thread` | Номер корня треда | агент |
@@ -202,7 +202,7 @@ stdin читают четыре команды: `--annotate` (весь пото�
   разобрать заново: cd <корень> && <инструмент> -M <N> --min-lines <N> --prepare <каталог> [--doc -- <пути> | --review | <цель>]
 ```
 
-` · сразу в issue` — только у корня фидбека с `direct`; в ответе треда флаг смысла не имеет, там уже есть черновик. Команда повторного анализа есть только у живого разбора; она повторяет исходные цель и пороги и указывает тот же каталог.
+` · сразу в issue` — только у корня фидбека с `action: "create_issue"`; в ответе треда суффикса нет: там уже есть черновик, а `action` всё равно приходит в `messages[]`. Команда повторного анализа есть только у живого разбора; она повторяет исходные цель и пороги и указывает тот же каталог.
 
 ### Хвост и состояния
 
@@ -254,7 +254,7 @@ stdin читают четыре команды: `--annotate` (весь пото�
 По правилам скилла агент берёт из ответов:
 
 - `--prepare`: `card`, `display`, `span`, `mode`, `mode_display`, `dir`, `data`, `read.path`, `read.lines`, `other`, `revision`, `rules.mode`, `rules.path`, `rules.display`, `env`, `threads`, `threads_warning`;
-- `--next` и `--reply`: `state`, `messages`, `display`, `next_cmd`; внутри сообщения — `id`, `path`, `side`, `start`, `end`, `code`, `comment`, `kind`, `direct`, `start_col`, `end_col`, `fragment`, `thread`, `snapshot`, `images`, `external_id`, `source`, `external_url`, `publish_cmd`, `reply_cmd`;
+- `--next` и `--reply`: `state`, `messages`, `display`, `next_cmd`; внутри сообщения — `id`, `path`, `side`, `start`, `end`, `code`, `comment`, `kind`, `action`, `start_col`, `end_col`, `fragment`, `thread`, `snapshot`, `images`, `external_id`, `source`, `external_url`, `publish_cmd`, `reply_cmd`;
 - `--serve`: `display`; URL для человека уже внутри;
 - `--open`: `display`, `next_cmd`.
 

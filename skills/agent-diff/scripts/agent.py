@@ -178,10 +178,10 @@ def message_block(path, r, journal, wait=None, threads=None):
 
     if r.get("kind") == discussions.FEEDBACK:
         # Обращение к владельцу скилла: у сообщения нет ни файла, ни строк — заголовок называет её вид.
-        # direct — человек выбрал отправку сразу в issue, черновик на просмотр не нужен; в ответе треда
-        # флаг смысла не имеет — там уже есть черновик, о котором идёт речь
-        direct = r.get("direct") and thread is None
-        out_ = [f"◆ agent-diff #{r['id']} · фидбек" + (" · сразу в issue" if direct else "")]
+        # action: "create_issue" — человек просит issue сразу, черновик на просмотр не нужен. Суффикс — только
+        # у корня: в ответе треда уже есть черновик, о котором речь, а действие всё равно приходит в messages[]
+        straight_to_issue = r.get("action") == discussions.CREATE_ISSUE and thread is None
+        out_ = [f"◆ agent-diff #{r['id']} · фидбек" + (" · сразу в issue" if straight_to_issue else "")]
     elif r.get("kind") == discussions.REANALYZE:
         # Просьба без строк и комментария: агенту хватает её названия и команды разбора
         out_ = [f"◆ agent-diff #{r['id']} · повторный анализ", "  человек просит разобрать рабочее дерево заново"]
@@ -254,8 +254,9 @@ def message(path, r, journal, wait=None, threads=None):
     )
     if kind is not None:
         item["kind"] = kind
-    if kind == discussions.FEEDBACK and r.get("direct"):
-        item["direct"] = True
+    # Действие кнопки человек просит явно, а не текстом сообщения: страница передаёт его в action
+    if r.get("action") is not None:
+        item["action"] = r["action"]
     for key in ("start_col", "end_col", "fragment", "thread", "snapshot"):
         if r.get(key) is not None:
             item[key] = r[key]

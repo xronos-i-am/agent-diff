@@ -422,25 +422,25 @@ test('setStatus меняет статус сразу и откатывает е�
   assert.ok(changes() >= 2);
 });
 
-test('фидбек уходит без слушающего агента: direct и черновик, тост ведёт на форму', async () => {
+test('фидбек уходит без слушающего агента: action и черновик, тост ведёт на форму', async () => {
   const {session, calls, toasts} = setup(page({feedback: 'https://github.com/o/r/issues/new'}), {
     message: () => ({id: 4, delivered: false}),
   });
 
-  const directRoot = await session.sendFeedback('сразу в issue', [], true);
-  const direct = calls.at(-1)?.body as {
+  const issueRoot = await session.sendFeedback('сразу в issue', [], 'create_issue');
+  const issue = calls.at(-1)?.body as {
     kind: string | undefined;
-    direct: boolean | undefined;
+    action: string | undefined;
     path: string | null;
   };
-  assert.equal(typeof directRoot, 'number');
-  assert.deepEqual([direct.kind, direct.direct, direct.path], ['feedback', true, null]);
+  assert.equal(typeof issueRoot, 'number');
+  assert.deepEqual([issue.kind, issue.action, issue.path], ['feedback', 'create_issue', null]);
 
-  const draftRoot = await session.sendFeedback('сначала черновик', []);
+  const draftRoot = await session.sendFeedback('сначала черновик', [], 'write_draft');
   assert.equal(typeof draftRoot, 'number');
   const draftCall = calls.at(-1);
   assert.ok(draftCall);
-  assert.equal((draftCall.body as {direct?: true}).direct, undefined);
+  assert.equal((draftCall.body as {action?: string}).action, 'write_draft');
 
   assert.deepEqual(toasts, [
     'Агент не слушает — https://github.com/o/r/issues/new',
@@ -469,7 +469,7 @@ test('toReview и toIssue: фиксированные просьбы в подх
   assert.equal(calls.filter(call => call.action === 'message').length, 0);
   assert.match(toasts[0], /не слушает/);
 
-  // Агент слушает: «Создать issue» отвечает в корень фидбека фиксированным текстом
+  // Агент слушает: «Создать issue» отвечает в корень фидбека мягкой просьбой и действием create_issue
   const listening = setup(
     page({feedback: 'https://github.com/o/r/issues/new', delivered: 2, discussions: [feedback()]}),
     {
@@ -481,8 +481,11 @@ test('toReview и toIssue: фиксированные просьбы в подх
   await flush();
   const [feedbackThread] = listening.session.talk.general();
   await listening.session.toIssue(feedbackThread.key);
-  const issue = listening.calls.at(-1)?.body as {text: string; thread: number; kind?: string};
-  assert.deepEqual([issue.text, issue.thread, issue.kind], ['Создай issue из этого черновика фидбека.', 2, undefined]);
+  const issue = listening.calls.at(-1)?.body as {text: string; thread: number; kind?: string; action?: string};
+  assert.deepEqual(
+    [issue.text, issue.thread, issue.kind, issue.action],
+    ['Создать issue из черновика.', 2, undefined, 'create_issue'],
+  );
 
   // «В PR/MR» — в тред с якорем в диффе, тоже обычным сообщением
   const review = setup(page({review: {kind: 'pr', number: 1}, discussions: [agent()]}), {
@@ -493,8 +496,8 @@ test('toReview и toIssue: фиксированные просьбы в подх
   await flush();
   const [line] = review.session.talk.fileThreads(0);
   await review.session.toReview(line.key);
-  const publish = review.calls.at(-1)?.body as {text: string; thread: number};
-  assert.deepEqual([publish.text, publish.thread], ['Отправь итог этого треда комментарием в PR/MR.', 1]);
+  const publish = review.calls.at(-1)?.body as {text: string; thread: number; action?: string};
+  assert.deepEqual([publish.text, publish.thread, publish.action], ['Отправить итог треда в PR/MR.', 1, 'publish']);
 
   // Тред без строки в диффе и без внешней ветки не публикуется
   const off = setup(

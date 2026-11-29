@@ -13,7 +13,7 @@ import {useImperativeHandle, useLayoutEffect, useRef, useState} from 'preact/hoo
 import {readAsDataUrl} from '../browser.ts';
 import {fileCardIndex, lineNum, rowCodeText} from '../diffDom.ts';
 import {fragmentOf, type SelectedSpan, type TalkApi} from '../talk.ts';
-import type {MessageImage, Side} from '../types.ts';
+import type {DiscussionAction, MessageImage, Side} from '../types.ts';
 import {ImageThumb} from './ImageThumb.tsx';
 
 export interface PickedSelection extends SelectedSpan {
@@ -279,8 +279,8 @@ export interface AskPopoverProps {
   // Режим фидбека: поле стоит у кнопки тулбара, а не у выделенных строк
   feedback?: boolean;
   onOpenFromButton: () => void;
-  // direct — отправка фидбека сразу в issue, без черновика на просмотр; images — вложения сообщения
-  onSend: (text: string, opts?: {direct?: boolean; images?: MessageImage[]}) => void;
+  // action — что сделать с фидбеком: issue сразу или черновик на просмотр; images — вложения сообщения
+  onSend: (text: string, opts?: {action?: DiscussionAction; images?: MessageImage[]}) => void;
   onCancel: () => void;
   // Почему вставка не добавила картинку — сообщением в общем тосте страницы
   onNotice?: (text: string) => void;
@@ -340,11 +340,14 @@ export function AskPopover({
     return () => clearTimeout(shiftPasteTimerRef.current);
   }, [askOpen, title, initial, reference]);
 
-  const submit = (direct = false) => {
+  // Основная кнопка фидбека сразу создаёт issue; у остальных режимов действия нет
+  const primaryAction: DiscussionAction | undefined = feedback ? 'create_issue' : undefined;
+
+  const submit = (action?: DiscussionAction) => {
     const trimmed = taRef.current?.value.trim() || '';
     const images = edit ? edit.images : pendingRef.current;
     if ((!trimmed && !images.length) || agentOff) return;
-    onSend(trimmed, {direct: direct || undefined, images});
+    onSend(trimmed, {action, images});
   };
 
   // Скриншот из буфера обмена: несколько файлов за вставку и несколько вставок подряд; в правке вложения
@@ -477,7 +480,7 @@ export function AskPopover({
         onKeyDown={e => {
           if (submitHotkey.pressed(e)) {
             e.preventDefault();
-            submit(feedback);
+            submit(primaryAction);
           } else if (e.key === 'Insert' && e.shiftKey && !edit) {
             // Обычно браузер сам превращает Shift+Insert в paste; если через мгновение его нет — читаем буфер
             pasteSeenRef.current = false;
@@ -563,7 +566,7 @@ export function AskPopover({
             data-a="send"
             aria-keyshortcuts={submitHotkey.aria}
             disabled={Boolean(agentOff)}
-            onClick={() => submit(feedback)}
+            onClick={() => submit(primaryAction)}
           >
             {feedback ? 'Создать issue' : edit ? 'Сохранить' : 'Отправить агенту'}
             <KeyHint hotkey={submitHotkey} />
@@ -574,7 +577,7 @@ export function AskPopover({
               class="btn btn-sm text-base"
               data-a="draft"
               disabled={Boolean(agentOff)}
-              onClick={() => submit()}
+              onClick={() => submit('write_draft')}
             >
               Показать черновик
             </button>

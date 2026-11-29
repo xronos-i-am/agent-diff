@@ -607,20 +607,28 @@ test('тост «Разбор обновлён» не появляется бе�
   session.dispose();
 });
 
-test('тост «Разбор обновлён» не повторяется после перезагрузки и не появляется при смене снимка', async () => {
+test('тост «Разбор обновлён» не повторяется после перезагрузки и приходит даже после смены снимка', async () => {
   // Перезагрузка: новая страница не знает о просьбе, хотя и показывает новую аннотацию
   const reloaded = setup(page({discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})]}));
   assert.deepEqual(reloaded.toasts, []);
 
-  // Смена разобранного снимка прерывает просьбу без тоста
+  // Повторный --prepare после правок меняет снимок (analyzed) до --annotate: без новой аннотации тоста нет,
+  // а с готовой аннотацией он появляется один раз
   let nextId = 5;
   const {session, toasts} = setup(page(), {message: () => ({id: nextId++, delivered: true})});
   await session.reanalyze();
-  session.applyData(
-    page({version: 'v2', analyzed: 'a2', discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})]}),
-  );
+  session.applyData(page({version: 'v2', analyzed: 'a2', discussions: []}));
   assert.equal(session.reask, null);
   assert.deepEqual(toasts, []);
+
+  session.applyData(
+    page({version: 'v3', analyzed: 'a2', discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})]}),
+  );
+  assert.deepEqual(toasts, ['Разбор обновлён']);
+  session.applyData(
+    page({version: 'v4', analyzed: 'a2', discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})]}),
+  );
+  assert.deepEqual(toasts, ['Разбор обновлён']);
 
   session.dispose();
   reloaded.session.dispose();

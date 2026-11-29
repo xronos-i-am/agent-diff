@@ -322,6 +322,8 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   let unreadIds: number[] = [];
   let nextKey = 1;
   let reaskState: ReaskState | null = null;
+  // Номер отправленной просьбы, для которой ждём новую аннотацию (переживает смену head на шаге --prepare)
+  let reaskToastId: number | null = null;
   // Повторный анализ отработал новой аннотацией: session.ts забирает отметку и показывает тост один раз
   let reaskDone = false;
 
@@ -769,10 +771,13 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     if (reaskState) {
       const requestId = reaskState.id;
       if (reaskState.analyzed !== data.analyzed) reaskState = null;
-      else if (requestId !== undefined && annotationIds(data).some(id => id > requestId)) {
-        reaskState = null;
-        reaskDone = true;
-      }
+      else if (requestId !== undefined && annotationIds(data).some(id => id > requestId)) reaskState = null;
+    }
+    // Повторный --prepare после правок меняет снимок (head) до --annotate: тост ждёт именно готовую аннотацию
+    const toastId = reaskToastId;
+    if (toastId !== null && annotationIds(data).some(id => id > toastId)) {
+      reaskToastId = null;
+      reaskDone = true;
     }
     const delivered = deliver(data.delivered || 0);
     return [...delivered.threads, ...statusChanged.filter(key => !delivered.threads.includes(key))];
@@ -838,6 +843,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     return done;
   };
   const reanalyzeStart = (analyzed: string | undefined): ReaskState => {
+    reaskToastId = null;
     reaskState = {state: 'sending', analyzed};
     return reaskState;
   };
@@ -845,11 +851,13 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     if (!reaskState) return null;
     // Сервер уже очистил журнал: неотправленные черновики страницы убираем здесь, иначе они переживут очистку
     clearDrafts();
+    reaskToastId = res.id;
     reaskState = {...reaskState, id: res.id, state: res.delivered ? 'ok' : 'late'};
     return reaskState;
   };
   const reanalyzeFail = (err: string): ReaskState | null => {
     if (!reaskState) return null;
+    reaskToastId = null;
     reaskState = {...reaskState, state: 'fail', err};
     return reaskState;
   };

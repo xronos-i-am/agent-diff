@@ -333,8 +333,14 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(calls, [])
 
         self.session.bye({"tab": "t1"})
+        # Автоматический --serve не переоткрывает закрытую страницу; явный --open открывает заново
+        self.assertEqual(self.session.open({"auto": True}), {"opened": False, "page_closed": True})
+        self.assertEqual(calls, [])
+        self.assertTrue(catalog.page_closed(self.dir))
+
         self.assertEqual(self.session.open({}), {"opened": True})
         self.assertEqual(len(calls), 1)
+        self.assertFalse(catalog.page_closed(self.dir))
 
     def test_bye_marks_page_closed_and_alive_clears_marker(self):
         self.session.alive({"tab": "t1"})

@@ -156,7 +156,7 @@ def start(path, open_browser, port, idle_minutes=30):
 
     if catalog.server_alive(path) is True and catalog.has_url(path):
         if open_browser:
-            return open_page(path)
+            return open_page(path, auto=True)
         url = catalog.read_url(path)
         return OK, {"url": url, "display": f"страница: {url}", "next_cmd": next_cmd(path)}
     r, w = os.pipe()
@@ -254,18 +254,19 @@ def server_gone(path):
     return False
 
 
-def open_page(path):
+def open_page(path, auto=False):
     """Просит запущенный --serve снова открыть окно страницы, а погасший сервер запускает заново.
 
     Возвращает (код выхода, ответ): код — как у start, ответ — данные и display для чата. Окно нового сервера
-    открывает он сам: второе окно от --open встало бы рядом."""
+    открывает он сам: второе окно от --open встало бы рядом. При auto=True (повторный --serve) уже закрытую
+    страницу сервер не переоткрывает."""
     # next_cmd — текстовый слой агента; импорт внутри функции разрывает цикл client → agent
     from agent import next_cmd
 
     wait_cmd = next_cmd(path)
     res = None
     try:
-        res = HttpClient().post(path, "open", {}, wake=False)
+        res = HttpClient().post(path, "open", {"auto": True} if auto else {}, wake=False)
     except FileNotFoundError:
         # server.url нет или сервер погас: его запускает start ниже
         res = None
@@ -283,6 +284,14 @@ def open_page(path):
                 "already": True,
                 "display": f"страница уже открыта: {url}",
                 "next_cmd": wait_cmd,
+            }
+        if res.get("page_closed"):
+            # Автоматический --serve после закрытия страницы не возвращает окно сам
+            return OK, {
+                "url": url,
+                "opened": False,
+                "page_closed": True,
+                "display": f"страница закрыта: {url}",
             }
         if res.get("error"):
             print(f"agent-diff: {res['error']}", file=sys.stderr)

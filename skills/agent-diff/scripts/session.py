@@ -210,6 +210,19 @@ class ReviewSession:
             mtime = None
         return listening(self.clock(), mtime, self.timings)
 
+    def _page_state_locked(self, now):
+        if any(now - t <= self.timings.tab_ttl for t in self.tabs.values()):
+            return PAGE_OPEN, 0.0
+        # Окно только что открыто, а alive ещё не дошёл: это загрузка страницы, а не повод открыть второе окно
+        if self.page_open and self.page_seen and not self.tabs:
+            deadline = max(self.opened_at, self.started) + self.timings.page_connect_wait
+            return (PAGE_OPEN, 0.0) if now <= deadline else (PAGE_CLOSED, deadline)
+        if self.tabs and self.page_seen:
+            return PAGE_CLOSED, max(self.page_closed_at, max(self.tabs.values()) + self.timings.tab_ttl)
+        if self.page_seen:
+            return PAGE_CLOSED, max(self.page_closed_at, self.bye_at)
+        return PAGE_NONE, 0.0
+
     def page_state(self):
         """Состояние страницы и когда она закрылась: живые вкладки, тишина дольше tab_ttl или bye.
 
@@ -218,38 +231,25 @@ class ReviewSession:
         по исчезнувшим сигналам вкладки."""
         now = self.clock()
         with self.lock:
-            tabs = dict(self.tabs)
-            page_open = self.page_open
-            page_seen = self.page_seen
-            closed_at = self.page_closed_at
-            opened_at = self.opened_at
-        if any(now - t <= self.timings.tab_ttl for t in tabs.values()):
-            return PAGE_OPEN, 0.0
-        # Окно только что открыто, а alive ещё не дошёл: это загрузка страницы, а не повод открыть второе окно
-        if page_open and page_seen and not tabs:
-            deadline = max(opened_at, self.started) + self.timings.page_connect_wait
-            return (PAGE_OPEN, 0.0) if now <= deadline else (PAGE_CLOSED, deadline)
-        if tabs and page_seen:
-            return PAGE_CLOSED, max(closed_at, max(tabs.values()) + self.timings.tab_ttl)
-        if page_seen:
-            return PAGE_CLOSED, max(closed_at, self.bye_at)
-        return PAGE_NONE, 0.0
+            return self._page_state_locked(now)
 
     def should_stop(self, window_closed=False):
         """Пора гаснуть: считает по вкладкам, окну и агенту; сторожа процесса зовут это из idle.
 
         Закрытая страница пишет маркер page.closed, даже если процесс окна не удалось отследить."""
-        state, closed_at = self.page_state()
-        if state == PAGE_CLOSED and not catalog.page_closed(self.path):
-            catalog.mark_page_closed(self.path)
+        now = self.clock()
         with self.lock:
+            state, closed_at = self._page_state_locked(now)
+            if state == PAGE_CLOSED and not catalog.page_closed(self.path):
+                catalog.mark_page_closed(self.path)
             tabs = dict(self.tabs)
-        started = max(self.started, self.opened_at)
+            started = max(self.started, self.opened_at)
+            bye_at = self.bye_at
         return should_stop(
-            self.clock(),
+            now,
             started,
             tabs,
-            self.bye_at,
+            bye_at,
             self.agent_listening(),
             self.idle_limit,
             self.timings,
@@ -257,17 +257,20 @@ class ReviewSession:
             closed_at,
         )
 
+    def _page_connected_locked(self, opened=False):
+        if opened:
+            self.opened_at = self.clock()
+            # Вкладки прежнего окна уже молчат: новое окно и его alive начинают список заново
+            self.tabs.clear()
+        self.page_seen = True
+        self.page_open = True
+        self.page_closed_at = 0.0
+        catalog.clear_page_closed(self.path)
+
     def page_connected(self, opened=False):
         """Страница подключилась: окно открыто или вкладка прислала alive; маркер закрытия снимается."""
         with self.lock:
-            if opened:
-                self.opened_at = self.clock()
-                # Вкладки прежнего окна уже молчат: новое окно и его alive начинают список заново
-                self.tabs.clear()
-            self.page_seen = True
-            self.page_open = True
-            self.page_closed_at = 0.0
-        catalog.clear_page_closed(self.path)
+            self._page_connected_locked(opened=opened)
 
     def mark_window_opened(self):
         self.page_connected(opened=True)
@@ -295,8 +298,8 @@ class ReviewSession:
     def alive(self, body):
         with self.lock:
             self.tabs[str(body.get("tab"))] = self.clock()
-        # Перезагрузка закрытой страницы — не закрытие: маркер снимается её первым alive
-        self.page_connected()
+            # Перезагрузка закрытой страницы — не закрытие: маркер снимается её первым alive под тем же замком
+            self._page_connected_locked()
         return {"listening": self.agent_listening(), "delivered": self.journal.delivered}
 
     def events(self, body):
@@ -326,9 +329,8 @@ class ReviewSession:
                 self.page_seen = True
                 self.page_open = False
                 self.page_closed_at = self.bye_at
-        # Последняя вкладка попрощалась: перезагрузка снимет маркер своим alive, а сервер погаснет через window_idle
-        if last:
-            catalog.mark_page_closed(self.path)
+                # Последняя вкладка попрощалась: перезагрузка снимет маркер своим alive, а сервер погаснет через window_idle
+                catalog.mark_page_closed(self.path)
         return {}
 
     def stop(self, body):
@@ -344,9 +346,13 @@ class ReviewSession:
     def open(self, body):
         """Просит адаптер открыть окно страницы; браузера нет — opened=False без ошибки.
 
-        Пока страница подключена, окно не открывается: повторный --serve или --open возвращает already."""
-        if self.page_state()[0] == PAGE_OPEN:
+        Пока страница подключена, окно не открывается: повторный --serve или --open возвращает already.
+        Автоматический --serve (auto=True) не переоткрывает уже закрытую страницу."""
+        state = self.page_state()[0]
+        if state == PAGE_OPEN:
             return {"opened": False, "already": True}
+        if body.get("auto") and state == PAGE_CLOSED:
+            return {"opened": False, "page_closed": True}
         if self.open_window_fn is None:
             return {"opened": False}
         ok, err = self.open_window_fn(self.url)

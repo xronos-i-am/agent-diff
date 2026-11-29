@@ -399,6 +399,11 @@ class StartTest(unittest.TestCase):
         self.assertFalse(catalog.has_url(self.dir))
         self.assertTrue(catalog.page_closed(self.dir))
 
+        # Новый запуск сервера без браузера снимает старый маркер закрытия
+        restarted = self.run_tool("--serve", self.dir, "--no-open", env=env)
+        self.assertEqual(restarted.returncode, 0, restarted.stderr)
+        self.assertFalse(catalog.page_closed(self.dir))
+
     def test_stop_clears_url_of_killed_server_and_fails_without_server(self):
         catalog.write_url(self.dir, "http://127.0.0.1:9/token/")
         r = self.run_tool("--stop", self.dir)

@@ -206,6 +206,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
     with catalog.server_lock(path):
         try:
             catalog.clear_stop(path)
+            catalog.clear_page_closed(path)
             catalog.write_url(path, url)
             serve_thread = threading.Thread(
                 target=srv.serve_forever, kwargs={"poll_interval": timings.shutdown_poll}, daemon=True

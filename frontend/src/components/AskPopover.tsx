@@ -284,6 +284,8 @@ export interface AskPopoverProps {
   onCancel: () => void;
   // Почему вставка не добавила картинку — сообщением в общем тосте страницы
   onNotice?: (text: string) => void;
+  // Клик по превью открывает лайтбокс страницы — тот же, что у вложений в треде
+  onOpenImage?: (url: string) => void;
 }
 
 export function AskPopover({
@@ -301,6 +303,7 @@ export function AskPopover({
   onSend,
   onCancel,
   onNotice,
+  onOpenImage,
 }: AskPopoverProps) {
   const btnRef = useRef<HTMLButtonElement>(null);
   const askRef = useRef<HTMLDivElement>(null);
@@ -530,7 +533,15 @@ export function AskPopover({
           <div class="flex flex-wrap gap-1.5 mt-1.5">
             {pending.map((img, i) => (
               <div key={`${img.url}-${i}`} class="relative">
-                <ImageThumb image={img} small dataAsk="pending" />
+                {/* Клик по картинке открывает лайтбокс, а удаляет вложение только соседний крестик */}
+                <button
+                  type="button"
+                  class="p-0 border-0 bg-transparent"
+                  title="Открыть изображение"
+                  onClick={() => onOpenImage?.(img.url)}
+                >
+                  <ImageThumb image={img} small zoom dataAsk="pending" />
+                </button>
                 <button
                   type="button"
                   class="btn btn-xs btn-circle btn-error absolute -top-2 -right-2"
@@ -548,14 +559,15 @@ export function AskPopover({
         {edit?.images.length ? (
           <div class="flex flex-wrap gap-1.5 mt-1.5" data-ask-images-edit="1">
             {edit.images.map((img, i) => (
-              <ImageThumb
+              <button
+                type="button"
                 key={`${img.url}-${i}`}
-                image={img}
-                small
-                dim
-                dataAsk="edit"
-                title="Вложения при правке текста не меняются"
-              />
+                class="p-0 border-0 bg-transparent"
+                title="Открыть изображение"
+                onClick={() => onOpenImage?.(img.url)}
+              >
+                <ImageThumb image={img} small zoom dataAsk="edit" />
+              </button>
             ))}
           </div>
         ) : null}

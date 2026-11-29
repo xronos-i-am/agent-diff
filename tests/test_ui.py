@@ -1016,9 +1016,40 @@ class PageUiTest(unittest.TestCase):
             self.assertIn("Вставлено не всё", page.locator("#toast").text_content())
             page.wait_for_function("() => document.querySelectorAll('#ask [data-ask-image=\"pending\"]').length === 3")
 
-            # Вложение снимается до отправки, а сообщение из одних картинок уходит
+            # В форме клик по превью открывает тот же лайтбокс, что и в треде, Esc, фон и крестик его закрывают,
+            # а форма со всеми вложениями остаётся открытой и черновик не теряется
+            lightbox = page.locator("dialog[data-image-lightbox]")
+            page.fill("#ask [data-ask-input]", "черновик")
+            pending_img = page.locator('#ask [data-ask-image="pending"]').first
+            pending_src = pending_img.get_attribute("src")
+            pending_img.click()
+            page.wait_for_function("() => document.querySelector('dialog[data-image-lightbox]').open")
+            self.assertEqual(lightbox.locator("img").get_attribute("src"), pending_src)
+            self.assertTrue(page.locator("#ask").is_visible())
+            self.assertEqual(page.locator('#ask [data-ask-image="pending"]').count(), 3)
+            page.keyboard.press("Escape")
+            page.wait_for_function("() => !document.querySelector('dialog[data-image-lightbox]').open")
+            self.assertTrue(page.locator("#ask").is_visible())
+            self.assertEqual(page.input_value("#ask [data-ask-input]"), "черновик")
+
+            pending_img.click()
+            page.wait_for_function("() => document.querySelector('dialog[data-image-lightbox]').open")
+            lightbox.click(position={"x": 5, "y": 5})
+            page.wait_for_function("() => !document.querySelector('dialog[data-image-lightbox]').open")
+            self.assertTrue(page.locator("#ask").is_visible())
+
+            pending_img.click()
+            page.wait_for_function("() => document.querySelector('dialog[data-image-lightbox]').open")
+            page.click('dialog[data-image-lightbox] [data-a="close-image"]')
+            page.wait_for_function("() => !document.querySelector('dialog[data-image-lightbox]').open")
+            self.assertTrue(page.locator("#ask").is_visible())
+            self.assertEqual(page.locator('#ask [data-ask-image="pending"]').count(), 3)
+            page.fill("#ask [data-ask-input]", "")
+
+            # Вложение снимается до отправки крестиком, а не кликом по картинке; сообщение из одних картинок уходит
             page.locator('#ask [data-a="remove-image"]').last.click()
             page.wait_for_function("() => document.querySelectorAll('#ask [data-ask-image=\"pending\"]').length === 2")
+            self.assertFalse(lightbox.evaluate("d => d.open"))
             page.click('#ask [data-a="send"]')
             sent = page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost])[data-cmt-kind="sent"]').last
             sent.wait_for()
@@ -1050,11 +1081,20 @@ class PageUiTest(unittest.TestCase):
             page.click('dialog[data-image-lightbox] [data-a="close-image"]')
             page.wait_for_function("() => !document.querySelector('dialog[data-image-lightbox]').open")
 
-            # Правка: вложения видны, но не добавляются и не удаляются, пустой текст сохраняется
+            # Правка: вложения открываются в лайтбоксе, но не добавляются и не удаляются, пустой текст сохраняется
             sent.locator('[data-a="edit-message"]').click()
             page.wait_for_selector("#ask", state="visible")
             self.assertEqual(page.locator('#ask [data-ask-image="edit"]').count(), 2)
             self.assertEqual(page.locator('#ask [data-ask-image="pending"]').count(), 0)
+            edit_img = page.locator('#ask [data-ask-image="edit"]').first
+            edit_src = edit_img.get_attribute("src")
+            edit_img.click()
+            page.wait_for_function("() => document.querySelector('dialog[data-image-lightbox]').open")
+            self.assertEqual(lightbox.locator("img").get_attribute("src"), edit_src)
+            self.assertTrue(page.locator("#ask").is_visible())
+            page.keyboard.press("Escape")
+            page.wait_for_function("() => !document.querySelector('dialog[data-image-lightbox]').open")
+            self.assertTrue(page.locator("#ask").is_visible())
             self.paste_images(page, [{**png, "name": "ignored.png"}])
             self.assertEqual(page.locator('#ask [data-ask-image="pending"]').count(), 0)
             page.click('#ask [data-a="send"]')

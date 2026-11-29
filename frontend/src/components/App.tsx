@@ -1297,6 +1297,7 @@ export function App({initialData, categories}: AppProps) {
           onSend={(text, opts) => void handleSend(text, opts)}
           onCancel={closeAsk}
           onNotice={showToast}
+          onOpenImage={showImage}
         />
       )}
       <ImageLightbox url={lightbox} onClose={() => setLightbox(null)} />

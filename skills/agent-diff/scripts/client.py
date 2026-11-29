@@ -275,6 +275,15 @@ def open_page(path):
         return ENV, None
     if res is not None:
         url = catalog.read_url(path)
+        if res.get("already"):
+            # Страница уже подключена: второе окно не открывается, а человек получает её адрес
+            return OK, {
+                "url": url,
+                "opened": False,
+                "already": True,
+                "display": f"страница уже открыта: {url}",
+                "next_cmd": wait_cmd,
+            }
         if res.get("error"):
             print(f"agent-diff: {res['error']}", file=sys.stderr)
             if res.get("log") and os.path.exists(res["log"]):

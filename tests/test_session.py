@@ -310,17 +310,56 @@ class SessionTest(unittest.TestCase):
         session = self.make_session()
         self.assertEqual(session.open({}), {"opened": False})
 
+        session = self.make_session()
         session.open_window_fn = lambda url: (True, None)
         self.assertEqual(session.open({}), {"opened": True})
 
+        session = self.make_session()
         session.open_window_fn = lambda url: (False, None)
         self.assertEqual(session.open({}), {"opened": False})
 
+        session = self.make_session()
         session.open_window_fn = lambda url: (False, "не удалось открыть окно")
         self.assertEqual(
             session.open({}),
             {"opened": False, "error": "не удалось открыть окно", "log": catalog.log_file(self.dir)},
         )
+
+    def test_open_does_not_launch_second_window_while_page_alive(self):
+        calls = []
+        self.session.open_window_fn = lambda url: (calls.append(url) is None, None)
+        self.session.alive({"tab": "t1"})
+        self.assertEqual(self.session.open({}), {"opened": False, "already": True})
+        self.assertEqual(calls, [])
+
+        self.session.bye({"tab": "t1"})
+        self.assertEqual(self.session.open({}), {"opened": True})
+        self.assertEqual(len(calls), 1)
+
+    def test_bye_marks_page_closed_and_alive_clears_marker(self):
+        self.session.alive({"tab": "t1"})
+        self.assertFalse(catalog.page_closed(self.dir))
+        self.session.bye({"tab": "t1"})
+        self.assertTrue(catalog.page_closed(self.dir))
+
+        # Перезагрузка страницы — не закрытие: её alive снимает маркер
+        self.session.alive({"tab": "t2"})
+        self.assertFalse(catalog.page_closed(self.dir))
+
+    def test_page_closed_by_silence_stops_after_window_idle(self):
+        now = [1000.0]
+        timings = Timings(tab_ttl=10, window_idle=5, no_agent_idle=300, listen_poll=0, page_close_wait=0)
+        session = self.make_session(timings=timings, clock=lambda: now[0])
+        session.alive({"tab": "t1"})
+
+        now[0] = 1005.0
+        self.assertFalse(session.should_stop())
+        self.assertFalse(catalog.page_closed(self.dir))
+
+        # Вкладка молчит дольше tab_ttl: страница закрыта, и сервер гаснет через window_idle
+        now[0] = 1016.0
+        self.assertTrue(session.should_stop())
+        self.assertTrue(catalog.page_closed(self.dir))
 
     def test_dispatch_refuses_unknown_action(self):
         with self.assertRaises(ValueError):

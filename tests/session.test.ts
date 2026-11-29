@@ -88,7 +88,7 @@ function transport(replies: Record<string, Reply> = {}) {
 function setup(
   data: PageData = page(),
   replies: Record<string, Reply> = {},
-  hooks: {isAskOpen?: () => boolean; onBeforeRebuild?: (next: PageData) => void} = {},
+  hooks: {isAskOpen?: () => boolean; onBeforeRebuild?: (next: PageData) => void; isVisible?: () => boolean} = {},
 ) {
   const {post, calls} = transport(replies);
   const toasts: string[] = [];
@@ -108,6 +108,7 @@ function setup(
     onToast: msg => {
       toasts.push(msg);
     },
+    ...(hooks.isVisible ? {isVisible: hooks.isVisible} : {}),
   });
   return {session, calls, toasts, rebuilt, changes: () => changes};
 }
@@ -556,6 +557,73 @@ test('reanalyze: просьба, отказ от второй, очистка ч
   session.dispose();
   broken.session.dispose();
   off.session.dispose();
+});
+
+test('тост «Разбор обновлён»: после новой аннотации, один раз и после возвращения скрытой вкладки', async () => {
+  let visible = true;
+  let nextId = 5;
+  const {session, toasts} = setup(
+    page(),
+    {message: () => ({id: nextId++, delivered: true})},
+    {isVisible: () => visible},
+  );
+
+  await session.reanalyze();
+  assert.equal(session.reask?.state, 'ok');
+  // Сервер очистил журнал: аннотации ещё нет, просьба висит
+  session.applyData(page({version: 'v2'}));
+  assert.equal(session.reask?.state, 'ok');
+  assert.deepEqual(toasts, []);
+
+  // Новая аннотация с номером больше просьбы: разбор обновлён
+  session.applyData(page({version: 'v3', discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})]}));
+  assert.deepEqual(toasts, ['Разбор обновлён']);
+  assert.equal(session.reask, null);
+
+  // Та же аннотация в следующих данных тост не повторяет
+  session.applyData(page({version: 'v4', discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})]}));
+  assert.deepEqual(toasts, ['Разбор обновлён']);
+
+  // Скрытая вкладка: тост ждёт возвращения и показывается один раз
+  visible = false;
+  await session.reanalyze();
+  session.applyData(page({version: 'v5'}));
+  session.applyData(page({version: 'v6', discussions: [agent({id: 12, origin: 'annotation', text: 'ещё'})]}));
+  assert.deepEqual(toasts, ['Разбор обновлён']);
+  assert.equal(session.reask, null);
+
+  visible = true;
+  session.flushPendingToast();
+  assert.deepEqual(toasts, ['Разбор обновлён', 'Разбор обновлён']);
+  session.flushPendingToast();
+  assert.deepEqual(toasts, ['Разбор обновлён', 'Разбор обновлён']);
+  session.dispose();
+});
+
+test('тост «Разбор обновлён» не появляется без просьбы о повторном анализе', () => {
+  const {session, toasts} = setup(page());
+  session.applyData(page({version: 'v2', discussions: [agent({id: 3})]}));
+  assert.deepEqual(toasts, []);
+  session.dispose();
+});
+
+test('тост «Разбор обновлён» не повторяется после перезагрузки и не появляется при смене снимка', async () => {
+  // Перезагрузка: новая страница не знает о просьбе, хотя и показывает новую аннотацию
+  const reloaded = setup(page({discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})]}));
+  assert.deepEqual(reloaded.toasts, []);
+
+  // Смена разобранного снимка прерывает просьбу без тоста
+  let nextId = 5;
+  const {session, toasts} = setup(page(), {message: () => ({id: nextId++, delivered: true})});
+  await session.reanalyze();
+  session.applyData(
+    page({version: 'v2', analyzed: 'a2', discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})]}),
+  );
+  assert.equal(session.reask, null);
+  assert.deepEqual(toasts, []);
+
+  session.dispose();
+  reloaded.session.dispose();
 });
 
 test('refreshThreads: счётчики, warning и ошибка — тостами, флаг виден во время запроса', async () => {

@@ -20,6 +20,15 @@ STATE_DONE = "done"
 STATE_SUPERSEDED = "superseded"
 STATE_WAITING = "waiting"
 
+
+def done(display, page_closed=False):
+    """Ответ разбора, который закончился: следующих сообщений не будет, окно само не возвращается."""
+    payload = {"state": STATE_DONE, "messages": [], "display": display, "next_cmd": None}
+    if page_closed:
+        payload["page_closed"] = True
+    return payload
+
+
 # Длинное сообщение целиком лежит в journal.jsonl: в выводе агенту хватает начала
 MESSAGE_CODE_LINES = 40
 # Ответ в треде напоминает агенту его последний ответ в нём: начала хватает, чтобы узнать разговор
@@ -37,7 +46,14 @@ def wait_arg(wait):
 
 
 def annotate(path, ops, client=None):
-    """Отправляет пачку операций --annotate серверу (будит его, если спит) и возвращает ответ с выданными #N."""
+    """Отправляет пачку операций --annotate серверу (будит его, если спит) и возвращает ответ с выданными #N.
+
+    Закрытая страница прекращает повторный анализ: сервер не будится и аннотация не пишется."""
+    if catalog.page_closed(path):
+        return {
+            "page_closed": True,
+            "display": "повторный анализ прекращён: страница закрыта",
+        }
     client = client if client is not None else HttpClient()
     res = client.post(path, "annotate", {"ops": ops}, wake=True)
     ids = res.get("ids") or []
@@ -54,7 +70,14 @@ def delete_message(path, message_id, client=None):
 
 
 def ask_question(path, text, file=None, side=None, line=None, client=None):
-    """Записывает вопрос агента через сервер и возвращает ответ команды --ask."""
+    """Записывает вопрос агента через сервер и возвращает ответ команды --ask.
+
+    На закрытой странице вопрос не задаётся: сервер не будится, а агент спрашивает в чате."""
+    if catalog.page_closed(path):
+        return {
+            "page_closed": True,
+            "display": f"страница закрыта: вопрос не задан — задайте его в чате: {text}",
+        }
     client = client if client is not None else HttpClient()
     res = client.post(path, "ask", {"text": text, "path": file, "side": side, "line": line}, wake=True)
     qid = res["id"]
@@ -155,9 +178,10 @@ def external_lines(path, ext_id, thread):
     return [line for line in lines if line]
 
 
-def message_block(path, r, journal, wait=None, threads=None):
+def message_block(path, r, journal, wait=None, threads=None, closed=False):
     """Блок `◆ agent-diff #N` сообщения r для агента; journal — состояние журнала, для тредов;
-    wait — --wait, с которым ждёт команда ответа; threads — внешние треды по external_id."""
+    wait — --wait, с которым ждёт команда ответа; threads — внешние треды по external_id;
+    closed — страница закрылась, и ответ на сообщение идёт только в чат."""
     # Выделенный фрагмент точнее строк: он и печатается, когда он есть
     if r.get("fragment") is not None:
         lines = r["fragment"].split("\n")
@@ -223,7 +247,10 @@ def message_block(path, r, journal, wait=None, threads=None):
             out_.append("  изображения:")
             out_ += [f"  {catalog.stored_image_file(path, img['file'])}" for img in images]
         # Номер ответа — этого блока, а не треда: ответ закрывает в unanswered только это сообщение
-        out_.append(f"  ответ — текст в stdin: {reply_cmd(path, r['id'], wait)}")
+        if closed:
+            out_.append("  страница закрыта: ответьте в чате")
+        else:
+            out_.append(f"  ответ — текст в stdin: {reply_cmd(path, r['id'], wait)}")
     return "\n".join(out_)
 
 
@@ -237,8 +264,10 @@ def reply_cmd(path, message_id, wait=None):
     return f"{TOOL} --reply {path} {message_id}{wait_arg(wait)}"
 
 
-def message(path, r, journal, wait=None, threads=None):
-    """Сообщение ответа --next: данные строки и команда, которой на него отвечают."""
+def message(path, r, journal, wait=None, threads=None, closed=False):
+    """Сообщение ответа --next: данные строки и команда, которой на него отвечают.
+
+    closed — страница закрыта: поле page_closed, а команды ответа на страницу нет."""
     item = {
         "id": r["id"],
         "path": r.get("path"),
@@ -271,8 +300,10 @@ def message(path, r, journal, wait=None, threads=None):
         if thread and thread.get("url"):
             item["external_url"] = thread["url"]
         item["publish_cmd"] = publish_cmd(path, ext_id)
-    if wants_reply(r):
+    if wants_reply(r) and not closed:
         item["reply_cmd"] = reply_cmd(path, r["id"], wait)
+    if closed:
+        item["page_closed"] = True
     return item
 
 
@@ -282,14 +313,30 @@ def _mark_delivered(path, last_id, client):
         client.post(path, "deliver", {"id": last_id}, wake=False)
 
 
+def wait_page_reload(path, timings):
+    """Даёт странице перезагрузиться: маркер закрытия, не снятый за page_close_wait, — настоящее закрытие."""
+    deadline = time.time() + timings.page_close_wait
+    while catalog.page_closed(path) and time.time() < deadline:
+        time.sleep(max(0.01, timings.listen_poll))
+
+
 def next_messages(path, wait=None, client=None, timings=None):
     """Ждёт сообщения человека, которые агент ещё не получил (id > delivered), и возвращает ответ --next."""
     client = client if client is not None else HttpClient()
     timings = timings if timings is not None else Timings()
     me = catalog.take_wait(path)
     deadline = time.time() + (NEXT_WAIT if wait is None else wait)
+    page_grace = False
     while True:
         catalog.touch_alive(path)
+        # Страница закрылась: короткая пауза на перезагрузку, иначе сообщения идут агенту с page_closed.
+        # Перезагрузка сняла маркер — пауза снова заряжена для следующего закрытия в этом же ожидании
+        if catalog.page_closed(path):
+            if not page_grace:
+                page_grace = True
+                wait_page_reload(path, timings)
+        else:
+            page_grace = False
         # Под замком: прежний вызов, ещё не заметивший нового, не напечатает то же сообщение второй раз
         with catalog.next_lock(path):
             if not catalog.owns_wait(path, me):
@@ -302,37 +349,37 @@ def next_messages(path, wait=None, client=None, timings=None):
             journal = catalog.load_journal(path)
             seen = journal.delivered
             fresh = [r for r in journal.human_messages() if r["id"] > seen]
+            closed = catalog.page_closed(path)
             if fresh:
                 # Внешние треды читаются один раз на пачку, а не на каждое сообщение
                 threads = external.index_threads(catalog.read_threads(path))
-                blocks = [message_block(path, r, journal, wait, threads) for r in fresh]
-                blocks.append(
-                    "ждать следующих: ответ на последнее сообщение ждёт сам, а без строки «ответ — текст в stdin» — "
-                    f"{next_cmd(path, wait)}"
-                )
+                blocks = [message_block(path, r, journal, wait, threads, closed) for r in fresh]
+                if closed:
+                    blocks.append("страница закрыта: ответьте в чате — окно не откроется")
+                else:
+                    blocks.append(
+                        "ждать следующих: ответ на последнее сообщение ждёт сам, а без строки «ответ — текст в stdin» — "
+                        f"{next_cmd(path, wait)}"
+                    )
                 _mark_delivered(path, fresh[-1]["id"], client)
-                return {
+                payload = {
                     "state": STATE_MESSAGES,
-                    "messages": [message(path, r, journal, wait, threads) for r in fresh],
+                    "messages": [message(path, r, journal, wait, threads, closed) for r in fresh],
                     "display": "\n".join(blocks),
-                    "next_cmd": next_cmd(path, wait),
+                    "next_cmd": None if closed else next_cmd(path, wait),
                 }
+                if closed:
+                    payload["page_closed"] = True
+                return payload
+        # Страница закрыта, а сообщений нет: разбор окончен, окно само не возвращается
+        if closed:
+            return done("разбор окончен: страница закрыта", page_closed=True)
         # Сообщения уже напечатаны: последний комментарий перед закрытием страницы не теряется
         if not client.has_server(path):
-            return {
-                "state": STATE_DONE,
-                "messages": [],
-                "display": "разбор окончен: страница закрыта",
-                "next_cmd": None,
-            }
+            return done("разбор окончен: страница закрыта")
         if time.time() >= deadline:
             if client.is_gone(path):
-                return {
-                    "state": STATE_DONE,
-                    "messages": [],
-                    "display": f"разбор окончен: {SERVER_GONE}",
-                    "next_cmd": None,
-                }
+                return done(f"разбор окончен: {SERVER_GONE}")
             return {
                 "state": STATE_EMPTY,
                 "messages": [],
@@ -343,7 +390,11 @@ def next_messages(path, wait=None, client=None, timings=None):
 
 
 def send_reply(path, message_id, text, wait=None, client=None, timings=None):
-    """Ответ агента на любое неудалённое сообщение #message_id через сервер; возвращает ответ команды --reply."""
+    """Ответ агента на любое неудалённое сообщение #message_id через сервер; возвращает ответ команды --reply.
+
+    На закрытой странице ответ не пишется на страницу: сервер не будится, а агент отвечает в чате."""
+    if catalog.page_closed(path):
+        return done("страница закрыта: ответ не записан — ответьте в чате", page_closed=True)
     client = client if client is not None else HttpClient()
     res = client.post(path, "reply", {"id": message_id, "text": text}, wake=True)
     reply_id = res["id"]

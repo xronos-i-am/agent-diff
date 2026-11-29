@@ -193,7 +193,7 @@ def serve(path, open_browser, port, idle_minutes=30, ready_fd=None):
                 shutdown("сервер остановлен: --stop")
                 return
             now = time.time()
-            if now - last_check < 5:
+            if now - last_check < min(5, timings.window_idle):
                 continue
             last_check = now
             # poll заодно забирает код выхода закрытого окна, и зомби Chrome не остаётся

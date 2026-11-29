@@ -515,6 +515,37 @@ class DefaultPrepareDir(RepoCase):
             with open(os.path.join(first, name)) as f:
                 self.assertEqual(f.read(), '{"keep": true}\n')
 
+    def test_closed_page_stops_prepare_and_annotate_for_reanalysis(self):
+        first = self.prepare("--prepare")
+        before_head = catalog.read_analysis(first)["head"]
+        self.write("a.txt", "три\n")
+        catalog.mark_page_closed(first)
+
+        prepared = subprocess.run(
+            prepare_cmd(first),
+            shell=True,
+            capture_output=True,
+            text=True,
+            env=self.env,
+            check=False,
+        )
+        self.assertEqual(prepared.returncode, 1)
+        self.assertEqual(json.loads(prepared.stdout)["display"], "повторный анализ прекращён: страница закрыта")
+        self.assertEqual(catalog.read_analysis(first)["head"], before_head)
+
+        annotated = subprocess.run(
+            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--annotate", first],
+            input=json.dumps([{"op": "summary", "text": "новая суть"}]),
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            env=self.env,
+            check=False,
+        )
+        self.assertEqual(annotated.returncode, 1)
+        self.assertEqual(json.loads(annotated.stdout)["display"], "повторный анализ прекращён: страница закрыта")
+        self.assertFalse(os.path.exists(os.path.join(first, "journal.jsonl")))
+
     def test_target_and_doc_prepare_without_dir_isolate_each_analysis(self):
         self.run_git("-C", self.repo, "commit", "-qam", "two")
         t1 = self.prepare("HEAD~..HEAD", "--prepare")

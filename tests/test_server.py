@@ -229,6 +229,17 @@ class ExchangeTest(unittest.TestCase):
         self.assertIn("чтобы `x` был задан", page_html)
         self.assertIn('"text": "зачем?"', page_html)
 
+    def test_bye_marks_page_closed_and_alive_clears_it(self):
+        self.post("alive", {"tab": "t1"})
+        self.assertFalse(catalog.page_closed(self.dir))
+
+        self.assertEqual(self.post("bye", {"tab": "t1"}), {})
+        self.assertTrue(catalog.page_closed(self.dir))
+
+        # Перезагрузка страницы — не закрытие: её alive снимает маркер
+        self.post("alive", {"tab": "t2"})
+        self.assertFalse(catalog.page_closed(self.dir))
+
     def test_next_notices_killed_server(self):
         self.server.kill()
         self.server.wait(timeout=5)
@@ -334,6 +345,59 @@ class StartTest(unittest.TestCase):
         r2 = self.run_tool("--serve", self.dir, "--no-open")
         self.assertEqual(r2.returncode, 4)
         self.assertIn("каталог разметки старой версии", r2.stderr)
+
+    def test_serve_twice_opens_browser_once(self):
+        catalog.write_analysis(self.dir, {"title": "t", "head": "h", "files": []}, "", "")
+        calls = os.path.join(self.dir, "chrome-calls")
+        env = self.make_chrome(f'echo call >> "{calls}"\nexit 0')
+
+        first = self.run_tool("--serve", self.dir, env=env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        url = json.loads(first.stdout)["url"]
+
+        # Повторный анализ приходит со страницы: сервер живёт дальше, страница подтянет новый разбор сама
+        req = urllib.request.Request(
+            url + "message",
+            json.dumps({"kind": "reanalyze", "snapshot": "h"}).encode(),
+            {"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as r:
+            self.assertTrue(json.load(r)["id"])
+
+        second = self.run_tool("--serve", self.dir, env=env)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        payload = json.loads(second.stdout)
+        self.assertEqual(payload["url"], url)
+        self.assertIn(f"страница уже открыта: {url}", payload["display"])
+
+        # Второй запрос на открытие при подключённой странице окно не запускает
+        opened = self.run_tool("--open", self.dir, env=env)
+        self.assertEqual(opened.returncode, 0, opened.stderr)
+        self.assertIn(f"страница уже открыта: {url}", json.loads(opened.stdout)["display"])
+
+        with open(calls) as f:
+            self.assertEqual(len(f.read().splitlines()), 1)
+
+    def test_server_stops_after_page_closed(self):
+        catalog.write_analysis(self.dir, {"title": "t", "head": "h", "files": []}, "", "")
+        env = {**os.environ, "AGENT_DIFF_POLL_SCALE": "0", "AGENT_DIFF_WINDOW_IDLE": "0.5"}
+        started = self.run_tool("--serve", self.dir, "--no-open", env=env)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        url = json.loads(started.stdout)["url"]
+
+        def post(action, body):
+            req = urllib.request.Request(url + action, json.dumps(body).encode(), {"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return json.load(r)
+
+        post("alive", {"tab": "t1"})
+        post("bye", {"tab": "t1"})
+
+        deadline = time.time() + 10
+        while catalog.has_url(self.dir) and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(catalog.has_url(self.dir))
+        self.assertTrue(catalog.page_closed(self.dir))
 
     def test_stop_clears_url_of_killed_server_and_fails_without_server(self):
         catalog.write_url(self.dir, "http://127.0.0.1:9/token/")

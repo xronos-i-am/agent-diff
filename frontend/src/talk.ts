@@ -216,6 +216,8 @@ export interface TalkApi {
   replySelection(key: number): ReplySelection | null;
   // Текущая просьба о повторном анализе, null — её нет или она уже отработала
   reask(): ReaskState | null;
+  // Просьба отработала новой аннотацией: true отдаётся один раз, по нему страница показывает тост
+  takeReaskDone(): boolean;
   reanalyzeStart(analyzed: string | undefined): ReaskState;
   // Сервер принял просьбу: страница очищает неотправленные черновики, а доставка двигает late → ok
   reanalyzeSent(res: SentResult): ReaskState | null;
@@ -320,6 +322,8 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   let unreadIds: number[] = [];
   let nextKey = 1;
   let reaskState: ReaskState | null = null;
+  // Повторный анализ отработал новой аннотацией: session.ts забирает отметку и показывает тост один раз
+  let reaskDone = false;
 
   const fileOfSelection = (sel: {path: string | null; side?: Side | null}) =>
     files.findIndex(f => pathOf(f, sel.side) === sel.path);
@@ -765,7 +769,10 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     if (reaskState) {
       const requestId = reaskState.id;
       if (reaskState.analyzed !== data.analyzed) reaskState = null;
-      else if (requestId !== undefined && annotationIds(data).some(id => id > requestId)) reaskState = null;
+      else if (requestId !== undefined && annotationIds(data).some(id => id > requestId)) {
+        reaskState = null;
+        reaskDone = true;
+      }
     }
     const delivered = deliver(data.delivered || 0);
     return [...delivered.threads, ...statusChanged.filter(key => !delivered.threads.includes(key))];
@@ -825,6 +832,11 @@ export function createTalk(initial?: TalkInitial): TalkApi {
 
   // Просьба о разборе заново: свой конечный автомат отправки, отдельный от сообщений человека
   const reask = () => reaskState;
+  const takeReaskDone = () => {
+    const done = reaskDone;
+    reaskDone = false;
+    return done;
+  };
   const reanalyzeStart = (analyzed: string | undefined): ReaskState => {
     reaskState = {state: 'sending', analyzed};
     return reaskState;
@@ -940,6 +952,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     thread,
     replySelection,
     reask,
+    takeReaskDone,
     reanalyzeStart,
     reanalyzeSent,
     reanalyzeFail,

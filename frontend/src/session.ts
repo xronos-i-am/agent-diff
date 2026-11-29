@@ -40,6 +40,8 @@ export interface SessionOptions {
   onBeforeRebuild: (next: PageData) => void;
   onChange: () => void;
   onToast: (msg: string) => void;
+  // Видна ли вкладка: тост о завершённом разборе ждёт возвращения скрытой вкладки
+  isVisible?: () => boolean;
 }
 
 export interface SessionApi {
@@ -57,6 +59,8 @@ export interface SessionApi {
   // Новые данные страницы: при открытом поповере они ждут flushPending
   applyData(next: PageData, opts?: {defer?: boolean}): void;
   flushPending(): void;
+  // Тост «Разбор обновлён», отложенный скрытой вкладкой: страница зовёт его при возвращении
+  flushPendingToast(): void;
   scheduleHeartbeat(delayMs?: number): void;
   sendMessage(picked: MessageDraft, text: string, images: MessageImage[]): Promise<void>;
   // Корень нового треда фидбека — по нему страница открывает «Общие»; null — отправка не прошла
@@ -72,11 +76,14 @@ export interface SessionApi {
 
 export function createSession(opts: SessionOptions): SessionApi {
   const {post, isAskOpen, onBeforeRebuild, onChange, onToast} = opts;
+  const isVisible = opts.isVisible ?? (() => true);
   const talk = createTalk(opts.initialData);
   let data = opts.initialData;
   let agentOff: string | null = null;
   let refreshingThreads = false;
   let pendingData: PageData | null = null;
+  // Тост о готовом повторном анализе, отложенный скрытой вкладкой до её возвращения
+  let pendingReaskToast = false;
   let version = opts.initialData.version;
   const tabId = Math.random().toString(36).slice(2);
   let heartbeatTimer: ReturnType<typeof setTimeout> | undefined;
@@ -106,6 +113,18 @@ export function createSession(opts: SessionOptions): SessionApi {
     });
   };
 
+  // Тост «Разбор обновлён»: сразу на видимой вкладке или при её возвращении со скрытой
+  function toastReanalysis() {
+    if (isVisible()) onToast('Разбор обновлён');
+    else pendingReaskToast = true;
+  }
+
+  function flushPendingToast() {
+    if (!pendingReaskToast || !isVisible()) return;
+    pendingReaskToast = false;
+    onToast('Разбор обновлён');
+  }
+
   function applyData(next: PageData, o: {defer?: boolean} = {}) {
     // Версия двигается по полученным данным и в отложенной ветке: иначе long-poll просит тот же version
     // и сервер снова и снова отдаёт те же данные, пока поповер открыт
@@ -120,6 +139,8 @@ export function createSession(opts: SessionOptions): SessionApi {
     mergeFiles(next);
     onBeforeRebuild(next);
     talk.place(next);
+    // Повторный анализ отработал: тост один раз, а на скрытой вкладке — после возвращения
+    if (talk.takeReaskDone()) toastReanalysis();
     data = next;
     notify();
   }
@@ -370,6 +391,7 @@ export function createSession(opts: SessionOptions): SessionApi {
     resume,
     applyData,
     flushPending,
+    flushPendingToast,
     scheduleHeartbeat,
     sendMessage,
     sendFeedback,

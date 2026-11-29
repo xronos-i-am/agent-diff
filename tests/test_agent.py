@@ -18,8 +18,10 @@ SCRIPTS = os.path.join(os.path.dirname(__file__), "..", "skills", "agent-diff", 
 sys.path.insert(0, SCRIPTS)
 # Паузы опроса сервера — ожидание без проверки: в тестах их нет
 os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
+import agent as agent_module
 import catalog
 from agent import (
+    ask_question,
     next_messages,
     send_reply,
     unanswered,
@@ -376,6 +378,64 @@ class AgentTest(unittest.TestCase):
         for num in (7, 1):
             with self.assertRaisesRegex(ValueError, f"нет сообщения #{num} или оно удалено"):
                 send_reply(self.dir, num, "ответ", client=self.client, timings=self.timings)
+
+    def test_next_after_page_closed_delivers_messages_without_reply_cmd(self):
+        self.queue(MESSAGE)
+        catalog.mark_page_closed(self.dir)
+
+        payload = self.next_(wait=1)
+        self.assertEqual(payload["state"], "messages")
+        self.assertTrue(payload["page_closed"])
+        self.assertTrue(payload["messages"][0]["page_closed"])
+        self.assertNotIn("reply_cmd", payload["messages"][0])
+        self.assertIn("страница закрыта: ответьте в чате", payload["display"])
+        self.assertIsNone(payload["next_cmd"])
+        self.assertEqual(unanswered(self.dir), [1])
+
+    def test_next_after_page_closed_without_messages_is_done(self):
+        catalog.mark_page_closed(self.dir)
+
+        payload = self.next_(wait=0.05)
+        self.assertEqual(payload["state"], "done")
+        self.assertEqual(payload["display"], "разбор окончен: страница закрыта")
+        self.assertIsNone(payload["next_cmd"])
+
+    def test_next_waits_through_reload_grace(self):
+        catalog.mark_page_closed(self.dir)
+        timings = Timings(deliver_wait=0, listen_poll=0.01, page_close_wait=0.8)
+        result = {}
+        waiter = threading.Thread(
+            target=lambda: result.setdefault(
+                "payload", next_messages(self.dir, 0.3, client=self.client, timings=timings)
+            )
+        )
+        waiter.start()
+        time.sleep(0.1)
+        # Перезагрузка страницы: маркер снят до конца паузы, и ожидание продолжается
+        catalog.clear_page_closed(self.dir)
+        waiter.join(3)
+        self.assertEqual(result["payload"]["state"], "empty")
+
+    def test_ask_and_reply_do_not_touch_closed_page(self):
+        catalog.mark_page_closed(self.dir)
+
+        asked = ask_question(self.dir, "намеренно?", client=self.client)
+        self.assertTrue(asked["page_closed"])
+        self.assertIn("задайте его в чате", asked["display"])
+
+        replied = send_reply(self.dir, 1, "ответ", client=self.client, timings=self.timings)
+        self.assertEqual(replied["state"], "done")
+        self.assertTrue(replied["page_closed"])
+        self.assertIn("ответьте в чате", replied["display"])
+        self.assertEqual(self.session.journal.active_messages(), [])
+
+    def test_annotate_stops_reanalysis_when_page_closed(self):
+        catalog.mark_page_closed(self.dir)
+
+        payload = agent_module.annotate(self.dir, [{"op": "summary", "text": "суть"}], client=self.client)
+        self.assertTrue(payload["page_closed"])
+        self.assertEqual(payload["display"], "повторный анализ прекращён: страница закрыта")
+        self.assertIsNone(self.session.journal.active_summary())
 
 
 if __name__ == "__main__":

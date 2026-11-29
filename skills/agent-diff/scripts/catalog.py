@@ -38,6 +38,8 @@ _URL = "server.url"
 _LOG = "server.log"
 _SERVER_LOCK = "server.lock"
 _SERVER_STOP = "server.stop"
+# Последняя страница закрылась: повторный анализ прекращается, а ответы и вопросы идут только в чат
+_PAGE_CLOSED = "page.closed"
 
 _MESSAGE_FIELDS = (
     "kind",
@@ -830,3 +832,18 @@ def stop_requested(path):
 
 def clear_stop(path):
     _remove(path, _SERVER_STOP)
+
+
+def mark_page_closed(path):
+    """Помечает, что последняя страница закрылась: маркер переживает и сервер, и перезагрузку каталога."""
+    _write(path, _PAGE_CLOSED, "")
+
+
+def clear_page_closed(path):
+    """Снимает маркер закрытой страницы: новый alive или явное открытие вернули страницу."""
+    _remove(path, _PAGE_CLOSED)
+
+
+def page_closed(path):
+    """Закрыта ли последняя страница разбора."""
+    return os.path.exists(_file(path, _PAGE_CLOSED))

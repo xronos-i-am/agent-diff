@@ -263,6 +263,8 @@ def main():
                 print("\n".join(e.violations), file=sys.stderr)
                 sys.exit(NOTHING)
             emit(payload)
+            if payload.get("page_closed"):
+                sys.exit(NOTHING)
             return
         if args.delete:
             mid = parse_pos_int(args.delete[1], "сообщения")
@@ -371,6 +373,11 @@ def default_prepare_dir(root, args):
 
 def analysis(args):
     """Разбор цели: карта в stdout, а с --prepare — каталог разметки."""
+    # Повторный анализ в закрытую страницу не продолжается: окно не открывается заново, аннотация не пишется
+    closed_dir = os.path.abspath(args.prepare) if args.prepare else None
+    if closed_dir and catalog.page_closed(closed_dir) and os.path.exists(catalog.analysis_file(closed_dir)):
+        emit({"page_closed": True, "display": "повторный анализ прекращён: страница закрыта"})
+        sys.exit(NOTHING)
     root = repo_root(".")
     if args.doc:
         # Пути от корня: от них же сервер страницы заново выбирает файлы, а своего текущего каталога у него нет

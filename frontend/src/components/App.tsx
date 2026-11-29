@@ -248,6 +248,7 @@ export function App({initialData, categories}: AppProps) {
         setTalkTick(n => n + 1);
       },
       onToast: showToast,
+      isVisible: () => document.visibilityState === 'visible',
     });
   }
   const session = sessionRef.current;
@@ -469,12 +470,13 @@ export function App({initialData, categories}: AppProps) {
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState !== 'visible') return;
+      session.flushPendingToast();
       announceUnread();
       readVisibleUnread();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [announceUnread, readVisibleUnread]);
+  }, [session, announceUnread, readVisibleUnread]);
 
   // Подсветка выделенных строк для активного поповера
   useEffect(() => {

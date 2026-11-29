@@ -19,6 +19,8 @@ from page import page_data
 
 # Множитель всех пауз опроса ниже: тесты ставят 0 и не ждут интервалов, у человека переменной нет, и паузы как есть
 POLL_SCALE = float(os.environ.get("AGENT_DIFF_POLL_SCALE", "1"))
+# Срок жизни сервера после закрытия страницы: тесты ставят меньше, у человека минута
+WINDOW_IDLE = float(os.environ.get("AGENT_DIFF_WINDOW_IDLE", "60"))
 
 # Все действия сервера: страница зовёт page-, CLI — остальные; dispatch по имени в правой колонке
 ACTIONS = frozenset(
@@ -42,6 +44,11 @@ ACTIONS = frozenset(
     }
 )
 
+# Состояние страницы: подключена, была и закрылась, ещё не было
+PAGE_OPEN = "open"
+PAGE_CLOSED = "closed"
+PAGE_NONE = "none"
+
 
 @dataclasses.dataclass(frozen=True)
 class Timings:
@@ -59,7 +66,11 @@ class Timings:
     no_agent_idle: float = 5 * 60
     # Окно, которое открыл сервер, закрыто: заново его открывает --open, а не ссылка из чата, так что ждать
     # полчаса незачем; минуты хватает на перезагрузку и на --open вслед за случайным закрытием
-    window_idle: float = 60
+    window_idle: float = WINDOW_IDLE
+    # Открытое сервером окно без alive считалось страницей: столько ждём загрузку, прежде чем разрешить --open
+    page_connect_wait: float = 60
+    # После закрытия страницы next ждёт столько, не вернулась ли она перезагрузкой: перезагрузка — не закрытие
+    page_close_wait: float = 3.0 if POLL_SCALE else 0.3
     # Сколько POST events ждёт изменений, прежде чем ответить пусто:
     # висящий запрос держит поток сервера, а страница переподключается сразу, так что ждать дольше незачем
     events_wait: float = 25
@@ -106,15 +117,16 @@ def listening(now, alive_mtime, timings):
     return alive_mtime is not None and now - alive_mtime <= timings.listen_ttl
 
 
-def should_stop(now, started, tabs, bye_at, agent, idle_limit, timings, window_closed=False):
+def should_stop(now, started, tabs, bye_at, agent, idle_limit, timings, window_closed=False, page_closed_at=0.0):
     """Пора гаснуть: вкладок нет дольше idle_limit, без агента — дольше no_agent_idle,
-    а когда закрыты все окна, которые открыл сервер, — дольше window_idle.
+    а когда закрыты все окна или страница, которую открыл сервер, — дольше window_idle.
 
     started — когда сервер запущен или последний раз открыл окно, tabs — когда каждая вкладка последний раз
-    слала alive, bye_at — когда последняя попрощалась."""
-    present = max([started, bye_at] + [t + timings.tab_ttl for t in tabs.values()])
+    слала alive, bye_at — когда последняя попрощалась, page_closed_at — когда страница стала закрытой."""
+    present = max([started, bye_at, page_closed_at] + [t + timings.tab_ttl for t in tabs.values()])
     limit = idle_limit if agent else min(idle_limit, timings.no_agent_idle)
-    return now - present > (min(limit, timings.window_idle) if window_closed else limit)
+    closed = window_closed or page_closed_at > 0
+    return now - present > (min(limit, timings.window_idle) if closed else limit)
 
 
 class ReviewSession:
@@ -153,6 +165,10 @@ class ReviewSession:
         self.started = self.clock()
         self.opened_at = 0.0
         self.bye_at = 0.0
+        # Страница была подключена, а потом закрылась: окно само не возвращается, сервер гаснет через window_idle
+        self.page_seen = False
+        self.page_open = False
+        self.page_closed_at = 0.0
         self.refreshed = 0.0
         self.refresh_error = None
         self.refresh_cost = 0.0
@@ -194,8 +210,38 @@ class ReviewSession:
             mtime = None
         return listening(self.clock(), mtime, self.timings)
 
+    def page_state(self):
+        """Состояние страницы и когда она закрылась: живые вкладки, тишина дольше tab_ttl или bye.
+
+        Открытое сервером окно без alive считается загружающейся страницей page_connect_wait:
+        повторное --serve за это время второго окна не откроет. Падение браузера без bye видно
+        по исчезнувшим сигналам вкладки."""
+        now = self.clock()
+        with self.lock:
+            tabs = dict(self.tabs)
+            page_open = self.page_open
+            page_seen = self.page_seen
+            closed_at = self.page_closed_at
+            opened_at = self.opened_at
+        if any(now - t <= self.timings.tab_ttl for t in tabs.values()):
+            return PAGE_OPEN, 0.0
+        # Окно только что открыто, а alive ещё не дошёл: это загрузка страницы, а не повод открыть второе окно
+        if page_open and page_seen and not tabs:
+            deadline = max(opened_at, self.started) + self.timings.page_connect_wait
+            return (PAGE_OPEN, 0.0) if now <= deadline else (PAGE_CLOSED, deadline)
+        if tabs and page_seen:
+            return PAGE_CLOSED, max(closed_at, max(tabs.values()) + self.timings.tab_ttl)
+        if page_seen:
+            return PAGE_CLOSED, max(closed_at, self.bye_at)
+        return PAGE_NONE, 0.0
+
     def should_stop(self, window_closed=False):
-        """Пора гаснуть: считает по вкладкам, окну и агенту; сторожа процесса зовут это из idle."""
+        """Пора гаснуть: считает по вкладкам, окну и агенту; сторожа процесса зовут это из idle.
+
+        Закрытая страница пишет маркер page.closed, даже если процесс окна не удалось отследить."""
+        state, closed_at = self.page_state()
+        if state == PAGE_CLOSED and not catalog.page_closed(self.path):
+            catalog.mark_page_closed(self.path)
         with self.lock:
             tabs = dict(self.tabs)
         started = max(self.started, self.opened_at)
@@ -207,12 +253,24 @@ class ReviewSession:
             self.agent_listening(),
             self.idle_limit,
             self.timings,
-            window_closed,
+            window_closed or state == PAGE_CLOSED,
+            closed_at,
         )
 
-    def mark_window_opened(self):
+    def page_connected(self, opened=False):
+        """Страница подключилась: окно открыто или вкладка прислала alive; маркер закрытия снимается."""
         with self.lock:
-            self.opened_at = self.clock()
+            if opened:
+                self.opened_at = self.clock()
+                # Вкладки прежнего окна уже молчат: новое окно и его alive начинают список заново
+                self.tabs.clear()
+            self.page_seen = True
+            self.page_open = True
+            self.page_closed_at = 0.0
+        catalog.clear_page_closed(self.path)
+
+    def mark_window_opened(self):
+        self.page_connected(opened=True)
 
     def mark_stopped(self):
         self.stopped = True
@@ -237,6 +295,8 @@ class ReviewSession:
     def alive(self, body):
         with self.lock:
             self.tabs[str(body.get("tab"))] = self.clock()
+        # Перезагрузка закрытой страницы — не закрытие: маркер снимается её первым alive
+        self.page_connected()
         return {"listening": self.agent_listening(), "delivered": self.journal.delivered}
 
     def events(self, body):
@@ -256,8 +316,19 @@ class ReviewSession:
 
     def bye(self, body):
         with self.lock:
-            self.tabs.pop(str(body.get("tab")), None)
+            tab = str(body.get("tab"))
+            known = tab in self.tabs
+            self.tabs.pop(tab, None)
             self.bye_at = self.clock()
+            # Закрытие последней вкладки: bye неизвестной вкладки — старое окно, а не новое закрытие
+            last = known and not self.tabs
+            if last:
+                self.page_seen = True
+                self.page_open = False
+                self.page_closed_at = self.bye_at
+        # Последняя вкладка попрощалась: перезагрузка снимет маркер своим alive, а сервер погаснет через window_idle
+        if last:
+            catalog.mark_page_closed(self.path)
         return {}
 
     def stop(self, body):
@@ -271,11 +342,16 @@ class ReviewSession:
             self._on_stop()
 
     def open(self, body):
-        """Просит адаптер открыть окно страницы; браузера нет — opened=False без ошибки."""
+        """Просит адаптер открыть окно страницы; браузера нет — opened=False без ошибки.
+
+        Пока страница подключена, окно не открывается: повторный --serve или --open возвращает already."""
+        if self.page_state()[0] == PAGE_OPEN:
+            return {"opened": False, "already": True}
         if self.open_window_fn is None:
             return {"opened": False}
         ok, err = self.open_window_fn(self.url)
         if ok:
+            self.mark_window_opened()
             return {"opened": True}
         if err is None:
             return {"opened": False}

@@ -2,8 +2,10 @@
 import markdownit from 'markdown-it';
 
 export interface MarkdownToken {
+  type: string;
   nesting: number;
   map: [number, number] | null;
+  attrGet(name: string): string | null;
   attrSet(name: string, value: string): void;
 }
 
@@ -53,6 +55,9 @@ export interface MarkupBlock {
 }
 
 export const MD_DIAGRAM_CODE = '[data-md] code.language-mermaid';
+
+// Открывающие токены списков: их пункты вычитка разбивает на отдельные блоки
+const LIST_OPEN: Record<string, 'ul' | 'ol'> = {bullet_list_open: 'ul', ordered_list_open: 'ol'};
 
 export interface DiagramPreElement {
   tagName: string;
@@ -111,13 +116,20 @@ export function createMarkup(factory: MarkdownItFactory = markdownit as unknown 
     };
   }
 
+  // Обёртка блока markdown: по ней страница узнаёт вычитку и комментарии
+  const mdBlock = (html: string): string => `<div class="__ad-md" data-md="1">${html}</div>`;
+
   // Ошибка рендера: текст экранируется, переводы строк сохраняются
   const plain = (text: unknown): string =>
     `<div class="__ad-md" data-md="1" style="white-space:pre-wrap">${esc(text ?? '')}</div>`;
 
+  // Диапазон токенов [from, to); без renderer.render блок остаётся пустым
+  const renderRange = (tokens: MarkdownToken[], from: number, to: number): string =>
+    md.renderer.render ? md.renderer.render(tokens.slice(from, to), md.options || {}, {}) : '';
+
   function render(text: unknown): string {
     try {
-      return `<div class="__ad-md" data-md="1">${md.render(String(text ?? ''))}</div>`;
+      return mdBlock(md.render(String(text ?? '')));
     } catch {
       return plain(text);
     }
@@ -189,6 +201,37 @@ export function createMarkup(factory: MarkdownItFactory = markdownit as unknown 
     }
   }
 
+  // Пункты верхнеуровневого списка отдельными блоками: страница ставит каждый напротив его первой строки, иначе
+  // весь список встаёт напротив первого пункта. Вложенные списки остаются внутри блока своего пункта.
+  // null — у пункта нет map (список собран не markdown-it): тогда весь список остаётся одним блоком
+  function listItemBlocks(tokens: MarkdownToken[], open: number, close: number): MarkupBlock[] | null {
+    const items: Array<{index: number; map: [number, number]}> = [];
+    let depth = tokens[open].nesting;
+    for (let j = open + 1; j < close; j++) {
+      const t = tokens[j];
+      if (depth === 1 && t.type === 'list_item_open') {
+        if (!t.map) return null;
+        items.push({index: j, map: t.map});
+      }
+      depth += t.nesting;
+    }
+    if (!items.length) return null;
+    const list = tokens[open];
+    const parsed = Number.parseInt(list.attrGet('start') ?? '1', 10);
+    const base = Number.isFinite(parsed) ? parsed : 1;
+    return items.map((item, k) => {
+      const rendered = renderRange(tokens, item.index, items[k + 1]?.index ?? close);
+      const n = base + k;
+      // Номер пункта из ol start: без него каждый блок нумеровался бы с единицы
+      const tags = LIST_OPEN[list.type] === 'ol' ? [`<ol start="${n}">`, '</ol>'] : ['<ul>', '</ul>'];
+      return {
+        start: item.map[0] + 1,
+        end: item.map[1],
+        html: mdBlock(`${tags[0]}${rendered}${tags[1]}`),
+      };
+    });
+  }
+
   // Блоки верхнего уровня документа для вычитки: у каждого номера первой и последней строки исходника (с 1) из
   // token.map и своя разметка. Блок рендерится отдельно, а не весь документ разом: страница ставит его напротив
   // первой строки блока. Front matter (--- в начале файла) — не markdown: он показывается как код
@@ -203,7 +246,7 @@ export function createMarkup(factory: MarkdownItFactory = markdownit as unknown 
         result.push({
           start: 1,
           end: skip,
-          html: `<div class="__ad-md" data-md="1"><pre><code>${esc(lines.slice(0, skip).join('\n'))}</code></pre></div>`,
+          html: mdBlock(`<pre><code>${esc(lines.slice(0, skip).join('\n'))}</code></pre>`),
         });
       }
     }
@@ -224,11 +267,17 @@ export function createMarkup(factory: MarkdownItFactory = markdownit as unknown 
       if (depth !== 0) return;
       const first = tokens[from];
       if (!first.map) return;
-      const rendered = md.renderer.render ? md.renderer.render(tokens.slice(from, i + 1), md.options || {}, {}) : '';
+      if (LIST_OPEN[first.type]) {
+        const items = listItemBlocks(tokens, from, i);
+        if (items) {
+          result.push(...items);
+          return;
+        }
+      }
       result.push({
         start: first.map[0] + 1,
         end: first.map[1],
-        html: `<div class="__ad-md" data-md="1">${rendered}</div>`,
+        html: mdBlock(renderRange(tokens, from, i + 1)),
       });
     });
     return result;

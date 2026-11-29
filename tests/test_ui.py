@@ -1310,6 +1310,58 @@ class PageUiTest(unittest.TestCase):
             page.close()
             self.assertEqual(errors, [])
 
+    def test_doc_list_items_stand_opposite_their_source_lines(self):
+        # Пункт списка — свой блок вычитки: каждый стоит напротив своей строки, а не напротив первого пункта (issue #127)
+        doc = [
+            "# Список",
+            "",
+            "Абзац перед списком.",
+            "",
+            "- Первый пункт с длинным описанием, которое переносится по ширине колонки.",
+        ]
+        for i in range(2, 11):
+            doc.append(f"- Пункт номер {i} с длинным описанием, которое переносится по ширине колонки.")
+        doc.append("")
+        self.write("docs/list.md", "\n".join(doc))
+        review = os.path.join(self.tmp, "review-list")
+        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", review, cwd=self.repo)
+
+        data = page_mod.page_data(review)
+        data["live"] = {"doc": True}
+        card_sel = '[data-file-card][data-path="docs/list.md"]'
+        page, errors = self.open_static_page(data, "list.html")
+        page.wait_for_selector(card_sel, timeout=60000)
+        if not page.evaluate("(sel) => document.querySelector(sel).hasAttribute('data-open')", card_sel):
+            page.click(f"{card_sel} > [data-file-summary]")
+        page.wait_for_selector(f"{card_sel}[data-drawn]", state="attached")
+        page.wait_for_timeout(500)
+
+        items = page.evaluate(
+            """(sel) => {
+            const card = document.querySelector(sel);
+            const panes = card.querySelectorAll('[data-diff-pane]');
+            const L = [...panes[0].querySelectorAll('[data-diff-row]')];
+            const R = [...panes[1].querySelectorAll('[data-diff-row]')];
+            return L.map((tr, k) => {
+                const li = tr.querySelector('[data-doc-cell] .__ad-md > ul > li');
+                if (!li) return null;
+                return {
+                    delta: li.getBoundingClientRect().top - R[k].getBoundingClientRect().top,
+                    text: li.textContent.slice(0, 20),
+                };
+            }).filter(Boolean);
+        }""",
+            card_sel,
+        )
+        # Все пункты стали блоками, и каждый стоит напротив своей строки исходника
+        self.assertEqual(len(items), 10)
+        self.assertTrue(items[0]["text"].startswith("Первый пункт"))
+        self.assertTrue(items[1]["text"].startswith("Пункт номер 2"))
+        for item in items:
+            self.assertLessEqual(abs(item["delta"]), 1.5, item)
+        page.close()
+        self.assertEqual(errors, [])
+
     def test_find_copy_beforematch_and_doc_selection(self):
         data = page_mod.page_data(self.review)
         data["live"] = {"doc": True}

@@ -6,6 +6,8 @@ import {
   type DiagramCodeElement,
   type DiagramPreElement,
   type HljsCodeElement,
+  type MarkdownItLike,
+  type MarkdownToken,
 } from '../frontend/src/markup.ts';
 
 const {render, highlight, blocks} = createMarkup();
@@ -126,17 +128,87 @@ test('подсвечиваются только блоки с известным
 test('blocks: блок несёт строки исходника с 1 и свою разметку', () => {
   const text = '# Заголовок\n\nабзац\nвторая строка\n\n- а\n- б\n\n```js\nx\n```\n';
   const found = blocks(text).map(b => [b.start, b.end]);
+  // Пункт списка — свой блок: иначе второй пункт встаёт напротив строки первого
   assert.deepEqual(found, [
     [1, 1],
     [3, 4],
-    [6, 8],
+    [6, 6],
+    [7, 8],
     [9, 11],
   ]);
-  const [h, p, ul, code] = blocks(text);
+  const [h, p, first, second, code] = blocks(text);
   assert.match(h.html, /<h1>Заголовок<\/h1>/);
   assert.match(p.html, /абзац<br>\nвторая строка/);
-  assert.match(ul.html, /<ul>[\s\S]*<li>б<\/li>/);
+  assert.match(first.html, /<ul><li>а<\/li>\s*<\/ul>/);
+  assert.match(second.html, /<ul><li>б<\/li>\s*<\/ul>/);
   assert.match(code.html, /language-js/);
+});
+
+test('blocks: нумерованный пункт помнит свой номер через ol start', () => {
+  const found = blocks('3. три\n4. четыре\n5. пять\n');
+  assert.deepEqual(
+    found.map(b => [b.start, b.end]),
+    [
+      [1, 1],
+      [2, 2],
+      [3, 3],
+    ],
+  );
+  assert.deepEqual(
+    found.map(b => /<ol start="(\d)">/.exec(b.html)?.[1]),
+    ['3', '4', '5'],
+  );
+  // Номер ставится и первому пункту: иначе каждый блок начинал бы нумерацию с единицы
+  const plain = blocks('1. один\n2. два\n');
+  assert.deepEqual(
+    plain.map(b => /<ol start="(\d)">/.exec(b.html)?.[1]),
+    ['1', '2'],
+  );
+});
+
+test('blocks: вложенный список остаётся внутри блока своего пункта', () => {
+  const found = blocks('- а\n  - вложенный\n- б\n');
+  assert.deepEqual(
+    found.map(b => [b.start, b.end]),
+    [
+      [1, 2],
+      [3, 3],
+    ],
+  );
+  assert.match(found[0].html, /<li>а\s*<ul>\s*<li>вложенный<\/li>\s*<\/ul>\s*<\/li>/);
+  assert.match(found[1].html, /<ul><li>б<\/li>\s*<\/ul>/);
+});
+
+test('blocks: если у пункта нет map, весь список остаётся одним блоком', () => {
+  const tok = (type: string, nesting: number, map: [number, number] | null): MarkdownToken => ({
+    type,
+    nesting,
+    map,
+    attrGet: () => null,
+    attrSet: () => {},
+  });
+  const tokens = [
+    tok('bullet_list_open', 1, [0, 2]),
+    tok('list_item_open', 1, null),
+    tok('inline', 0, null),
+    tok('list_item_close', -1, null),
+    tok('bullet_list_close', -1, null),
+  ];
+  const fake = {
+    options: {},
+    renderer: {rules: {}, render: () => 'весь список'},
+    disable() {
+      return this;
+    },
+    parse: () => tokens,
+    render: () => '',
+  } as unknown as MarkdownItLike;
+  const found = createMarkup(() => fake).blocks('- а\n- б\n');
+  assert.deepEqual(
+    found.map(b => [b.start, b.end]),
+    [[1, 2]],
+  );
+  assert.equal(found[0].html, '<div class="__ad-md" data-md="1">весь список</div>');
 });
 
 test('blocks: front matter — код, а номера строк после него остаются номерами исходника', () => {

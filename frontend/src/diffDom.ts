@@ -291,30 +291,50 @@ export function alignRows(el: Element) {
   if (prevHeight > 0) box.style.minHeight = prevMinHeight;
 }
 
-// Первый элемент в документном порядке, чей низ ниже barBottom: блоки и строки идут сверху вниз
+// Первый видимый элемент в документном порядке, чей низ ниже barBottom: блоки и строки идут сверху вниз
 function firstBelowBottom(elements: Element[], barBottom: number): Element | null {
   let lo = 0;
   let hi = elements.length - 1;
-  let found: Element | null = null;
+  let found = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
     const rect = elements[mid].getBoundingClientRect();
     if (rect.bottom > barBottom) {
-      found = elements[mid];
+      found = mid;
       hi = mid - 1;
     } else {
       lo = mid + 1;
     }
   }
-  return found && found.getBoundingClientRect().height > 0 ? found : null;
+  if (found < 0) return null;
+  for (let i = found; i < elements.length; i += 1) {
+    const rect = elements[i].getBoundingClientRect();
+    if (rect.height > 0 && rect.bottom > barBottom) return elements[i];
+  }
+  return null;
 }
 
-// Верхний видимый блок чтения открытой карточки: в вычитке markdown переливается внутри одной высокой строки-
-// документа, и строка диффа не держит позицию текста — якорь берётся из блоков внутри [data-doc-cell].
-// Без документа остаётся первая видимая строка диффа
+// Верхний видимый блок документа в вычитке: в вычитке markdown переливается внутри одной высокой строки-
+// документа, и строка диффа не держит позицию текста. Для составных блоков (списки, таблицы, цитаты)
+// спускаемся к прямым пунктам/строкам, чтобы якорь держал середину длинного блока
 export function firstVisibleReadingEl(cardEl: Element, barBottom: number): Element | null {
   const blocks = [...cardEl.querySelectorAll<HTMLElement>('[data-doc-cell] .__ad-md > *')];
-  return firstBelowBottom(blocks, barBottom) ?? firstVisibleDiffRow(cardEl, barBottom);
+  const block = firstBelowBottom(blocks, barBottom);
+  if (!block) return null;
+  const tag = block.tagName;
+  const innerSel =
+    tag === 'UL' || tag === 'OL'
+      ? ':scope > li'
+      : tag === 'TABLE'
+        ? ':scope > thead > tr, :scope > tbody > tr'
+        : tag === 'BLOCKQUOTE'
+          ? ':scope > *'
+          : null;
+  if (innerSel) {
+    const inner = firstBelowBottom([...block.querySelectorAll(innerSel)], barBottom);
+    if (inner) return inner;
+  }
+  return block;
 }
 
 // Первая видимая строка диффа ниже barBottom внутри открытой отрисованной карточки файла

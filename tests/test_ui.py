@@ -494,6 +494,12 @@ class PageUiTest(unittest.TestCase):
                 f"Текст абзаца номер {i} с довольно длинным содержимым, которое переносится по ширине колонки.",
                 "",
             ]
+        doc += ["## Длинный список", ""]
+        for i in range(1, 81):
+            doc.append(
+                f"- Пункт списка номер {i} с длинным описанием, которое переносится на несколько строк в узкой колонке."
+            )
+        doc.append("")
         with open(os.path.join(repo, "long.md"), "w") as f:
             f.write("\n".join(doc) + "\n")
         review = os.path.join(self.tmp, "review-anchor")
@@ -540,6 +546,19 @@ class PageUiTest(unittest.TestCase):
         }""",
             (0.3, 0.7),
         )
+        # Вычитка: пункт в середине длинного списка ul удерживается, а не откатывается к началу списка
+        check(
+            '[data-file-card][data-path="long.md"]',
+            """(sel) => {
+            const bar = document.getElementById('barhost').getBoundingClientRect().bottom;
+            const items = [...document.querySelectorAll(sel + ' [data-doc-cell] .__ad-md ul > li')];
+            const li = items[Math.floor(items.length / 2)];
+            li.id = 'probe';
+            li.style.scrollMarginTop = bar - 1 + 'px';
+            li.scrollIntoView({block: 'start'});
+        }""",
+            (0.3, 0.7),
+        )
         # Обычный дифф: строка исходника с длинными строками
         check(
             '[data-file-card][data-path="src/long.py"]',
@@ -553,6 +572,43 @@ class PageUiTest(unittest.TestCase):
         }""",
             (0.3, 0.7),
         )
+
+        # Упирание в дно прокрутки и обратное движение за один drag: остаток не копится и не даёт скачка
+        card_sel = '[data-file-card][data-path="src/long.py"]'
+        page, errors = self.open_static_page(data, "anchor-bottom.html")
+        page.wait_for_selector(card_sel, timeout=60000)
+        if not page.evaluate("(sel) => document.querySelector(sel).hasAttribute('data-open')", card_sel):
+            page.click(f"{card_sel} > [data-file-summary]")
+        page.wait_for_selector(f"{card_sel}[data-drawn]", state="attached")
+        page.evaluate("() => window.scrollTo(0, document.documentElement.scrollHeight)")
+        page.wait_for_timeout(100)
+        box, group = splitter_box(page, card_sel)
+        view_h = page.viewport_size["height"]
+        y = min(max(400, box["y"] + 10), min(box["y"] + box["height"] - 10, view_h - 10))
+        page.mouse.move(box["x"] + box["width"] / 2, y)
+        page.mouse.down()
+        # Расширяем правую колонку (документ укорачивается, скролл упирается в дно), затем сужаем обратно
+        page.mouse.move(group["x"] + group["width"] * 0.25, y, steps=10)
+        wait_split(page, 0.25)
+        before_back = page.evaluate(
+            """(sel) => {
+            const bar = document.getElementById('barhost').getBoundingClientRect().bottom;
+            const rows = [...document.querySelectorAll(sel + ' [data-diff-pane="new"] [data-diff-row]')];
+            const row = rows.find(r => r.getBoundingClientRect().bottom > bar);
+            row.id = 'probe-back';
+            return row.getBoundingClientRect().top;
+        }""",
+            card_sel,
+        )
+        page.mouse.move(group["x"] + group["width"] * 0.7, y, steps=10)
+        page.mouse.up()
+        wait_split(page, 0.7)
+        after_back = page.evaluate(
+            "(sel) => document.querySelector(sel + ' #probe-back').getBoundingClientRect().top", card_sel
+        )
+        self.assertLessEqual(abs(after_back - before_back), 2, f"bottom bounce: {before_back} -> {after_back}")
+        page.close()
+        self.assertEqual(errors, [])
 
     def test_preact_ui_interactions_floating_and_export(self):
         with self.serve() as url:

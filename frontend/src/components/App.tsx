@@ -69,13 +69,23 @@ function rowTargets(card: Element, barBottom: number): AnchorTarget[] {
 }
 
 // Цели для перетаскивания разделителя: в вычитке точная цель — блок документа, потому что высокая строка-
-// документ не показывает, где кончился текст; запасная — строка диффа
+// документ не показывает, где кончился текст; запасная — строка диффа. Если блок документа начинается ниже
+// видимой строки исходника (например, читатель в середине длинного блока кода справа), приоритет у строки
 function readingTargets(card: Element, barBottom: number): AnchorTarget[] {
   const block = firstVisibleReadingEl(card, barBottom);
   const row = firstVisibleDiffRow(card, barBottom);
+  const blockTop = block?.getBoundingClientRect().top;
+  const rowTop = row?.getBoundingClientRect().top;
   const targets: AnchorTarget[] = [];
-  if (block) targets.push({el: block, top: block.getBoundingClientRect().top});
-  if (row && row !== block) targets.push({el: row, top: row.getBoundingClientRect().top});
+  const rowCloser =
+    block && row && blockTop !== undefined && rowTop !== undefined && blockTop > barBottom && rowTop < blockTop;
+  if (rowCloser) {
+    targets.push({el: row, top: rowTop});
+    targets.push({el: block, top: blockTop});
+    return targets;
+  }
+  if (block && blockTop !== undefined) targets.push({el: block, top: blockTop});
+  if (row && row !== block && rowTop !== undefined) targets.push({el: row, top: rowTop});
   return targets;
 }
 
@@ -107,14 +117,15 @@ const captureScrollAnchor = () => captureAnchor(rowTargets);
 const captureReadingAnchor = () => captureAnchor(readingTargets);
 
 // Возврат экрана к первой уцелевшей цели: перерисовка могла унести точный элемент. Округление до пикселя
-// отдаётся вызывающему остатком: иначе дробное смещение каждый кадр перетаскивания уводит экран в одну сторону
+// отдаётся вызывающему остатком: иначе дробное смещение каждый кадр перетаскивания уводит экран в одну сторону.
+// Если скролл упёрся в край документа (0 или дно), остаток сбрасывается, чтобы не копить нескомпенсированный сдвиг
 function restoreAnchor(anchor: ScrollAnchor, remainder = 0): number {
   for (const target of anchor) {
     if (!target.el.isConnected) continue;
     const want = window.scrollY + target.el.getBoundingClientRect().top - target.top + remainder;
     const next = Math.round(want);
     if (next !== window.scrollY) window.scrollTo(0, next);
-    return want - window.scrollY;
+    return Math.abs(want - window.scrollY) > 1 ? 0 : want - window.scrollY;
   }
   return remainder;
 }
@@ -573,7 +584,7 @@ export function App({initialData, categories}: AppProps) {
       const anchor = captureReadingAnchor();
       layout.style.setProperty('--diff-split', `${split}%`);
       align();
-      if (anchor) scrollRemainder = restoreAnchor(anchor, scrollRemainder);
+      scrollRemainder = anchor ? restoreAnchor(anchor, scrollRemainder) : 0;
     };
 
     const onFrame = () => {

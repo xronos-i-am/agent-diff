@@ -321,12 +321,13 @@ td.__ad-expand button:hover {
    Натуральную ширину держит --ad-mermaid-w из viewBox: маленькая схема не растягивается на всю колонку */
 .__ad-md [data-mermaid] {
   position: relative;
+  width: min(100%, var(--ad-mermaid-w, 100%));
   margin: 6px 0;
   user-select: none;
 }
 .__ad-md [data-mermaid] > svg {
   display: block;
-  width: min(100%, var(--ad-mermaid-w, 100%));
+  width: 100%;
   height: auto;
   max-height: 420px;
   cursor: zoom-in;

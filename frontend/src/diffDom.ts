@@ -267,8 +267,75 @@ export function syncThreadsInDiff(
   }
 
   renderedThreads.set(el, next);
-  if (align && toAlign.length) alignRowPairs(toAlign);
+  if (align) {
+    // В вычитке тред мог встать внутрь диапазона блока (или уйти из него): rowspan пересобирается,
+    // высоты строк пересчитываются и при вставке, и при удалении строк треда
+    if (el.querySelector('[data-doc-row]')) alignRows(el);
+    else if (toAlign.length) alignRowPairs(toAlign);
+  }
   return lost;
+}
+
+// Блок вычитки тянется через все строки своего диапазона: у первой строки ячейка с rowspan, у остальных
+// (data-doc-tail) ячейки нет. Пустая копия треда внутри диапазона (data-ghost) своей ячейки не имеет —
+// rowspan проходит сквозь неё. Тред на последней строке диапазона разрезает блок: строки после него
+// остаются пустыми, и rowspan не наезжает на строку треда
+function normalizeDocSpans(rows: HTMLTableRowElement[]): void {
+  const ghostComment = (row: HTMLTableRowElement): boolean => row.dataset.cmtRow === '1' && row.dataset.ghost === '1';
+  for (let k = 0; k < rows.length; k += 1) {
+    const tr = rows[k];
+    if (tr.dataset.docRow !== '1') continue;
+    const cell = tr.lastElementChild as HTMLTableCellElement | null;
+    if (!cell) continue;
+    let span = 1;
+    while (k + span < rows.length) {
+      const next = rows[k + span];
+      if (next.dataset.docTail === '1') {
+        span += 1;
+        continue;
+      }
+      // Копии тредов строго внутри диапазона: за ними ещё идёт строка блока, а их пустые ячейки уступают
+      // rowspan. Тред на последней строке диапазона так не проходит — блок разрезается перед ним
+      if (ghostComment(next)) {
+        let after = k + span + 1;
+        while (after < rows.length && ghostComment(rows[after])) after += 1;
+        if (rows[after]?.dataset.docTail === '1') {
+          next.lastElementChild?.remove();
+          span += 1;
+          continue;
+        }
+      }
+      break;
+    }
+    cell.rowSpan = span;
+  }
+}
+
+// Высоты строк вычитки: у строки блока markdown высоту несёт не строка, а сам блок, и его высота делится на
+// строки диапазона. Возвращает высоту каждой строки и индексы строк, занятых блоками
+function docRowTargets(L: HTMLTableRowElement[], R: HTMLTableRowElement[]): {target: number[]; inBlock: Set<number>} {
+  normalizeDocSpans(L);
+  const blocks = L.flatMap((tr, k) => {
+    const cell = tr.dataset.docRow === '1' ? (tr.lastElementChild as HTMLTableCellElement | null) : null;
+    const content = cell?.querySelector<HTMLElement>('[data-doc-cell]');
+    if (!cell || !content) return [];
+    return [{start: k, span: Math.max(1, cell.rowSpan || 1), height: content.getBoundingClientRect().height}];
+  });
+  const inBlock = new Set<number>();
+  for (const b of blocks) for (let j = 0; j < b.span; j += 1) inBlock.add(b.start + j);
+  const target = L.map((tr, k) =>
+    Math.max(inBlock.has(k) ? 0 : tr.getBoundingClientRect().height, R[k].getBoundingClientRect().height),
+  );
+  // Блок выше своего диапазона: разница делится на строки, чтобы его текст шёл рядом со своими строками
+  // исходника, а не оставлял под собой пустое место до следующего блока
+  for (const b of blocks) {
+    let sum = 0;
+    for (let j = 0; j < b.span; j += 1) sum += target[b.start + j];
+    if (b.height <= sum) continue;
+    const extra = (b.height - sum) / b.span;
+    for (let j = 0; j < b.span; j += 1) target[b.start + j] += extra;
+  }
+  return {target, inBlock};
 }
 
 // Колонки — две таблицы, и перенесённая строка одной выше своей пары в другой: пара встаёт на высоту большей.
@@ -287,7 +354,16 @@ export function alignRows(el: Element) {
   for (const tr of [...L, ...R]) {
     if (tr.style.height) tr.style.height = '';
   }
-  alignRowPairs(L.map((tr, k) => [tr, R[k]]));
+  const {target, inBlock} = docRowTargets(L, R);
+  L.forEach((tr, k) => {
+    if (!inBlock.has(k)) return;
+    tr.style.height = `${target[k]}px`;
+    R[k].style.height = `${target[k]}px`;
+  });
+  // Высоты тредов и обычных строк — по общему правилу пары, включая пустую строку-копию
+  alignRowPairs(
+    L.flatMap((tr, k) => (inBlock.has(k) ? [] : [[tr, R[k]] as [HTMLTableRowElement, HTMLTableRowElement]])),
+  );
   if (prevHeight > 0) box.style.minHeight = prevMinHeight;
 }
 
@@ -382,7 +458,8 @@ function tagDiffStructure(el: Element) {
   });
 }
 
-// Каждый блок markdown встаёт в левую колонку напротив первой строки своего исходника
+// Каждый блок markdown встаёт в левую колонку напротив первой строки своего исходника и занимает все строки
+// диапазона: ячейка тянется через них rowspan, а высота блока делится на его строки в alignRows
 function renderDoc(f: AnalysisFile, el: HTMLElement, onRendered: () => void) {
   const sides = el.querySelectorAll('[data-diff-pane]');
   if (sides.length < 2) return;
@@ -401,8 +478,17 @@ function renderDoc(f: AnalysisFile, el: HTMLElement, onRendered: () => void) {
     tr.dataset.docRow = '1';
     tr.dataset.from = String(b.start);
     tr.dataset.to = String(b.end);
-    if (tr.lastElementChild) {
-      tr.lastElementChild.innerHTML = `<div class="__ad-doc-cell" data-doc-cell="1">${b.html}</div>`;
+    const cell = tr.lastElementChild as HTMLTableCellElement | null;
+    if (!cell) continue;
+    // Блок занимает все строки своего диапазона: ячейка тянется через них rowspan, а пустые ячейки
+    // остальных строк убираются, иначе блок растягивал бы только первую строку, а диапазон оставался пустым
+    const span = Math.min(b.end - b.start + 1, L.length - k);
+    cell.rowSpan = span;
+    cell.innerHTML = `<div class="__ad-doc-cell" data-doc-cell="1">${b.html}</div>`;
+    for (let j = 1; j < span; j += 1) {
+      const tail = L[k + j] as HTMLTableRowElement;
+      tail.dataset.docTail = '1';
+      tail.lastElementChild?.remove();
     }
   }
   markup.highlight(sides[0], hljs);

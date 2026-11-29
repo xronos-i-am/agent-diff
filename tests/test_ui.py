@@ -1402,6 +1402,146 @@ class PageUiTest(unittest.TestCase):
         page.close()
         self.assertEqual(errors, [])
 
+    def test_doc_blocks_occupy_their_whole_source_range(self):
+        # Блок вычитки тянется через все строки своего диапазона, а не растягивает только первую: иначе
+        # остальные строки диапазона остаются пустыми и блок уезжает от своего исходника (issue #129)
+        doc = ["# Словарь", ""]
+        for i in range(1, 13):
+            doc += [
+                f"**Термин {i}** (term):",
+                (
+                    f"Определение термина {i} с длинным описанием, которое переносится по ширине колонки и занимает "
+                    "несколько строк исходника."
+                ),
+                f"_Avoid_: синоним {i}, второй вариант",
+                "",
+            ]
+        self.write("docs/terms.md", "\n".join(doc))
+        review = os.path.join(self.tmp, "review-terms")
+        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", review, cwd=self.repo)
+
+        data = page_mod.page_data(review)
+        data["live"] = {"doc": True}
+        card_sel = '[data-file-card][data-path="docs/terms.md"]'
+        page, errors = self.open_static_page(data, "terms.html")
+        page.wait_for_selector(card_sel, timeout=60000)
+        if not page.evaluate("(sel) => document.querySelector(sel).hasAttribute('data-open')", card_sel):
+            page.click(f"{card_sel} > [data-file-summary]")
+        page.wait_for_selector(f"{card_sel}[data-drawn]", state="attached")
+        page.wait_for_timeout(500)
+
+        blocks = page.evaluate(
+            """(sel) => {
+            const card = document.querySelector(sel);
+            const panes = card.querySelectorAll('[data-diff-pane]');
+            const L = [...panes[0].querySelectorAll('tbody > tr')];
+            const R = [...panes[1].querySelectorAll('tbody > tr')];
+            return L.flatMap((tr, k) => {
+                if (!tr.hasAttribute('data-doc-row')) return [];
+                const cell = tr.lastElementChild;
+                const content = cell.querySelector('[data-doc-cell]');
+                const span = cell.rowSpan;
+                const first = tr.getBoundingClientRect();
+                const last = L[k + span - 1].getBoundingClientRect();
+                const box = content.getBoundingClientRect();
+                return [{
+                    from: Number(tr.dataset.from),
+                    to: Number(tr.dataset.to),
+                    span,
+                    top: box.top - R[k].getBoundingClientRect().top,
+                    // Блок рендерится выше одной строки: его текст обязан выйти за низ первой строки
+                    pastFirst: box.bottom - first.bottom,
+                    // И не выйти за последнюю строку своего диапазона
+                    overflow: box.bottom - last.bottom,
+                    text: content.textContent.slice(0, 16),
+                }];
+            });
+        }""",
+            card_sel,
+        )
+        # У каждого термина диапазон в три строки, и каждая строка занята блоком
+        self.assertGreaterEqual(len(blocks), 12)
+        for block in blocks:
+            self.assertEqual(block["span"], block["to"] - block["from"] + 1, block)
+            self.assertLessEqual(abs(block["top"]), 1.5, block)
+            self.assertLessEqual(block["overflow"], 2, block)
+            if block["span"] > 1:
+                self.assertGreater(block["pastFirst"], 5, block)
+        page.close()
+        self.assertEqual(errors, [])
+
+    def test_doc_comment_inside_block_range_keeps_the_span(self):
+        # Тред внутри диапазона блока не сужает rowspan: пустая копия треда в левой колонке уступает ячейке блока,
+        # а его настоящая строка справа остаётся внутри диапазона. Блок по-прежнему напротив своей первой строки
+        doc = [
+            "# Словарь",
+            "",
+            "**Термин**:",
+            (
+                "Определение термина с длинным описанием, которое переносится по ширине колонки и занимает несколько "
+                "строк исходника."
+            ),
+            "_Avoid_: синоним, второй вариант",
+            "",
+        ]
+        self.write("docs/term.md", "\n".join(doc))
+        review = os.path.join(self.tmp, "review-term")
+        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", review, cwd=self.repo)
+        m = catalog.read_analysis(review)
+        apply_annotate(
+            catalog.Journal(review),
+            [
+                {"op": "comment", "path": "docs/term.md", "side": "new", "line": 3, "text": "Тред на первой строке"},
+                {"op": "comment", "path": "docs/term.md", "side": "new", "line": 4, "text": "Тред в середине"},
+            ],
+            m["files"],
+            m.get("head"),
+        )
+
+        data = page_mod.page_data(review)
+        data["live"] = {"doc": True}
+        card_sel = '[data-file-card][data-path="docs/term.md"]'
+        page, errors = self.open_static_page(data, "term.html")
+        page.wait_for_selector(card_sel, timeout=60000)
+        if not page.evaluate("(sel) => document.querySelector(sel).hasAttribute('data-open')", card_sel):
+            page.click(f"{card_sel} > [data-file-summary]")
+        page.wait_for_selector(f"{card_sel}[data-drawn]", state="attached")
+        page.wait_for_timeout(500)
+
+        state = page.evaluate(
+            """(sel) => {
+            const card = document.querySelector(sel);
+            const panes = card.querySelectorAll('[data-diff-pane]');
+            const L = [...panes[0].querySelectorAll('tbody > tr')];
+            const R = [...panes[1].querySelectorAll('tbody > tr')];
+            const k = L.findIndex(tr => tr.dataset.from === '3');
+            const cell = L[k].lastElementChild;
+            const content = cell.querySelector('[data-doc-cell]');
+            const span = cell.rowSpan;
+            const covered = L.slice(k, k + span);
+            const ghosts = covered.filter(tr => tr.hasAttribute('data-cmt-row') && tr.hasAttribute('data-ghost'));
+            return {
+                span,
+                top: content.getBoundingClientRect().top - R[k].getBoundingClientRect().top,
+                overflow: content.getBoundingClientRect().bottom - covered[span - 1].getBoundingClientRect().bottom,
+                ghosts: ghosts.length,
+                // Пустая копия треда не держит ячейку: rowspan проходит сквозь неё
+                ghostCells: ghosts.map(tr => tr.children.length),
+                tailCells: covered.filter(tr => tr.hasAttribute('data-doc-tail')).map(tr => tr.children.length),
+            };
+        }""",
+            card_sel,
+        )
+        # Диапазон блока — строки 3–5, плюс две строки тредов (3 и 4): блок тянется через все пять
+        self.assertEqual(state["span"], 5, state)
+        self.assertEqual(state["ghosts"], 2, state)
+        self.assertEqual(state["ghostCells"], [0, 0], state)
+        self.assertEqual(state["tailCells"], [1, 1], state)
+        self.assertLessEqual(abs(state["top"]), 1.5, state)
+        self.assertLessEqual(state["overflow"], 2, state)
+        page.close()
+        self.assertEqual(errors, [])
+
     def test_find_copy_beforematch_and_doc_selection(self):
         data = page_mod.page_data(self.review)
         data["live"] = {"doc": True}

@@ -39,21 +39,18 @@ def sh(*args, cwd=None):
     return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def drag_splitter(page, card_sel, fraction):
-    """Тянет разделитель колонок файла до доли ширины группы и ждёт, пока пропорция уляжется."""
-    splitter = page.locator(f"{card_sel} [data-diff-splitter]")
-    splitter.scroll_into_view_if_needed()
-    box = splitter.bounding_box()
+def splitter_box(page, card_sel):
+    """Рамка разделителя колонок и рамка группы колонок файла."""
+    box = page.locator(f"{card_sel} [data-diff-splitter]").bounding_box()
     group = page.eval_on_selector(
         f"{card_sel} .d2h-files-diff",
         "el => { const r = el.getBoundingClientRect(); return {x: r.x, width: r.width}; }",
     )
-    y = box["y"] + min(box["height"] / 2, 40)
-    page.mouse.move(box["x"] + box["width"] / 2, y)
-    page.mouse.down()
-    page.mouse.move(group["x"] + group["width"] * fraction, y, steps=5)
-    page.mouse.up()
-    # За краем полосы доля упирается в 15 или 85%
+    return box, group
+
+
+def wait_split(page, fraction):
+    """Ждёт, пока пропорция колонок дойдёт до доли; за краем полосы она упирается в 15 или 85%."""
     want = min(85.0, max(15.0, fraction * 100))
     page.wait_for_function(
         "(want) => {"
@@ -62,6 +59,35 @@ def drag_splitter(page, card_sel, fraction):
         "}",
         arg=want,
     )
+
+
+def drag_splitter(page, card_sel, fraction):
+    """Тянет разделитель колонок файла до доли ширины группы и ждёт, пока пропорция уляжется."""
+    splitter = page.locator(f"{card_sel} [data-diff-splitter]")
+    splitter.scroll_into_view_if_needed()
+    box, group = splitter_box(page, card_sel)
+    y = box["y"] + min(box["height"] / 2, 40)
+    page.mouse.move(box["x"] + box["width"] / 2, y)
+    page.mouse.down()
+    page.mouse.move(group["x"] + group["width"] * fraction, y, steps=5)
+    page.mouse.up()
+    wait_split(page, fraction)
+
+
+def drag_splitter_visible(page, card_sel, fraction):
+    """Тянет разделитель за видимую часть, не прокручивая страницу, и ждёт пропорцию.
+
+    У длинного файла рамка разделителя выше кадра, и точка «top + 40» оказывается за экраном: события мыши
+    туда не попадают. Берётся фиксированная видимая высота в пределах рамки группы.
+    """
+    box, group = splitter_box(page, card_sel)
+    view_h = page.viewport_size["height"]
+    y = min(max(400, box["y"] + 10), min(box["y"] + box["height"] - 10, view_h - 10))
+    page.mouse.move(box["x"] + box["width"] / 2, y)
+    page.mouse.down()
+    page.mouse.move(group["x"] + group["width"] * fraction, y, steps=10)
+    page.mouse.up()
+    wait_split(page, fraction)
 
 
 def split_ratio(page, card_sel):
@@ -206,6 +232,35 @@ class PageUiTest(unittest.TestCase):
             )
             proc.wait()
             proc.stdout.close()
+
+    def open_static_page(self, data, name="page.html"):
+        """Собирает страницу из шаблона в файл и открывает её с заглушкой /alive; возвращает страницу и ошибки."""
+        with open(page_mod.PAGE) as f:
+            tmpl = f.read()
+        with open(page_mod.EMBEDDED["PAGE_JS"]) as f:
+            js = f.read()
+        with open(page_mod.EMBEDDED["PAGE_CSS"]) as f:
+            css = f.read()
+        parts = {
+            "TITLE": "test",
+            "PAGE_CSS": css,
+            "PAGE_JS": js,
+            "DATA": json.dumps(data).replace("</", "<\\/"),
+            **page_mod.cdn_parts(),
+        }
+        html = re.sub(r"__([A-Z_]+?)__", lambda m: parts.get(m.group(1), m.group(0)), tmpl)
+        html_path = os.path.join(self.tmp, name)
+        with open(html_path, "w") as f:
+            f.write(html)
+        page = self._context.new_page()
+        page.add_init_script(
+            'const _f = window.fetch; window.fetch = (u, o) => String(u).endsWith("alive") '
+            '? Promise.resolve(new Response(\'{"listening":true,"delivered":0}\', {status: 200})) : _f(u, o);'
+        )
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(f"file://{html_path}", wait_until="load")
+        return page, errors
 
     def external_thread(self, **extra):
         thread = {
@@ -417,6 +472,87 @@ class PageUiTest(unittest.TestCase):
 
             page.close()
             self.assertEqual(errors, [])
+
+    def test_splitter_drag_keeps_reading_anchor_in_frame(self):
+        # Переливка колонок меняет высоту документа на тысячи пикселей: без возврата якоря строка чтения
+        # уезжает из кадра (issue #124). Длинный дифф проверяет строку исходника, длинная вычитка — абзац
+        repo = os.path.join(self.tmp, "anchor-repo")
+        sh("git", "init", "-q", "-b", "main", repo)
+        os.makedirs(os.path.join(repo, "src"))
+        with open(os.path.join(repo, "src", "base.py"), "w") as f:
+            f.write("a = 1\n")
+        sh("git", "add", ".", cwd=repo)
+        sh("git", "commit", "-q", "-m", "init", cwd=repo)
+        long_line = "some_function(" + ", ".join(f"arg_{i}" for i in range(30)) + ")"
+        with open(os.path.join(repo, "src", "long.py"), "w") as f:
+            f.write("".join(f"line_{i} = {long_line}\n" for i in range(1, 151)))
+        doc = []
+        for i in range(1, 151):
+            doc += [
+                f"## Абзац номер {i}",
+                "",
+                f"Текст абзаца номер {i} с довольно длинным содержимым, которое переносится по ширине колонки.",
+                "",
+            ]
+        with open(os.path.join(repo, "long.md"), "w") as f:
+            f.write("\n".join(doc) + "\n")
+        review = os.path.join(self.tmp, "review-anchor")
+        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", review, cwd=repo)
+
+        data = page_mod.page_data(review)
+        data["live"] = {"doc": True}
+
+        def check(card_sel, probe_js, fractions):
+            page, errors = self.open_static_page(data, "anchor.html")
+            page.wait_for_selector(card_sel, timeout=60000)
+            if not page.evaluate("(sel) => document.querySelector(sel).hasAttribute('data-open')", card_sel):
+                page.click(f"{card_sel} > [data-file-summary]")
+            page.wait_for_selector(f"{card_sel}[data-drawn]", state="attached")
+            page.evaluate(probe_js, card_sel)
+            page.wait_for_timeout(200)
+            measure = (
+                "(sel) => ({y: scrollY, top: document.querySelector(sel + ' #probe').getBoundingClientRect().top})"
+            )
+            self.assertGreater(page.evaluate(measure, card_sel)["y"], 0)
+            # Обе стороны: узкая колонка удлиняет документ, широкая укорачивает, якорь должен удержаться в каждой
+            for fraction in fractions:
+                before = page.evaluate(measure, card_sel)
+                drag_splitter_visible(page, card_sel, fraction)
+                after = page.evaluate(measure, card_sel)
+                # Якорь остаётся у той же границы кадра: допускается округление scrollBy до пикселя
+                self.assertLessEqual(
+                    abs(after["top"] - before["top"]), 2, f"{card_sel} {fraction}: {before} -> {after}"
+                )
+            page.close()
+            self.assertEqual(errors, [])
+
+        # Вычитка: абзац markdown в середине документа
+        check(
+            '[data-file-card][data-path="long.md"]',
+            """(sel) => {
+            const bar = document.getElementById('barhost').getBoundingClientRect().bottom;
+            const ps = [...document.querySelectorAll(sel + ' [data-doc-cell] .__ad-md p')];
+            const p = ps[Math.floor(ps.length / 2)];
+            p.id = 'probe';
+            // Абзац встаёт у верхней границы кадра — там его берёт якорь
+            p.style.scrollMarginTop = bar - 1 + 'px';
+            p.scrollIntoView({block: 'start'});
+        }""",
+            (0.3, 0.7),
+        )
+        # Обычный дифф: строка исходника с длинными строками
+        check(
+            '[data-file-card][data-path="src/long.py"]',
+            """(sel) => {
+            const bar = document.getElementById('barhost').getBoundingClientRect().bottom;
+            const rows = [...document.querySelectorAll(sel + ' [data-diff-pane="new"] [data-diff-row]')];
+            const row = rows[Math.floor(rows.length / 2)];
+            row.id = 'probe';
+            row.style.scrollMarginTop = bar - 1 + 'px';
+            row.scrollIntoView({block: 'start'});
+        }""",
+            (0.3, 0.7),
+        )
 
     def test_preact_ui_interactions_floating_and_export(self):
         with self.serve() as url:
@@ -1122,32 +1258,7 @@ class PageUiTest(unittest.TestCase):
         data = page_mod.page_data(self.review)
         data["live"] = {"doc": True}
         data["files"][2]["open"] = False
-        with open(page_mod.PAGE) as f:
-            tmpl = f.read()
-        with open(page_mod.EMBEDDED["PAGE_JS"]) as f:
-            js = f.read()
-        with open(page_mod.EMBEDDED["PAGE_CSS"]) as f:
-            css = f.read()
-        parts = {
-            "TITLE": "test",
-            "PAGE_CSS": css,
-            "PAGE_JS": js,
-            "DATA": json.dumps(data).replace("</", "<\\/"),
-            **page_mod.cdn_parts(),
-        }
-        html = re.sub(r"__([A-Z_]+?)__", lambda m: parts.get(m.group(1), m.group(0)), tmpl)
-        html_path = os.path.join(self.tmp, "doc.html")
-        with open(html_path, "w") as f:
-            f.write(html)
-
-        page = self._context.new_page()
-        page.add_init_script(
-            'const _f = window.fetch; window.fetch = (u, o) => String(u).endsWith("alive") '
-            '? Promise.resolve(new Response(\'{"listening":true,"delivered":0}\', {status: 200})) : _f(u, o);'
-        )
-        errors = []
-        page.on("pageerror", lambda e: errors.append(str(e)))
-        page.goto(f"file://{html_path}", wait_until="load")
+        page, errors = self.open_static_page(data, "doc.html")
         page.wait_for_selector("#f0[data-drawn]")
         page.wait_for_selector("#f2 [data-find-copy] [data-line]", state="attached")
         page.evaluate(

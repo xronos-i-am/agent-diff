@@ -7,6 +7,7 @@ import {
   alignRows,
   fileCardIndex,
   firstVisibleDiffRow,
+  firstVisibleReadingEl,
   flash,
   hljs,
   jumpToMoveRows,
@@ -52,15 +53,34 @@ const UNREAD_TOAST_MS = 8000;
 // Отправка и фиксированные просьбы не несут выделения строк: прежнее выделение страницы здесь только мешает
 const clearSelection = () => window.getSelection()?.removeAllRanges();
 
-// Якорь позиции чтения для синхронного удержания экрана при rebuild
-interface ScrollAnchor {
+// Цель удержания экрана: элемент у верхней видимой границы и его top до переливки
+interface AnchorTarget {
   el: Element;
   top: number;
-  fallbackEl?: Element;
-  fallbackTop?: number;
 }
 
-function captureScrollAnchor(): ScrollAnchor | null {
+// Якорь — цели от точной к грубой: блок чтения, строка диффа, карточка файла
+type ScrollAnchor = AnchorTarget[];
+
+// Цели внутри открытой карточки для rebuild: строка диффа держит позицию и в вычитке, где документ один
+function rowTargets(card: Element, barBottom: number): AnchorTarget[] {
+  const row = firstVisibleDiffRow(card, barBottom);
+  return row ? [{el: row, top: row.getBoundingClientRect().top}] : [];
+}
+
+// Цели для перетаскивания разделителя: в вычитке точная цель — блок документа, потому что высокая строка-
+// документ не показывает, где кончился текст; запасная — строка диффа
+function readingTargets(card: Element, barBottom: number): AnchorTarget[] {
+  const block = firstVisibleReadingEl(card, barBottom);
+  const row = firstVisibleDiffRow(card, barBottom);
+  const targets: AnchorTarget[] = [];
+  if (block) targets.push({el: block, top: block.getBoundingClientRect().top});
+  if (row && row !== block) targets.push({el: row, top: row.getBoundingClientRect().top});
+  return targets;
+}
+
+// Якорь у верхней видимой границы: pick выбирает цели внутри открытой карточки, карточка — последний запас
+function captureAnchor(pick: (card: Element, barBottom: number) => AnchorTarget[]): ScrollAnchor | null {
   if (window.scrollY <= 0) return null;
   const barBottom = document.getElementById('barhost')?.getBoundingClientRect().bottom ?? 0;
   const main = document.getElementById('app');
@@ -75,19 +95,28 @@ function captureScrollAnchor(): ScrollAnchor | null {
       block.hasAttribute('data-drawn') &&
       rect.top < barBottom
     ) {
-      const row = firstVisibleDiffRow(block, barBottom);
-      if (row) {
-        return {
-          el: row,
-          top: row.getBoundingClientRect().top,
-          fallbackEl: block,
-          fallbackTop: rect.top,
-        };
-      }
+      const inner = pick(block, barBottom);
+      if (inner.length) return [...inner, {el: block, top: rect.top}];
     }
-    return {el: block, top: rect.top};
+    return [{el: block, top: rect.top}];
   }
   return null;
+}
+
+const captureScrollAnchor = () => captureAnchor(rowTargets);
+const captureReadingAnchor = () => captureAnchor(readingTargets);
+
+// Возврат экрана к первой уцелевшей цели: перерисовка могла унести точный элемент. Округление до пикселя
+// отдаётся вызывающему остатком: иначе дробное смещение каждый кадр перетаскивания уводит экран в одну сторону
+function restoreAnchor(anchor: ScrollAnchor, remainder = 0): number {
+  for (const target of anchor) {
+    if (!target.el.isConnected) continue;
+    const want = window.scrollY + target.el.getBoundingClientRect().top - target.top + remainder;
+    const next = Math.round(want);
+    if (next !== window.scrollY) window.scrollTo(0, next);
+    return want - window.scrollY;
+  }
+  return remainder;
 }
 
 // Начало сообщения в кадре: по нему сообщение считается прочитанным. Панель тредов — навигация, её блоки
@@ -352,14 +381,7 @@ export function App({initialData, categories}: AppProps) {
     const anchor = scrollAnchorRef.current;
     if (!anchor) return;
     scrollAnchorRef.current = null;
-    const target = anchor.el.isConnected
-      ? {el: anchor.el, top: anchor.top}
-      : anchor.fallbackEl?.isConnected && anchor.fallbackTop !== undefined
-        ? {el: anchor.fallbackEl, top: anchor.fallbackTop}
-        : null;
-    if (!target) return;
-    const delta = target.el.getBoundingClientRect().top - target.top;
-    if (Math.abs(delta) >= 0.5) window.scrollBy(0, delta);
+    restoreAnchor(anchor);
   }, [data, talkTick]);
 
   // Контракт bench/bench.py: window.D и window.rebuild
@@ -519,21 +541,45 @@ export function App({initialData, categories}: AppProps) {
   }, [view, talk]);
 
   // Разделитель колонок диффа: одна пропорция на страницу. Во время перетаскивания живьём выравниваются
-  // открытые файлы в кадре, по отпусканию — все открытые: иначе невидимые строки-копии разъедутся по высоте
+  // открытые файлы в кадре, по отпусканию — все открытые: иначе невидимые строки-копии разъедутся по высоте.
+  // Новая ширина и alignRows идут в одном кадре, а позиция чтения возвращается до paint: переливка колонок
+  // меняет высоту документа на тысячи пикселей, и без этого строку, которую читали, уносит из кадра
   useEffect(() => {
     const layout = layoutRef.current;
     if (!layout) return;
-    let drag: {splitter: HTMLElement; left: number; width: number} | null = null;
+    interface SplitDrag {
+      splitter: HTMLElement;
+      left: number;
+      width: number;
+      x: number;
+      moved: boolean;
+    }
+    let drag: SplitDrag | null = null;
     let frame = 0;
+    // Дробная часть позиции, не влезшая в целый пиксель scrollTo: переносится на следующий кадр
+    let scrollRemainder = 0;
 
     const views = () => [...layout.querySelectorAll<HTMLElement>('[data-file-card][data-open] [data-diff-view]')];
     const alignVisible = () => {
-      frame = 0;
       const vh = window.innerHeight || document.documentElement.clientHeight;
       for (const v of views()) {
         const r = v.getBoundingClientRect();
         if (r.bottom > 0 && r.top < vh) alignRows(v);
       }
+    };
+
+    // Якорь снимается до переливки, а экран возвращается к нему сразу после выравнивания, в том же кадре
+    const applySplit = (split: number, align: () => void) => {
+      const anchor = captureReadingAnchor();
+      layout.style.setProperty('--diff-split', `${split}%`);
+      align();
+      if (anchor) scrollRemainder = restoreAnchor(anchor, scrollRemainder);
+    };
+
+    const onFrame = () => {
+      frame = 0;
+      if (!drag) return;
+      applySplit(clampSplit(drag.x, drag.left, drag.width), alignVisible);
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -544,7 +590,8 @@ export function App({initialData, categories}: AppProps) {
       const rect = group.getBoundingClientRect();
       if (rect.width <= 0) return;
       e.preventDefault();
-      drag = {splitter, left: rect.left, width: rect.width};
+      drag = {splitter, left: rect.left, width: rect.width, x: e.clientX, moved: false};
+      scrollRemainder = 0;
       splitDragRef.current = true;
       splitter.setPointerCapture?.(e.pointerId);
       layout.dataset.resizing = '1';
@@ -552,8 +599,9 @@ export function App({initialData, categories}: AppProps) {
 
     const onPointerMove = (e: PointerEvent) => {
       if (!drag) return;
-      layout.style.setProperty('--diff-split', `${clampSplit(e.clientX, drag.left, drag.width)}%`);
-      if (!frame) frame = requestAnimationFrame(alignVisible);
+      drag.x = e.clientX;
+      drag.moved = true;
+      if (!frame) frame = requestAnimationFrame(onFrame);
     };
 
     const onPointerUp = (e: PointerEvent) => {
@@ -561,13 +609,19 @@ export function App({initialData, categories}: AppProps) {
       // На pointercancel захват мог уже сняться сам: без проверки releasePointerCapture бросил бы,
       // и страница осталась бы в режиме перетаскивания
       if (drag.splitter.hasPointerCapture?.(e.pointerId)) drag.splitter.releasePointerCapture(e.pointerId);
+      const released = drag;
       drag = null;
       delete layout.dataset.resizing;
       if (frame) {
         cancelAnimationFrame(frame);
         frame = 0;
       }
-      views().forEach(alignRows);
+      // Последний кадр мог не успеть до отпускания: применяем накопленную позицию и выравниваем все открытые
+      // файлы, включая ушедшие за экран, — их новая высота тоже сдвигает строку чтения. Клик без движения
+      // ширину не меняет, и пересобирать высоты незачем
+      if (released.moved) {
+        applySplit(clampSplit(released.x, released.left, released.width), () => views().forEach(alignRows));
+      }
       // mouseup приходит следом за pointerup в той же задаче: кнопку «агенту» он уже не открывает
       setTimeout(() => {
         splitDragRef.current = false;

@@ -291,26 +291,37 @@ export function alignRows(el: Element) {
   if (prevHeight > 0) box.style.minHeight = prevMinHeight;
 }
 
-// Первая видимая строка диффа ниже barBottom внутри открытой отрисованной карточки файла
-export function firstVisibleDiffRow(cardEl: Element, barBottom: number): Element | null {
-  const pane = cardEl.querySelector('[data-diff-pane="new"]') ?? cardEl.querySelector('[data-diff-pane="old"]');
-  if (!pane) return null;
-  const rows = pane.querySelectorAll('[data-diff-row]');
-  if (!rows.length) return null;
+// Первый элемент в документном порядке, чей низ ниже barBottom: блоки и строки идут сверху вниз
+function firstBelowBottom(elements: Element[], barBottom: number): Element | null {
   let lo = 0;
-  let hi = rows.length - 1;
+  let hi = elements.length - 1;
   let found: Element | null = null;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    const rect = rows[mid].getBoundingClientRect();
+    const rect = elements[mid].getBoundingClientRect();
     if (rect.bottom > barBottom) {
-      found = rows[mid];
+      found = elements[mid];
       hi = mid - 1;
     } else {
       lo = mid + 1;
     }
   }
   return found && found.getBoundingClientRect().height > 0 ? found : null;
+}
+
+// Верхний видимый блок чтения открытой карточки: в вычитке markdown переливается внутри одной высокой строки-
+// документа, и строка диффа не держит позицию текста — якорь берётся из блоков внутри [data-doc-cell].
+// Без документа остаётся первая видимая строка диффа
+export function firstVisibleReadingEl(cardEl: Element, barBottom: number): Element | null {
+  const blocks = [...cardEl.querySelectorAll<HTMLElement>('[data-doc-cell] .__ad-md > *')];
+  return firstBelowBottom(blocks, barBottom) ?? firstVisibleDiffRow(cardEl, barBottom);
+}
+
+// Первая видимая строка диффа ниже barBottom внутри открытой отрисованной карточки файла
+export function firstVisibleDiffRow(cardEl: Element, barBottom: number): Element | null {
+  const pane = cardEl.querySelector('[data-diff-pane="new"]') ?? cardEl.querySelector('[data-diff-pane="old"]');
+  if (!pane) return null;
+  return firstBelowBottom([...pane.querySelectorAll('[data-diff-row]')], barBottom);
 }
 
 // Точечное обновление отметок fresh на номерах строк без перерисовки diff2html

@@ -157,6 +157,13 @@ class SectionTitles(unittest.TestCase):
             "https://github.com/xronos-i-am/agent-diff/issues/new?template=feedback.md&labels=feedback",
         )
 
+    def test_page_data_points_repo_button_at_repository(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        catalog.write_analysis(d, {"title": "t", "files": []}, "", "")
+        data = page.page_data(d)
+        self.assertEqual(data["feedback_repo"], "https://github.com/xronos-i-am/agent-diff")
+
 
 class WindowCmd(unittest.TestCase):
     """Окно страницы на каждой платформе: sys.platform и shutil.which подменены, и тест идёт на любой машине."""

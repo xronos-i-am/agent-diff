@@ -107,8 +107,9 @@ def page_data(path, journal=None):
     # Правила, по которым агент писал аннотацию, — разобранного снимка, а не живого; человеку — путь с `~`
     data["rules"] = (m.get("rules") or {}).get("display")
     data["titles"] = SECTION_TITLES
-    # Адрес формы фидбека отдаёт сервер: во фронтенде своей копии репозитория и шаблона нет
+    # Адреса формы фидбека и репозитория отдаёт сервер: во фронтенде своей копии репозитория и шаблона нет
     data["feedback"] = feedback.template_url()
+    data["feedback_repo"] = feedback.repo_url()
     data["version"] = version
     data["discussions"] = discussions.collect(
         j, carried_groups, catalog.read_resolved(path), carried, catalog.read_threads(path)

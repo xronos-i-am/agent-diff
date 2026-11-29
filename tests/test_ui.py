@@ -214,6 +214,19 @@ class PageUiTest(unittest.TestCase):
             {"files": files, "text": text},
         )
 
+    def assert_feedback_buttons(self, page):
+        """Новое issue и ссылка на репозиторий в стиле GitHub: подпись без значка, у ссылки — логотип и подпись."""
+        button = page.locator('#barhost [data-a="feedback"]')
+        self.assertEqual(button.text_content().strip(), "New issue")
+        self.assertEqual(button.locator("svg").count(), 0)
+        repo_link = page.locator('#barhost [data-a="repo"]')
+        self.assertEqual(repo_link.evaluate("el => el.tagName"), "A")
+        self.assertEqual(repo_link.get_attribute("href"), "https://github.com/xronos-i-am/agent-diff")
+        self.assertEqual(repo_link.get_attribute("target"), "_blank")
+        self.assertEqual(repo_link.get_attribute("aria-label"), "Репозиторий agent-diff на GitHub")
+        self.assertEqual(repo_link.locator("svg").count(), 1)
+        return button
+
     @contextlib.contextmanager
     def serve(self):
         proc = subprocess.Popen(
@@ -872,7 +885,7 @@ class PageUiTest(unittest.TestCase):
             page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
             before = page.evaluate("() => window.scrollY")
 
-            button = page.locator('#barhost [data-a="feedback"]')
+            button = self.assert_feedback_buttons(page)
             button.click()
             page.wait_for_selector("#ask", state="visible")
             self.assertEqual(page.locator('#ask [data-a="delete-selection"]').count(), 0)
@@ -925,10 +938,9 @@ class PageUiTest(unittest.TestCase):
             view_page.on("pageerror", lambda e: errors.append(str(e)))
             view_page.goto(f"file://{exported_path}", wait_until="load")
             view_page.wait_for_selector("#root [data-file-card]")
-            link = view_page.locator('#barhost [data-a="feedback"]')
+            link = self.assert_feedback_buttons(view_page)
             self.assertEqual(link.evaluate("el => el.tagName"), "A")
             self.assertIn("issues/new?template=feedback.md", link.get_attribute("href"))
-            self.assertEqual(link.get_attribute("target"), "_blank")
             self.assertEqual(view_page.locator("#ask").count(), 0)
             view_page.close()
             page.close()

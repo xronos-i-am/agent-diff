@@ -157,6 +157,8 @@ export interface PageData {
   titles: {general: string; group: string; out: string};
   // Адрес формы фидбека: кнопка тулбара ведёт на него в сохранённой странице
   feedback?: string;
+  // Репозиторий самого скилла, а не разбираемый: рядом с фидбеком стоит ссылка на него
+  feedback_repo?: string;
   version: string;
   exported?: boolean;
   live?: {doc?: unknown} | null;

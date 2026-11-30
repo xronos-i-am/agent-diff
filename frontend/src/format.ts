@@ -89,6 +89,10 @@ export function where(p: {
 // Вычитка: страница показывает документы целиком, а не правки
 export const docMode = (d: Pick<PageData, 'live'>): boolean => d.live?.doc != null;
 
+// Режим разбора для индикатора в тулбаре: рабочее дерево (live) или фиксированная ревизия (remote)
+export type PageMode = 'live' | 'remote';
+export const pageMode = (d: Pick<PageData, 'live'>): PageMode => (d.live ? 'live' : 'remote');
+
 // Доля левой колонки диффа по положению указателя: 15–85% с шагом 0.1%, за полосой — ближний предел
 export function clampSplit(clientX: number, rectLeft: number, rectWidth: number): number {
   if (!(rectWidth > 0)) return 50;

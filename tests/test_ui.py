@@ -653,7 +653,13 @@ class PageUiTest(unittest.TestCase):
 
             has_contract = page.evaluate("() => Boolean(window.D && typeof window.rebuild === 'function')")
             self.assertTrue(has_contract)
-            self.assertEqual(page.locator('[data-mode="live"]').count(), 1)
+            # Режим разбора живёт в тулбаре: live — рабочее дерево, зелёный — агент слушает
+            page.wait_for_selector('#barhost [data-mode-indicator="live"]')
+            indicator = page.locator('#barhost [data-mode-indicator="live"]')
+            self.assertEqual(indicator.count(), 1)
+            self.assertEqual(indicator.get_attribute("data-listening"), "1")
+            self.assertIn("агент слушает", indicator.get_attribute("title"))
+            self.assertEqual(page.locator("[data-mode]").count(), 0)
 
             # Подсветка markdown через MutationObserver и ссылки #N у сообщений агента в треде
             page.wait_for_selector("#general [data-md] [data-md-code][data-highlighted]")
@@ -836,13 +842,13 @@ class PageUiTest(unittest.TestCase):
             page.wait_for_function("(sel) => !document.querySelector(sel).hasAttribute('data-open')", arg=extra_sel)
             page.evaluate("() => window.rebuild(JSON.parse(JSON.stringify(window.D)))")
             self.assertTrue(page.eval_on_selector(app_sel, "el => el.dataset.drawn === '1'"))
-            # При отсутствии live в данных шапка показывает фиксированный снимок, а затем можно вернуть live
+            # При отсутствии live в данных тулбар показывает remote, а затем можно вернуть live
             page.evaluate("() => { const d = JSON.parse(JSON.stringify(window.D)); d.live = null; window.rebuild(d); }")
-            self.assertEqual(page.locator('[data-mode="snapshot"]').count(), 1)
+            self.assertEqual(page.locator('#barhost [data-mode-indicator="remote"]').count(), 1)
             page.evaluate(
                 "() => { const d = JSON.parse(JSON.stringify(window.D)); d.live = {root: '.'}; window.rebuild(d); }"
             )
-            self.assertEqual(page.locator('[data-mode="live"]').count(), 1)
+            self.assertEqual(page.locator('#barhost [data-mode-indicator="live"]').count(), 1)
 
             # Действия подписаны коротко, «Сохранить HTML» — только значок, легенды «изменено» нет
             self.assertEqual(page.locator('#barhost [data-a="open"]').text_content().strip(), "▾▾ Развернуть")
@@ -873,6 +879,8 @@ class PageUiTest(unittest.TestCase):
             view_page.goto(f"file://{exported_path}", wait_until="load")
             view_page.wait_for_selector("#root [data-file-card]")
             self.assertEqual(view_page.locator('#barhost [data-a="save-html"]').count(), 0)
+            # Сохранённая копия не показывает индикатор: канала у неё нет
+            self.assertEqual(view_page.locator("[data-mode-indicator]").count(), 0)
             view_page.click(f"{app_sel} > [data-file-summary]")
             view_page.wait_for_selector(f'{app_sel}[data-open][data-drawn="1"]')
             # Сохранённая копия не наследует пропорцию: открывается с равными колонками
@@ -884,6 +892,34 @@ class PageUiTest(unittest.TestCase):
                 view_page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost])[data-cmt-kind="sent"]').count(), 2
             )
             view_page.close()
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_mode_indicator_red_when_agent_silent(self):
+        with self.serve() as url:
+            page = self._context.new_page()
+            held = []
+            page.route("**/alive", lambda route: held.append(route))
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+
+            # До первого ответа alive состояние канала неизвестно: индикатора ещё нет
+            self.assertEqual(page.locator("[data-mode-indicator]").count(), 0)
+            self.assertGreaterEqual(len(held), 1)
+            for route in held:
+                route.fulfill(status=200, content_type="application/json", body='{"listening": false, "delivered": 0}')
+
+            # Слово остаётся режимом, красным становится цвет, причина — в подсказке
+            page.wait_for_selector('#barhost [data-mode-indicator="live"][data-listening="0"]')
+            indicator = page.locator('#barhost [data-mode-indicator="live"]')
+            self.assertIn("text-error", indicator.get_attribute("class"))
+            self.assertIn("Агент не слушает", indicator.get_attribute("title"))
+            # Первая загрузка без слушателя — без тоста; длинной строки в тулбаре больше нет
+            self.assertEqual(page.locator("#toast").inner_text().strip(), "")
+            self.assertEqual(page.locator("#agent-state").count(), 0)
+            self.assertNotIn("Агент не слушает", page.locator("#barhost").inner_text())
             page.close()
             self.assertEqual(errors, [])
 

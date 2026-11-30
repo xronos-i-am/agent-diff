@@ -1,6 +1,7 @@
 // Верхняя закреплённая панель управления: счётчик тредов, массовое сворачивание, повторный анализ и экспорт.
 import {Fragment} from 'preact';
 import {useEffect, useRef} from 'preact/hooks';
+import type {PageMode} from '../format.ts';
 import type {ReaskState} from '../talk.ts';
 import type {PageData} from '../types.ts';
 import {StatusEntry} from './ThreadView.tsx';
@@ -12,7 +13,10 @@ export function setBarHeight(el?: HTMLElement | null) {
 
 export interface ToolbarProps {
   view: boolean;
-  hasLive: boolean;
+  // Режим разбора: live — рабочее дерево, remote — фиксированная ревизия
+  mode: PageMode;
+  // Был ли ответ alive: до него канал неизвестен и индикатор не показывается
+  agentKnown: boolean;
   panelOpen: boolean;
   counts: {total: number; waiting: number};
   // Непрочитанные сообщения агента: счётчик живёт и после того, как агент закончил думать
@@ -43,6 +47,11 @@ const ACTION_BTN_CLS = `${TOOLBAR_BTN_CLS} gap-1.5`;
 const SAVE_TITLE = 'Сохранить страницу в HTML-файл';
 const FEEDBACK_TITLE = 'Претензия или пожелание о работе скилла agent-diff';
 const REPO_TITLE = 'Репозиторий agent-diff на GitHub';
+// Подсказка индикатора, пока канал жив: слово показывает режим, причина — состояние канала
+const MODE_TITLES: Record<PageMode, string> = {
+  live: 'Страница следит за правками рабочего дерева; агент слушает',
+  remote: 'Разбор фиксированной ревизии; агент слушает',
+};
 // Кнопки в стиле GitHub Primer: зелёная New issue и серая квадратная со значком репозитория
 const GITHUB_FOCUS_CLS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0969da]';
 const FEEDBACK_BTN_CLS =
@@ -70,7 +79,8 @@ function GitLabIcon({size = 14}: {size?: number}) {
 
 export function Toolbar({
   view,
-  hasLive,
+  mode,
+  agentKnown,
   panelOpen,
   counts,
   unreadCount,
@@ -116,6 +126,8 @@ export function Toolbar({
   const counterTitle = view
     ? `Тредов: ${counts.total}`
     : `Тредов: ${counts.total}; ждут ответа: ${counts.waiting}; непрочитанных сообщений агента: ${unreadCount}`;
+  // Слово показывает режим разбора, цвет — канал: красный, когда агент перестал слушать
+  const modeTitle = agentOff ?? MODE_TITLES[mode];
 
   return (
     <div id="barhost" class="sticky top-0 z-20">
@@ -170,7 +182,7 @@ export function Toolbar({
             Комменты
           </button>
         )}
-        {hasLive && !view && (
+        {mode === 'live' && !view && (
           <>
             <button
               type="button"
@@ -226,14 +238,18 @@ export function Toolbar({
             </span>
           )}
         </span>
-        <span id="agent-state" class="text-error font-semibold text-sm min-w-0 truncate" hidden={!agentOff}>
-          {agentOff || ''}
-        </span>
         {(Boolean(feedback) || Boolean(repo) || !view) && (
-          <div
-            class="ml-auto flex items-center gap-2 flex-nowrap justify-end min-w-0 shrink"
-            hidden={!showThinking && !feedback && !repo}
-          >
+          <div class="ml-auto flex items-center gap-2 flex-nowrap justify-end min-w-0 shrink">
+            {!view && agentKnown && (
+              <span
+                data-mode-indicator={mode}
+                data-listening={agentOff ? '0' : '1'}
+                class={`text-sm font-semibold shrink-0 whitespace-nowrap ${agentOff ? 'text-error' : 'text-success'}`}
+                title={modeTitle}
+              >
+                • {mode}
+              </span>
+            )}
             {!view && (
               <span
                 id="thinking"

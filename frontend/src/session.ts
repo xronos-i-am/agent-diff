@@ -49,6 +49,8 @@ export interface SessionApi {
   // Последние применённые данные страницы
   readonly data: PageData;
   readonly agentOff: string | null;
+  // Был ли уже ответ alive: до него состояние канала неизвестно, и индикатор не показывается
+  readonly agentKnown: boolean;
   readonly refreshingThreads: boolean;
   readonly reask: ReaskState | null;
   // Живой режим: heartbeat и long-poll; DOM-события pagehide/pageshow зовут bye/resume из страницы
@@ -80,6 +82,8 @@ export function createSession(opts: SessionOptions): SessionApi {
   const talk = createTalk(opts.initialData);
   let data = opts.initialData;
   let agentOff: string | null = null;
+  // Первый ответ alive только задаёт состояние: тост — про переход «слушал → перестал», не про загрузку
+  let aliveAnswered = false;
   let refreshingThreads = false;
   let pendingData: PageData | null = null;
   // Тост о готовом повторном анализе, отложенный скрытой вкладкой до её возвращения
@@ -94,9 +98,18 @@ export function createSession(opts: SessionOptions): SessionApi {
 
   const notify = () => onChange();
   const setAgentOff = (next: string | null) => {
-    if (next === agentOff) return;
+    const wasOff = agentOff;
+    const first = !aliveAnswered;
+    aliveAnswered = true;
+    if (next === wasOff) {
+      // Первый ответ делает канал известным, даже когда состояние не изменилось
+      if (first) notify();
+      return;
+    }
     agentOff = next;
     notify();
+    // Страница была зелёной и канал пропал: человеку нужен тост, на старте его нет
+    if (!first && next !== null && wasOff === null) onToast(next);
   };
 
   // Слияние файлов по key и path + patch: прежний объект хранит раскрытые строки view, а при смене key
@@ -347,6 +360,7 @@ export function createSession(opts: SessionOptions): SessionApi {
     if (started) return;
     started = true;
     disposed = false;
+    aliveAnswered = false;
     generation++;
     scheduleHeartbeat();
     void listenLoop(generation);
@@ -378,6 +392,9 @@ export function createSession(opts: SessionOptions): SessionApi {
     },
     get agentOff() {
       return agentOff;
+    },
+    get agentKnown() {
+      return aliveAnswered;
     },
     get refreshingThreads() {
       return refreshingThreads;

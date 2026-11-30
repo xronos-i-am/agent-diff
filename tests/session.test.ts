@@ -161,6 +161,64 @@ test('heartbeat: 5 с, пока агент не слушает, 60 с, когд�
   session.dispose();
 });
 
+test('индикатор: первый ответ молчит, а тост — только при переходе «слушал → перестал»', async () => {
+  let listening = false;
+  let broken = false;
+  const {session, toasts} = setup(page(), {
+    alive: () => {
+      if (broken) throw new Error('нет сервера');
+      return {listening, delivered: 0};
+    },
+  });
+
+  // Загрузка без слушателя: красное состояние есть, тоста нет
+  assert.equal(session.agentKnown, false);
+  session.scheduleHeartbeat();
+  await flush();
+  assert.equal(session.agentKnown, true);
+  assert.match(session.agentOff ?? '', /не слушает/);
+  assert.deepEqual(toasts, []);
+
+  // Агент начал слушать: индикатор зеленеет без тоста
+  listening = true;
+  session.scheduleHeartbeat();
+  await flush();
+  assert.equal(session.agentOff, null);
+  assert.deepEqual(toasts, []);
+
+  // Слушал и перестал: один тост, повторный красный его не дублирует
+  listening = false;
+  session.scheduleHeartbeat();
+  await flush();
+  assert.deepEqual(toasts, ['Агент не слушает: комментарии не дойдут']);
+  session.scheduleHeartbeat();
+  await flush();
+  assert.equal(toasts.length, 1);
+
+  // Сервер пропал из зелёного: другой текст, тоже один тост
+  listening = true;
+  session.scheduleHeartbeat();
+  await flush();
+  broken = true;
+  session.scheduleHeartbeat();
+  await flush();
+  assert.match(session.agentOff ?? '', /Сервер страницы не отвечает/);
+  assert.deepEqual(toasts.slice(1), ['Сервер страницы не отвечает: комментарии не дойдут']);
+  session.dispose();
+});
+
+test('первый зелёный ответ alive перерисовывает страницу, хотя agentOff не менялся', async () => {
+  const {session, changes} = setup(page(), {alive: () => ({listening: true, delivered: 0})});
+  assert.equal(session.agentKnown, false);
+  assert.equal(changes(), 0);
+  session.scheduleHeartbeat();
+  await flush();
+  assert.equal(session.agentKnown, true);
+  assert.equal(session.agentOff, null);
+  assert.ok(changes() >= 1);
+  session.dispose();
+});
+
 test('heartbeat: недоставленное сообщение и повторный анализ держат 5 с до доставки', async (t: TestContext) => {
   t.mock.timers.enable({apis: ['setTimeout']});
   let delivered = 0;

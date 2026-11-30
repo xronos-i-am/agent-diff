@@ -12,6 +12,7 @@ import {
   mergeOpenState,
   messageLinks,
   movedTitle,
+  pageMode,
   plural,
   previewText,
   stat,
@@ -146,6 +147,13 @@ test('docMode: вычитка включается только настройк
   assert.equal(docMode({live: {doc: []}}), true);
   assert.equal(docMode({live: {doc: null}}), false);
   assert.equal(docMode({live: null}), false);
+});
+
+test('pageMode: рабочее дерево — live, фиксированная ревизия — remote', () => {
+  assert.equal(pageMode({live: {}}), 'live');
+  assert.equal(pageMode({live: {doc: null}}), 'live');
+  assert.equal(pageMode({live: null}), 'remote');
+  assert.equal(pageMode({}), 'remote');
 });
 
 test('clampSplit: доля левой колонки в 15–85% с шагом 0.1% и округлением', () => {

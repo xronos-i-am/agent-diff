@@ -1112,14 +1112,13 @@ export function App({initialData, categories}: AppProps) {
       <Toolbar
         view={view}
         hasLive={Boolean(data.live)}
-        hasFresh={data.files.some(f => Boolean(f.fresh?.length))}
         panelOpen={panelOpen}
         counts={counts}
         unreadCount={unreadList.length}
         thinkingIds={thinkingIds}
         reask={session.reask}
         agentOff={session.agentOff}
-        canRefreshThreads={Boolean(data.review)}
+        review={data.review}
         refreshingThreads={session.refreshingThreads}
         feedback={data.feedback}
         repo={data.feedback_repo}

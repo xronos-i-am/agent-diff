@@ -389,7 +389,6 @@ class DocReading(RepoCase):
         live.refresh(self.out())
         cur = live.load(self.out(), data["head"])
         self.assertEqual(cur["files"][0]["lines"], ["# Один", "", "правка"])
-        self.assertEqual(cur["files"][0]["fresh"], [3])
 
 
 class ReviewMode(RepoCase):
@@ -823,24 +822,13 @@ class Analysis(RepoCase):
         self.change()
         self.assertEqual(self.analysis("HEAD..HEAD")["files"], [])
 
-    def test_fresh_lines_go_to_their_file(self):
-        self.commit("a.txt", b"one\n")
-        self.commit("b.txt", b"two\n")
-        target = self.mechanics("HEAD~..HEAD")
-        self.assertEqual(target.data({"b.txt": [1]})["files"][0]["fresh"], [1])
-        self.assertEqual(target.data({"a.txt": [1]})["files"][0]["fresh"], [])
-
-    def test_key_follows_file_and_its_fresh_lines(self):
-        """По ключу страница перерисовывает только изменившиеся файлы: серые строки — тоже изменение."""
+    def test_key_follows_file(self):
+        """По ключу страница перерисовывает только изменившиеся файлы."""
         self.change()
         target = self.mechanics("HEAD~..HEAD")
-
-        def key(fresh=None):
-            return target.data(fresh)["files"][0]["key"]
-
-        self.assertRegex(key(), "^[0-9a-f]{16}$")
-        self.assertEqual(key(), key())
-        self.assertNotEqual(key(), key({"a.txt": [1]}))
+        key = target.data()["files"][0]["key"]
+        self.assertRegex(key, "^[0-9a-f]{16}$")
+        self.assertEqual(key, target.data()["files"][0]["key"])
 
 
 class Command(RepoCase):
@@ -906,13 +894,13 @@ class Command(RepoCase):
         self.assertIn("rename to renamed.txt", other)
         self.assertNotIn("+three", other)
 
-    def test_map_carries_key_and_no_fresh_lines(self):
+    def test_map_carries_key_without_fresh_lines(self):
         self.change()
         out = os.path.join(self.tmp, "out")
         self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
         with open(os.path.join(out, "map.json")) as f:
             (file,) = json.load(f)["files"]
-        self.assertEqual(file["fresh"], [])
+        self.assertNotIn("fresh", file)
         self.assertRegex(file["key"], "^[0-9a-f]{16}$")
 
     def add_submodule(self):

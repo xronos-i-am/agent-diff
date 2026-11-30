@@ -1,5 +1,4 @@
-"""Дельта между снимками: куда уехали файл и строка и какие строки появились — на настоящем git;
-таблицы remap — внутренний шов модуля."""
+"""Дельта между снимками: куда уехали файл и строка — на настоящем git; таблицы remap — внутренний шов модуля."""
 
 import os
 import shutil
@@ -89,14 +88,13 @@ class DeltaTest(unittest.TestCase):
     def test_same_snapshot_changes_nothing(self):
         head = self.commit({"a.txt": "a\n"})
         d = delta.delta(self.repo, head, head, 50)
-        self.assertEqual((d.missing, d.path("a.txt"), d.line("a.txt", 1), d.fresh()), (False, "a.txt", 1, {}))
+        self.assertEqual((d.missing, d.path("a.txt"), d.line("a.txt", 1)), (False, "a.txt", 1))
 
     def test_line_follows_edits_above(self):
         d = self.delta({"a.txt": "one\ntwo\nthree\n"}, {"a.txt": "NEW\none\nTWO\nthree\n"})
         self.assertFalse(d.missing)
         self.assertEqual(d.path("a.txt"), "a.txt")
         self.assertEqual([d.line("a.txt", n) for n in (1, 2, 3)], [2, 3, 4])
-        self.assertEqual(d.fresh(), {"a.txt": [1, 3]})
 
     def test_untouched_file_stays(self):
         d = self.delta({"a.txt": "a\n", "b.txt": "b\n"}, {"a.txt": "A\n"})
@@ -105,50 +103,37 @@ class DeltaTest(unittest.TestCase):
     def test_deleted_line_is_gone(self):
         d = self.delta({"a.txt": "one\ntwo\nthree\n"}, {"a.txt": "one\nthree\n"})
         self.assertEqual([d.line("a.txt", n) for n in (1, 2, 3)], [1, None, 2])
-        self.assertEqual(d.fresh(), {})
 
     def test_deleted_line_like_file_header_keeps_next_hunks(self):
         body = "".join(f"line{n}\n" for n in range(1, 8))
         d = self.delta({"a.txt": f"-- x\n{body}last\n"}, {"a.txt": f"{body}LAST\n"})
         self.assertEqual([d.line("a.txt", n) for n in (1, 2, 9)], [None, 1, 8])
-        self.assertEqual(d.fresh(), {"a.txt": [8]})
-
-    def test_path_with_space(self):
-        self.assertEqual(self.delta({"my file.txt": "a\n"}, {"my file.txt": "b\n"}).fresh(), {"my file.txt": [1]})
 
     def test_quoted_path(self):
         name = "tab\tname.txt"
         d = self.delta({name: "a\nb\n"}, {name: "NEW\na\nb\n"})
-        self.assertEqual((d.line(name, 2), d.fresh()), (3, {name: [1]}))
-
-    def test_user_diff_prefix_does_not_change_paths(self):
-        sh("git", "config", "diff.noprefix", "true", cwd=self.repo)
-        self.assertEqual(self.delta({"a.txt": "a\n"}, {"a.txt": "b\n"}).fresh(), {"a.txt": [1]})
+        self.assertEqual(d.line(name, 2), 3)
 
     def test_renamed_file_takes_its_lines_along(self):
         text = "".join(f"line{n}\n" for n in range(9))
         d = self.delta({"old.txt": text}, {"old.txt": None, "new.txt": "top\n" + text + "tail\n"})
         self.assertEqual(d.path("old.txt"), "new.txt")
         self.assertEqual(d.line("old.txt", 9), 10)
-        self.assertEqual(d.fresh(), {"new.txt": [1, 11]})
 
     def test_file_renamed_without_edits(self):
         text = "".join(f"line{n}\n" for n in range(9))
         d = self.delta({"old.txt": text}, {"old.txt": None, "new.txt": text})
-        self.assertEqual((d.path("old.txt"), d.line("old.txt", 9), d.fresh()), ("new.txt", 9, {}))
+        self.assertEqual((d.path("old.txt"), d.line("old.txt", 9)), ("new.txt", 9))
 
     def test_deleted_file_has_no_path_and_no_lines(self):
         d = self.delta({"keep.txt": "k\n", "gone.txt": "a\n"}, {"gone.txt": None})
-        self.assertEqual((d.path("gone.txt"), d.line("gone.txt", 1), d.fresh()), (None, None, {}))
-
-    def test_new_file_is_all_fresh(self):
-        self.assertEqual(self.delta({"a.txt": "a\n"}, {"b.txt": "1\n2\n"}).fresh(), {"b.txt": [1, 2]})
+        self.assertEqual((d.path("gone.txt"), d.line("gone.txt", 1)), (None, None))
 
     def test_missing_snapshot_is_told_and_keeps_paths_and_lines(self):
         head = self.commit({"a.txt": "a\n"})
         d = delta.delta(self.repo, "0" * 40, head, 50)
         self.assertTrue(d.missing)
-        self.assertEqual((d.path("a.txt"), d.line("a.txt", 7), d.fresh()), ("a.txt", 7, {}))
+        self.assertEqual((d.path("a.txt"), d.line("a.txt", 7)), ("a.txt", 7))
 
 
 if __name__ == "__main__":

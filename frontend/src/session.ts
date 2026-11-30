@@ -99,8 +99,8 @@ export function createSession(opts: SessionOptions): SessionApi {
     notify();
   };
 
-  // Слияние файлов по key и path + patch: прежний объект хранит раскрытые строки view, а при обновлении одного
-  // fresh без смены patch раскрытый контекст переносится на новый файл
+  // Слияние файлов по key и path + patch: прежний объект хранит раскрытые строки view, а при смене key
+  // без смены patch раскрытый контекст переносится на новый файл
   const mergeFiles = (next: PageData) => {
     const knownByKey = new Map(data.files.map(f => [f.key, f]));
     const knownByPath = new Map(data.files.map(f => [filePath(f), f]));

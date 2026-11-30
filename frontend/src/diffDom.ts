@@ -420,20 +420,6 @@ export function firstVisibleDiffRow(cardEl: Element, barBottom: number): Element
   return firstBelowBottom([...pane.querySelectorAll('[data-diff-row]')], barBottom);
 }
 
-// Точечное обновление отметок fresh на номерах строк без перерисовки diff2html
-export function syncFreshInDiff(el: HTMLElement, fresh?: number[]) {
-  const rightPane = el.querySelectorAll('[data-diff-pane]')[1];
-  if (!rightPane) return;
-  const fr = new Set(fresh || []);
-  for (const tr of rightPane.querySelectorAll('[data-diff-row]')) {
-    const ln = tr.querySelector<HTMLElement>('.d2h-code-side-linenumber');
-    if (!ln) continue;
-    const n = lineNum(tr);
-    if (n !== null && fr.has(n)) ln.dataset.fresh = '1';
-    else delete ln.dataset.fresh;
-  }
-}
-
 function tagDiffStructure(el: Element) {
   el.querySelectorAll('.d2h-file-side-diff').forEach((pane, s) => {
     const side: Side = s === 0 ? 'old' : 'new';
@@ -496,7 +482,7 @@ function renderDoc(f: AnalysisFile, el: HTMLElement, onRendered: () => void) {
   markup.diagrams(sides[0], renderDiagram, {theme: diagramTheme(), onRendered});
 }
 
-function decorateMovesAndFresh(
+function decorateMoves(
   f: AnalysisFile,
   pairs: MovePair[],
   el: HTMLElement,
@@ -508,7 +494,6 @@ function decorateMovesAndFresh(
   const R = [...sides[1].querySelectorAll('[data-diff-row]')];
   const mo = new Set(f.moved_old || []);
   const mn = new Set(f.moved_new || []);
-  if (f.fresh?.length) syncFreshInDiff(el, f.fresh);
   for (const tr of L) {
     const n = lineNum(tr);
     if (n !== null && mo.has(n) && tr.querySelector('.d2h-del')) {
@@ -649,7 +634,7 @@ export function drawDiff(
   ui.highlightCode();
   tagDiffStructure(staging);
   if (isDoc(file, data)) renderDoc(file, staging, () => alignRows(el));
-  decorateMovesAndFresh(file, data.pairs, staging, onJump);
+  decorateMoves(file, data.pairs, staging, onJump);
   expandControls(file, staging, onBeforeExpand, onRedraw);
   const lost = syncThreadsInDiff(staging, threads, view, actions, false);
   if (file.truncated) {

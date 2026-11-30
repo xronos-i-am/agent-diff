@@ -7,8 +7,6 @@
   --sent: rgba(9, 105, 218, 0.12);
   --mine: #ddf4ff;
   --mine-edge: #54aeff;
-  --fresh: #d0d7de;
-  --fresh-fg: #424a53;
   --md-error: #cf222e;
   --md-error-bg: color-mix(in oklab, #cf222e 8%, transparent);
 }
@@ -21,8 +19,6 @@
     --sent: rgba(68, 147, 248, 0.16);
     --mine: #0c2d6b;
     --mine-edge: #1f6feb;
-    --fresh: #30363d;
-    --fresh-fg: #c9d1d9;
     --md-error: #ff7b72;
   }
 }
@@ -110,11 +106,6 @@
 td[data-mv],
 [data-mv] td {
   background: var(--moved) !important;
-}
-/* Строка, которой не было в разобранном снимке: серый номер, а не текст — код читается как обычно */
-td.d2h-code-side-linenumber[data-fresh] {
-  background: var(--fresh) !important;
-  color: var(--fresh-fg) !important;
 }
 [data-picked] td {
   background: var(--sent) !important;

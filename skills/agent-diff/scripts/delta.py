@@ -1,5 +1,5 @@
-"""Дельта: изменения между двумя снимками одного разбора — куда уехал файл, куда уехала строка и какие
-строки появились. Форму ханков git знает только этот модуль."""
+"""Дельта: изменения между двумя снимками одного разбора — куда уехал файл и куда уехала строка.
+Форму ханков git знает только этот модуль."""
 
 from gitcmd import DIFF, git
 from patch import parse_diff
@@ -25,11 +25,10 @@ class Delta:
     """Изменения от снимка к снимку. missing — снимка уже нет в репозитории: о правках ничего не известно,
     и пути и строки остаются как есть."""
 
-    def __init__(self, moved=None, hunks=None, fresh=None, missing=False):
+    def __init__(self, moved=None, hunks=None, missing=False):
         # moved — новый путь переименованного файла по старому, у удалённого None; hunks — ханки -U0
         # по старому пути
         self._moved, self._hunks, self.missing = moved or {}, hunks or {}, missing
-        self._fresh = fresh or {}
 
     def path(self, path):
         """Путь файла path старого снимка в новом; файл удалён — None."""
@@ -40,10 +39,6 @@ class Delta:
         if self.path(path) is None:
             return None
         return remap(self._hunks.get(path, []), n)
-
-    def fresh(self):
-        """Строки нового снимка, которых не было в старом, по путям нового снимка."""
-        return self._fresh
 
 
 # Дифф пары снимков не меняется, а нужен на каждый запрос страницы: пар за разбор столько, сколько
@@ -83,12 +78,9 @@ def delta(root, frm, to, renames):
         if moved is None:
             # Git не сравнил снимки — одного из них нет. Не в кеш: снимок может вернуться в репозиторий
             return Delta(missing=True)
-        hunks, fresh = {}, {}
+        hunks = {}
         for f in parse_diff(r.stdout):
             if f.old and f.hunks:
                 hunks[f.old] = [(h.old_start, h.old_count, h.new_start, h.new_count) for h in f.hunks]
-            lines = [n for h in f.hunks for n in range(h.new_start, h.new_start + h.new_count)]
-            if f.new and lines:
-                fresh[f.new] = lines
-        _deltas[key] = Delta(moved, hunks, fresh)
+        _deltas[key] = Delta(moved, hunks)
     return _deltas[key]

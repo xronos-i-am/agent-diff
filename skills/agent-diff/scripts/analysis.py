@@ -59,8 +59,8 @@ class Analysis:
         self.env = [] if has_difft else [NO_DIFFT]
         self.env_text = env_text(self.env)
 
-    def file(self, e, category, fresh):
-        """Файл разбора: fresh — его строки, которых не было в разобранном снимке."""
+    def file(self, e, category):
+        """Файл разбора."""
         old, head = self.target.old, self.target.head
         patch = "" if e.binary else patch_for(self.root, e, old, head, self.renames)
         moved_add, moved_del = self.moved.counts(e)
@@ -80,14 +80,12 @@ class Analysis:
             "lines": head_lines(self.root, e, head, patch),
             "moved_old": self.moved.old_lines(e),
             "moved_new": self.moved.new_lines(e),
-            "fresh": fresh,
         }
         f["key"] = file_key(f)
         return f
 
-    def data(self, fresh=None):
-        """Данные страницы. fresh — строки файлов по новому пути, которых не было в разобранном снимке:
-        их называет живой разбор."""
+    def data(self):
+        """Данные страницы."""
         category = {id(e): k for k, es in self.groups.items() for e in es}
         return {
             "title": self.target.title,
@@ -100,7 +98,7 @@ class Analysis:
             "repo": os.path.basename(self.root),
             "old": self.target.old,
             "head": self.target.head,
-            "files": pmap(lambda e: self.file(e, category[id(e)], (fresh or {}).get(e.new, [])), self.items),
+            "files": pmap(lambda e: self.file(e, category[id(e)]), self.items),
             "card": self.card,
             "pairs": [
                 {"from": a, "from_start": a1, "from_end": a2, "to": b, "to_start": b1, "to_end": b2}

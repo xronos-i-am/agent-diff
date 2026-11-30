@@ -1,6 +1,6 @@
 """Правки рабочего дерева после разбора: сервер страницы снимает рабочее дерево заново и показывает
-новый дифф без нового анализа. Строки, изменённые с разобранного снимка, страница помечает серыми
-номерами, а комментарии агента и сообщения человека переезжают на свои строки нового снимка."""
+новый дифф без нового анализа. Комментарии агента и сообщения человека переезжают на свои строки
+нового снимка."""
 
 import annotate
 import catalog
@@ -33,8 +33,7 @@ def refresh(path):
     if target.head == m["head"]:
         catalog.remove_live(path)
         return True
-    fresh = delta(root, m["head"], target.head, cfg["renames"]).fresh()
-    data = Analysis(root, target, cfg["renames"], cfg["min_lines"]).data(fresh)
+    data = Analysis(root, target, cfg["renames"], cfg["min_lines"]).data()
     data["analyzed"] = m["head"]
     data["live"] = cfg
     catalog.write_live(path, data)

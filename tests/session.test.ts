@@ -319,7 +319,7 @@ test('applyData сливает файлы по key и переносит рас�
   assert.equal(session.data.version, 'v2');
   assert.deepEqual(seenBeforeRebuild, [{old: 'a.py', view: 'раскрытое'}]);
 
-  // Файл без key узнаётся по пути: fresh обновился, patch тот же — view переезжает
+  // Файл без key узнаётся по пути: ключ сменился, patch тот же — view переезжает
   session.applyData(page({version: 'v3', files: [{old: 'a.py', new: 'a.py', patch: 'p1'}]}));
   assert.equal(session.data.files[0].view, 'раскрытое');
 

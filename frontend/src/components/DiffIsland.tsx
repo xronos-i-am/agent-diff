@@ -6,7 +6,6 @@ import {
   cleanupCommentRows,
   drawDiff,
   type LostThread,
-  syncFreshInDiff,
   syncThreadsInDiff,
   threadSignature,
 } from '../diffDom.ts';
@@ -52,8 +51,6 @@ export interface DiffIslandProps {
   onRegister: (index: number, handle: DiffHandle | null) => void;
 }
 
-const freshSignature = (fresh?: number[]): string => (fresh || []).join(',');
-
 // Копия отрисованной схемы с её натуральным размером: окно вписывает SVG, не вызывая mermaid заново
 function diagramSource(svg: SVGSVGElement): DiagramSource | null {
   const box = svg.viewBox?.baseVal;
@@ -90,12 +87,10 @@ export function DiffIsland({
   const diffRef = useRef<HTMLDivElement>(null);
   const drawnRef = useRef(false);
   const renderedPatchRef = useRef<string | null>(null);
-  const renderedFreshRef = useRef<string>('');
   const [lostThreads, setLostThreads] = useState<LostThread[]>([]);
   const [diagram, setDiagram] = useState<DiagramSource | null>(null);
 
   const patch = file.patch || '';
-  const freshKey = freshSignature(file.fresh);
   const lineThreads = useMemo(() => threads.filter(t => t.line !== null && t.line !== undefined), [threads]);
   const sig = useMemo(() => threadsSignature(lineThreads, view), [lineThreads, view]);
 
@@ -118,7 +113,6 @@ export function DiffIsland({
       cur.onJump,
     );
     renderedPatchRef.current = cur.file.patch || '';
-    renderedFreshRef.current = freshSignature(cur.file.fresh);
     setLostThreads(lost);
   };
 
@@ -175,15 +169,6 @@ export function DiffIsland({
     latestRef.current.file.view = undefined;
     redrawDiff();
   }, [patch, open]);
-
-  // Смена только fresh-отметок без смены patch: обновляем атрибуты номеров строк без перерисовки diff2html
-  useLayoutEffect(() => {
-    const diffEl = diffRef.current;
-    if (!diffEl || !drawnRef.current) return;
-    if (renderedFreshRef.current === freshKey) return;
-    renderedFreshRef.current = freshKey;
-    syncFreshInDiff(diffEl, latestRef.current.file.fresh);
-  }, [freshKey]);
 
   useEffect(() => {
     const detailsEl = detailsRef.current;

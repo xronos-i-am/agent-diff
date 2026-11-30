@@ -2,6 +2,7 @@
 import {Fragment} from 'preact';
 import {useEffect, useRef} from 'preact/hooks';
 import type {ReaskState} from '../talk.ts';
+import type {PageData} from '../types.ts';
 import {StatusEntry} from './ThreadView.tsx';
 
 export function setBarHeight(el?: HTMLElement | null) {
@@ -12,7 +13,6 @@ export function setBarHeight(el?: HTMLElement | null) {
 export interface ToolbarProps {
   view: boolean;
   hasLive: boolean;
-  hasFresh: boolean;
   panelOpen: boolean;
   counts: {total: number; waiting: number};
   // Непрочитанные сообщения агента: счётчик живёт и после того, как агент закончил думать
@@ -20,8 +20,8 @@ export interface ToolbarProps {
   thinkingIds: number[];
   reask: ReaskState | null;
   agentOff: string | null;
-  // Разбор по PR/MR: кнопка сама перечитывает открытые обсуждения через сервер
-  canRefreshThreads: boolean;
+  // Разбор по PR/MR: кнопка «Комменты» сама перечитывает открытые обсуждения через сервер
+  review?: PageData['review'];
   refreshingThreads: boolean;
   // Адрес формы фидбека из данных страницы: в экспорте кнопка — ссылка на неё
   feedback?: string;
@@ -39,6 +39,8 @@ export interface ToolbarProps {
 }
 
 const TOOLBAR_BTN_CLS = 'btn btn-sm text-base shrink-0 whitespace-nowrap';
+const ACTION_BTN_CLS = `${TOOLBAR_BTN_CLS} gap-1.5`;
+const SAVE_TITLE = 'Сохранить страницу в HTML-файл';
 const FEEDBACK_TITLE = 'Претензия или пожелание о работе скилла agent-diff';
 const REPO_TITLE = 'Репозиторий agent-diff на GitHub';
 // Кнопки в стиле GitHub Primer: зелёная New issue и серая квадратная со значком репозитория
@@ -49,10 +51,19 @@ const REPO_BTN_CLS =
   'h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-md border border-[#d0d7de] bg-[#f6f8fa] text-[#24292f] cursor-pointer hover:bg-[#f3f4f6] dark:border-[#30363d] dark:bg-[#21262d] dark:text-[#c9d1d9] dark:hover:bg-[#30363d]';
 
 // Значок GitHub рисуется в самой странице: внешних картинок у неё нет
-function GitHubIcon() {
+function GitHubIcon({size = 16}: {size?: number}) {
   return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor" class="inline-block">
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" fill="currentColor" class="inline-block">
       <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8c0-4.42-3.58-8-8-8z" />
+    </svg>
+  );
+}
+
+// Значок GitLab — тот же встроенный монохромный контур, что и у GitHub
+function GitLabIcon({size = 14}: {size?: number}) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" fill="currentColor" class="inline-block">
+      <path d="m23.6004 9.5927-.0337-.0862L20.3.9814a.851.851 0 0 0-.3362-.405.8748.8748 0 0 0-.9997.0539.8748.8748 0 0 0-.29.4399l-2.2055 6.748H7.5375l-2.2057-6.748a.8573.8573 0 0 0-.29-.4412.8748.8748 0 0 0-.9997-.0537.8585.8585 0 0 0-.3362.4049L.4332 9.5015l-.0325.0862a6.0657 6.0657 0 0 0 2.0119 7.0105l.0113.0087.03.0213 4.976 3.7264 2.462 1.8633 1.4995 1.1321a1.0085 1.0085 0 0 0 1.2197 0l1.4995-1.1321 2.4619-1.8633 5.006-3.7489.0125-.01a6.0682 6.0682 0 0 0 2.0094-7.003z" />
     </svg>
   );
 }
@@ -60,14 +71,13 @@ function GitHubIcon() {
 export function Toolbar({
   view,
   hasLive,
-  hasFresh,
   panelOpen,
   counts,
   unreadCount,
   thinkingIds,
   reask,
   agentOff,
-  canRefreshThreads,
+  review,
   refreshingThreads,
   feedback,
   repo,
@@ -133,41 +143,44 @@ export function Toolbar({
             </span>
           )}
         </button>
-        <button type="button" class={TOOLBAR_BTN_CLS} data-a="open" onClick={onExpandAll}>
-          🔽 Развернуть всё
+        <button type="button" class={ACTION_BTN_CLS} data-a="open" title="Развернуть все файлы" onClick={onExpandAll}>
+          <span aria-hidden="true">▾▾</span> Развернуть
         </button>
-        <button type="button" class={TOOLBAR_BTN_CLS} data-a="close" onClick={onCollapseAll}>
-          🔼 Свернуть всё
+        <button type="button" class={ACTION_BTN_CLS} data-a="close" title="Свернуть все файлы" onClick={onCollapseAll}>
+          <span aria-hidden="true">▴▴</span> Свернуть
         </button>
-        {canRefreshThreads && !view && (
+        {review && !view && (
           <button
             type="button"
-            class={`${TOOLBAR_BTN_CLS} gap-1.5`}
+            class={ACTION_BTN_CLS}
             data-a="refresh-threads"
             data-loading={refreshingThreads ? '1' : undefined}
             disabled={refreshingThreads}
-            title="Перечитать открытые обсуждения PR/MR прямо через GitHub или GitLab, без агента"
+            title="Перечитать открытые обсуждения PR/MR без агента"
             onClick={onRefreshThreads}
           >
             {refreshingThreads ? (
               <span class="loading loading-spinner loading-xs" />
             ) : (
-              <span aria-hidden="true">🔄</span>
+              <>
+                {review.kind === 'mr' ? <GitLabIcon /> : <GitHubIcon size={14} />}
+                <span aria-hidden="true">⇣</span>
+              </>
             )}{' '}
-            Обсуждения PR/MR
+            Комменты
           </button>
         )}
         {hasLive && !view && (
           <>
             <button
               type="button"
-              class={TOOLBAR_BTN_CLS}
+              class={ACTION_BTN_CLS}
               data-a="reanalyze"
               hidden={Boolean(agentOff)}
-              title="Агент разберёт текущее рабочее дерево заново и запишет аннотацию с нуля, очистив прежние"
+              title="Разобрать текущее рабочее дерево заново"
               onClick={() => confirmRef.current?.showModal()}
             >
-              🔄 Повторный анализ
+              <span aria-hidden="true">↻</span> Заново
             </button>
             <dialog ref={confirmRef} class="modal" data-a="reanalyze-confirm">
               <div class="modal-box">
@@ -197,23 +210,19 @@ export function Toolbar({
         {!view && (
           <button
             type="button"
-            class={TOOLBAR_BTN_CLS}
+            class="btn btn-sm w-8 px-0 shrink-0"
             data-a="save-html"
-            title="Сохранить страницу в HTML-файл для чтения с сетью"
+            title={SAVE_TITLE}
+            aria-label={SAVE_TITLE}
             onClick={onSaveHtml}
           >
-            💾 Сохранить HTML
+            <span aria-hidden="true">💾</span>
           </button>
         )}
         <span class="flex flex-nowrap gap-1.5 text-sm text-base-content/60 flex-1 min-w-0 overflow-hidden whitespace-nowrap">
           {!view && (
             <span class="inline-block px-1.5 rounded truncate min-w-0" style={{background: 'var(--mine)'}}>
               выделите строки — 💬 агенту
-            </span>
-          )}
-          {hasFresh && (
-            <span class="inline-block px-1.5 rounded truncate min-w-0" style={{background: 'var(--fresh)'}}>
-              изменено
             </span>
           )}
         </span>

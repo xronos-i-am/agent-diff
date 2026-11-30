@@ -1,4 +1,4 @@
-"""Правки рабочего дерева после разбора: серые строки, перенос аннотации и сообщений
+"""Правки рабочего дерева после разбора: перенос аннотации и сообщений
 и пересборка данных страницы на настоящем git."""
 
 import base64
@@ -115,7 +115,7 @@ class LiveTest(unittest.TestCase):
         self.assertIn("+FIX", data["files"][0]["patch"])
         self.assertIn("+EDIT", data["files"][0]["patch"])
 
-    def test_edit_after_review_is_shown_with_fresh_lines_and_moved_comment(self):
+    def test_edit_after_review_is_shown_with_moved_comment(self):
         self.write("a.py", self.lines("line1 line2 line3 line4 FIX line6 line7 line8 line9 line10"))
         analyzed = self.prepare()["head"]
         self.annotate([{"path": "a.py", "side": "new", "line": 5, "text": "о правке"}])
@@ -130,19 +130,18 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(data["analyzed"], analyzed)
         (f,) = data["files"]
         self.assertIn("+FIX2", f["patch"])
-        self.assertEqual(f["fresh"], [2, 3, 7])
         self.assertEqual(
             [(d["anchor"]["path"], d["anchor"]["side"], d["anchor"]["start"]) for d in data["discussions"]],
             [("a.py", "new", 7)],
         )
 
-    def test_live_file_is_written_with_fresh_lines_and_keys(self):
+    def test_live_file_is_written_with_keys(self):
         self.write("a.py", self.lines("line1 FIX"))
         analyzed = self.prepare()
         self.write("a.py", self.lines("line1 FIX line3"))
         self.assertTrue(live.refresh(self.dir))
         file = catalog.read_live(self.dir)["files"][0]
-        self.assertEqual(file["fresh"], [3])
+        self.assertNotIn("fresh", file)
         self.assertRegex(file["key"], "^[0-9a-f]{16}$")
         self.assertNotEqual(file["key"], analyzed["files"][0]["key"])
 
@@ -171,7 +170,6 @@ class LiveTest(unittest.TestCase):
         self.assertIsNone(catalog.read_live(self.dir))
         data = page_data(self.dir)
         self.assertEqual(data["head"], analyzed)
-        self.assertEqual(data["files"][0]["fresh"], [])
 
     def test_file_changed_only_after_review_is_unreviewed(self):
         self.write("a.py", self.lines("line1 FIX"))
@@ -182,7 +180,6 @@ class LiveTest(unittest.TestCase):
         data = page_data(self.dir)
         paths = [f["new"] for f in data["files"]]
         b = paths.index("b.py")
-        self.assertEqual(data["files"][b]["fresh"], [1, 2])
         unreviewed = [g for g in data["ann"]["groups"] if any(x["file"] == b for x in g["files"])]
         self.assertEqual([g["title"] for g in unreviewed], ["Без разбора"])
 

@@ -338,7 +338,11 @@ class PageUiTest(unittest.TestCase):
             header = page.locator('[data-file-card][data-path="src/app.py"] .__ad-file-cmts')
             self.assertIn("устарело", header.text_content())
             self.assertIn("Решён в PR/MR", header.text_content())
-            self.assertTrue(page.locator('[data-a="refresh-threads"]').is_visible())
+            refresh = page.locator('[data-a="refresh-threads"]')
+            self.assertTrue(refresh.is_visible())
+            self.assertIn("Комменты", refresh.inner_text())
+            self.assertEqual(refresh.get_attribute("title"), "Перечитать открытые обсуждения PR/MR без агента")
+            self.assertEqual(refresh.locator("svg").get_attribute("viewBox"), "0 0 16 16")
             self.assertTrue(page.locator("[data-external-url]").first.get_attribute("href").startswith("https://"))
 
             # Локальное «решено» сворачивает карточку в строку, но не снимает бейджи источника и статуса PR/MR
@@ -350,6 +354,16 @@ class PageUiTest(unittest.TestCase):
             self.assertIn("GitHub", text)
             self.assertIn("обсудим локально", text)
             self.assertEqual(collapsed.locator("[data-external-resolved]").count(), 0)
+
+            # Логотип у «Комментов» — платформы разбора: у MR это GitLab
+            m = catalog.read_analysis(self.review)
+            m["review"] = {**m["review"], "kind": "mr"}
+            catalog.write_analysis(self.review, m, "", "")
+            page.reload(wait_until="load")
+            mr_refresh = page.locator('[data-a="refresh-threads"]')
+            mr_refresh.wait_for()
+            self.assertIn("Комменты", mr_refresh.inner_text())
+            self.assertEqual(mr_refresh.locator("svg").get_attribute("viewBox"), "0 0 24 24")
             page.close()
 
     def test_fragment_selection_across_lines(self):
@@ -829,6 +843,17 @@ class PageUiTest(unittest.TestCase):
                 "() => { const d = JSON.parse(JSON.stringify(window.D)); d.live = {root: '.'}; window.rebuild(d); }"
             )
             self.assertEqual(page.locator('[data-mode="live"]').count(), 1)
+
+            # Действия подписаны коротко, «Сохранить HTML» — только значок, легенды «изменено» нет
+            self.assertEqual(page.locator('#barhost [data-a="open"]').text_content().strip(), "▾▾ Развернуть")
+            self.assertEqual(page.locator('#barhost [data-a="close"]').text_content().strip(), "▴▴ Свернуть")
+            self.assertEqual(page.locator('#barhost [data-a="reanalyze"]').text_content().strip(), "↻ Заново")
+            save_html = page.locator('#barhost [data-a="save-html"]')
+            self.assertEqual(save_html.text_content().strip(), "💾")
+            self.assertEqual(save_html.get_attribute("aria-label"), "Сохранить страницу в HTML-файл")
+            save_box = save_html.bounding_box()
+            self.assertEqual((save_box["width"], save_box["height"]), (32, 32))
+            self.assertNotIn("изменено", page.locator("#barhost").inner_text())
 
             # Проверка живого экспорта HTML
             page.evaluate("() => document.querySelector('#layout').style.setProperty('--diff-split', '70%')")
@@ -1824,8 +1849,7 @@ class PageUiTest(unittest.TestCase):
             )
             self.assertEqual(page.evaluate("() => window.scrollY"), 0)
 
-            # 4. Вручную свёрнутый файл не раскрывается при смене patch; открытый обновляется без размонтирования карточки;
-            #    обновление только fresh не перерисовывает diff2html
+            # 4. Вручную свёрнутый файл не раскрывается при смене patch; открытый обновляется без размонтирования карточки
             page.locator('[data-file-card][data-path="src/top.py"] summary').click()
             self.assertEqual(page.locator('[data-file-card][data-path="src/top.py"][open]').count(), 0)
             page.evaluate(
@@ -1835,9 +1859,6 @@ class PageUiTest(unittest.TestCase):
                 const topF = next.files.find(f => f.new === 'src/top.py');
                 topF.key = 'top-v2';
                 topF.patch = topF.patch + '+top_extra = 999\\n';
-                const botF = next.files.find(f => f.new === 'src/bottom.py');
-                botF.key = 'bot-fresh-only';
-                botF.fresh = [25];
                 window.rebuild(next);
             }"""
             )
@@ -1845,13 +1866,11 @@ class PageUiTest(unittest.TestCase):
                 """() => {
                 const topCard = document.querySelector('[data-file-card][data-path="src/top.py"]');
                 const botCard = document.querySelector('[data-file-card][data-path="src/bottom.py"]');
-                const freshLn = window.__botRow25.querySelector('.d2h-code-side-linenumber');
                 return {
                     topSame: topCard === window.__topCard,
                     topOpen: topCard.open,
                     botSame: botCard === window.__botCard,
                     botRowSame: window.__botRow25.isConnected,
-                    freshAttr: freshLn?.dataset.fresh || '',
                 };
             }"""
             )
@@ -1859,7 +1878,6 @@ class PageUiTest(unittest.TestCase):
             self.assertFalse(card_check["topOpen"])
             self.assertTrue(card_check["botSame"])
             self.assertTrue(card_check["botRowSame"])
-            self.assertEqual(card_check["freshAttr"], "1")
 
             # 4b. Смена patch у открытого уже отрисованного файла при scrollY > 0 обновляет diff атомарно
             #     без размонтирования карточки и удерживает саму карточку на месте (fallbackEl)

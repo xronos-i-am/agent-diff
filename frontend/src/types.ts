@@ -30,7 +30,6 @@ export interface AnalysisFile {
   moved_del?: number;
   moved_old?: number[];
   moved_new?: number[];
-  fresh?: number[];
   sim?: number;
   detail?: string;
   binary?: boolean;

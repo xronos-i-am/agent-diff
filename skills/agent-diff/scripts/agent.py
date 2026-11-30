@@ -63,10 +63,13 @@ def annotate(path, ops, client=None):
 
 
 def delete_message(path, message_id, client=None):
-    """Удаляет сообщение агента #message_id вместе с тредом через сервер."""
+    """Помечает сообщение агента #message_id удалённым через сервер: тред и ответы остаются на странице."""
     client = client if client is not None else HttpClient()
     client.post(path, "delete", {"id": message_id}, wake=True)
-    return {"deleted": message_id, "display": f"сообщение #{message_id} удалено"}
+    return {
+        "deleted": message_id,
+        "display": f"сообщение #{message_id} помечено удалённым — тред и ответы остались на странице",
+    }
 
 
 def ask_question(path, text, file=None, side=None, line=None, client=None):
@@ -390,7 +393,7 @@ def next_messages(path, wait=None, client=None, timings=None):
 
 
 def send_reply(path, message_id, text, wait=None, client=None, timings=None):
-    """Ответ агента на любое неудалённое сообщение #message_id через сервер; возвращает ответ команды --reply.
+    """Ответ агента на видимое сообщение #message_id через сервер; возвращает ответ команды --reply.
 
     На закрытой странице ответ не пишется на страницу: сервер не будится, а агент отвечает в чате."""
     if catalog.page_closed(path):

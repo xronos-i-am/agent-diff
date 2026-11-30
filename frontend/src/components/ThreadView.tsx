@@ -245,12 +245,22 @@ export function ThreadItemContent({
           onOpenImage={actions.onOpenImage}
         />
       ) : item.type === 'agent' ? (
-        <div class="flex items-start">
+        <div
+          class={`flex items-start rounded${item.deleted ? ' bg-base-200/60 px-1 opacity-60' : ''}`}
+          data-deleted={item.deleted ? '1' : undefined}
+        >
           <span class={`flex-none ${ICON_COL_CLS}`}>🤖</span>{' '}
           {isQuestion && (
             <>
               <span class="badge badge-sm badge-outline text-base-content/70 border-base-content/20 mr-1.5 self-center">
                 вопрос
+              </span>{' '}
+            </>
+          )}
+          {item.deleted && (
+            <>
+              <span class="badge badge-sm badge-outline text-base-content/60 border-base-content/20 mr-1.5 self-center">
+                удалено
               </span>{' '}
             </>
           )}

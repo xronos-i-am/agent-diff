@@ -125,8 +125,11 @@ class Command(AskCase):
 
         d = self.tool("--delete", self.dir, "2")
         self.assertEqual(d.returncode, 0, d.stderr)
-        self.assertEqual(json.loads(d.stdout), {"deleted": 2, "display": "сообщение #2 удалено"})
-        self.assertEqual([x["id"] for x in self.discussions()], [1])
+        self.assertEqual(
+            json.loads(d.stdout),
+            {"deleted": 2, "display": "сообщение #2 помечено удалённым — тред и ответы остались на странице"},
+        )
+        self.assertEqual([(x["id"], x.get("deleted", False)) for x in self.discussions()], [(1, False), (2, True)])
 
     def test_line_outside_diff_and_bad_args(self):
         out = self.tool("--ask", self.dir, "?", "--path", "a.py", "--line", "99")

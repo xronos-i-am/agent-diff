@@ -19,6 +19,8 @@ import catalog
 import mechanics
 import page
 
+PATCH = "@@ -1,2 +1,3 @@\n a\n-b\n+B\n+C\n"
+
 
 def asset(name):
     with open(os.path.join(SKILL, "assets", name)) as f:
@@ -120,6 +122,89 @@ class BuildPage(unittest.TestCase):
         self.assertIn('<meta name="referrer" content="no-referrer">', html)
         self.assertIn('<script type="importmap">', html)
         self.assertIn('rel="stylesheet" href="https://cdn.jsdelivr.net/', html)
+
+
+class SoftDeletedDiscussions(unittest.TestCase):
+    """Мягко удалённые сообщения доходят до страницы серыми, а clear убирает их вместе с прежним разбором."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.files = [{"status": "M", "old": "a.py", "new": "a.py", "category": "read", "patch": PATCH, "key": "k"}]
+        catalog.write_analysis(self.tmp, {"title": "t", "head": "h", "files": self.files}, "", "")
+        self.journal = catalog.Journal(self.tmp)
+
+    def annotate(self, ops):
+        return self.journal.transact(lambda current: annotate.plan(current, ops, self.files, "h"))
+
+    def test_soft_deleted_root_and_reply_reach_page_until_clear(self):
+        self.annotate([{"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "комментарий"}])
+        self.journal.add_human_message({"thread": 1, "text": "ответ"})
+        self.journal.add_reply(2, "ответ агента")
+        self.journal.delete_message(1)
+
+        [thread] = page.page_data(self.tmp)["discussions"]
+        self.assertEqual((thread["id"], thread["deleted"]), (1, True))
+        self.assertEqual(thread["text"], "комментарий")
+        self.assertEqual([(r["id"], r.get("deleted", False)) for r in thread["replies"]], [(2, False), (3, False)])
+        self.assertEqual(thread["anchor"]["path"], "a.py")
+
+        self.journal.add_human_message({"kind": "reanalyze"})
+        self.assertEqual(page.page_data(self.tmp)["discussions"], [])
+
+    def test_soft_deleted_anchored_message_reaches_anchor_carrying(self):
+        self.annotate([{"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "комментарий"}])
+        self.journal.delete_message(1)
+        carried = {}
+
+        def carry(messages, m, cur):
+            carried["ids"] = [msg["id"] for msg in messages]
+            return messages
+
+        with mock.patch.object(page.live, "carry_messages", carry):
+            page.page_data(self.tmp)
+        self.assertEqual(carried["ids"], [1])
+
+    def test_replaced_summary_and_group_description_stay_grey_in_place(self):
+        self.annotate(
+            [
+                {"op": "summary", "text": "старое summary"},
+                {
+                    "op": "groups",
+                    "groups": [{"title": "G", "description": "старое описание", "files": [{"path": "a.py"}]}],
+                },
+            ]
+        )
+        self.annotate(
+            [
+                {"op": "summary", "text": "новое summary"},
+                {
+                    "op": "groups",
+                    "groups": [{"title": "G", "description": "новое описание", "files": [{"path": "a.py"}]}],
+                },
+            ]
+        )
+
+        threads = {t["id"]: t for t in page.page_data(self.tmp)["discussions"]}
+        self.assertEqual((threads[1]["origin"], threads[1]["deleted"]), ("annotation_summary", True))
+        self.assertEqual((threads[3]["origin"], threads[3].get("deleted", False)), ("annotation_summary", False))
+        self.assertEqual(
+            (threads[2]["origin"], threads[2]["deleted"], threads[2]["group"]), ("annotation_group", True, 0)
+        )
+        self.assertEqual(
+            (threads[4]["origin"], threads[4].get("deleted", False), threads[4]["group"]),
+            ("annotation_group", False, 0),
+        )
+
+    def test_orphan_deleted_group_description_moves_to_general(self):
+        self.annotate(
+            [{"op": "groups", "groups": [{"title": "G", "description": "описание", "files": [{"path": "a.py"}]}]}]
+        )
+        self.annotate([{"op": "groups", "groups": [{"title": "Другая", "files": [{"path": "a.py"}]}]}])
+
+        [thread] = page.page_data(self.tmp)["discussions"]
+        self.assertEqual((thread["id"], thread["deleted"]), (1, True))
+        self.assertNotIn("group", thread)
 
 
 class Categories(unittest.TestCase):

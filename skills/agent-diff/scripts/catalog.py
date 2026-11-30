@@ -437,7 +437,7 @@ def read_image(path, name):
 class Journal:
     """Состояние журнала в памяти, собранное воспроизведением append-only journal.jsonl.
 
-    Хранит сквозной счётчик id, все сообщения (включая удалённые/отменённые для проверки ссылок),
+    Хранит сквозной счётчик id, все сообщения (включая удалённые, скрытые и отменённые для проверки ссылок),
     текущий снимок групп аннотации и доставленный delivered. Пишет только сервер под своим замком."""
 
     def __init__(self, path):
@@ -475,11 +475,15 @@ class Journal:
             msg = self._messages.get(ev["id"])
             if msg is not None:
                 msg["deleted"] = True
+                # У мягко удалённого описания группы остаётся её заголовок: страница покажет текст под
+                # прежней группой, пока та есть в новом снимке, а без неё — в «Общих»
+                if ev.get("group_title") is not None:
+                    msg["group_title"] = ev["group_title"]
         elif kind == "clear":
             # Повторный анализ: прежние сообщения и снимок групп уходят, а сквозная нумерация и delivered —
             # общие для жизни каталога, и новая аннотация получает следующие номера
             for msg in self._messages.values():
-                msg["deleted"] = True
+                msg["hidden"] = True
             self._groups = None
         elif kind == "groups":
             self._groups = copy.deepcopy(ev.get("groups", []))
@@ -522,23 +526,42 @@ class Journal:
         with _journal_lock:
             return {mid: dict(msg) for mid, msg in self._messages.items()}
 
+    def _root_unavailable(self, msg):
+        """Корень треда скрыт или отменён: ответы такого треда не видны и не участвуют в работе."""
+        thread = msg.get("thread")
+        if thread is None:
+            return False
+        root = self._messages.get(thread)
+        return root is None or root.get("hidden") or root.get("canceled")
+
     def is_deleted(self, message_id):
-        """Удалено ли само сообщение или его корневой тред."""
+        """Не участвует ли сообщение в работе: само мягко удалено, скрыто или отменено, либо скрыт его корень.
+
+        Мягко удалённый корень тред не закрывает: ответы в нём остаются активными, и человек может ответить
+        снова — иначе удаление комментария с ответами уносило бы всю переписку."""
         with _journal_lock:
             msg = self._messages.get(message_id)
-            if msg is None or msg.get("deleted") or msg.get("canceled"):
+            if msg is None or msg.get("deleted") or msg.get("hidden") or msg.get("canceled"):
                 return True
-            thread = msg.get("thread")
-            if thread is not None:
-                root = self._messages.get(thread)
-                if root is None or root.get("deleted") or root.get("canceled"):
-                    return True
-            return False
+            return self._root_unavailable(msg)
+
+    def is_hidden(self, message_id):
+        """Скрыто ли сообщение насовсем: собственные hidden или canceled, либо то же у корня треда."""
+        with _journal_lock:
+            msg = self._messages.get(message_id)
+            if msg is None or msg.get("hidden") or msg.get("canceled"):
+                return True
+            return self._root_unavailable(msg)
 
     def active_messages(self):
-        """Все неудалённые и неотменённые сообщения по порядку создания."""
+        """Активные сообщения по порядку создания: мягко удалённые, скрытые и отменённые сюда не входят."""
         with _journal_lock:
             return [self._messages[mid] for mid in self.order if not self.is_deleted(mid)]
+
+    def visible_messages(self):
+        """Сообщения страницы по порядку создания: активные и мягко удалённые, но не скрытые и не отменённые."""
+        with _journal_lock:
+            return [self._messages[mid] for mid in self.order if not self.is_hidden(mid)]
 
     def human_messages(self):
         """Активные сообщения человека по порядку (для --next и проверки unanswered)."""
@@ -548,7 +571,7 @@ class Journal:
         """Текущее активное summary-сообщение или None."""
         for mid in reversed(self.order):
             m = self._messages[mid]
-            if m.get("origin") == "annotation_summary" and not m.get("deleted"):
+            if m.get("origin") == "annotation_summary" and not self.is_deleted(mid):
                 return m
         return None
 
@@ -573,7 +596,9 @@ class Journal:
             if thread is not None:
                 if not discussions.is_pos_int(thread):
                     raise ValueError(f"некорректный id треда: {thread!r}")
-                if self.is_deleted(thread):
+                # Мягко удалённый корень остаётся на странице: отвечать в такой тред можно, и новый ответ
+                # снова открывает его. Скрытый или отменённый тред — нет
+                if self.is_hidden(thread):
                     raise ValueError(f"тред #{thread} не найден или удалён")
             external_id = message.get("external_id")
             if external_id is not None and not discussions.is_external_id(external_id):
@@ -664,14 +689,14 @@ class Journal:
             return {k: v for k, v in ev.items() if k != "type"}
 
     def add_reply(self, target_id, text):
-        """Дописывает ответ агента на любое неудалённое сообщение #target_id; возвращает запись нового #M."""
+        """Дописывает ответ агента на видимое сообщение #target_id; возвращает запись нового #M."""
         if not discussions.is_pos_int(target_id):
             raise ValueError(f"некорректный номер сообщения: {target_id!r}")
         if not isinstance(text, str) or not text.strip():
             raise ValueError("пустой текст ответа")
         with _journal_lock:
             target = self._messages.get(target_id)
-            if target is None or self.is_deleted(target_id):
+            if target is None or self.is_hidden(target_id):
                 raise ValueError(f"нет сообщения #{target_id} или оно удалено")
             root_id = discussions.of_message(target)
             # Ответ агента, как и сообщение человека, снова открывает решённый тред; reanalyze тредом не является
@@ -691,7 +716,7 @@ class Journal:
             return {k: v for k, v in ev.items() if k != "type"}
 
     def delete_message(self, message_id):
-        """Помечает сообщение агента #message_id удалённым (исчезает со страницы вместе со своим тредом)."""
+        """Помечает сообщение агента #message_id мягко удалённым: оно остаётся на странице серым, а тред живёт."""
         if not discussions.is_pos_int(message_id):
             raise ValueError(f"некорректный номер сообщения: {message_id!r}")
         with _journal_lock:
@@ -700,20 +725,26 @@ class Journal:
                 raise ValueError(f"нет сообщения #{message_id}")
             if msg.get("author") != "agent":
                 raise ValueError(f"сообщение #{message_id} не от агента — удалить можно только сообщение агента")
-            if msg.get("deleted"):
+            if msg.get("deleted") or msg.get("hidden"):
                 raise ValueError(f"сообщение #{message_id} уже удалено")
-            self._commit([{"type": "delete", "id": message_id}])
+            ev = {"type": "delete", "id": message_id}
+            # Удаление описания группы помнит её заголовок: страница оставит старый текст под этой группой
+            for g in self._groups or []:
+                if g.get("description_id") == message_id:
+                    ev["group_title"] = g.get("title") or ""
+                    break
+            self._commit([ev])
 
     def withdraw_question(self, question_id):
         """Снимает вопрос агента #question_id (помечает тред resolved)."""
         if not discussions.is_pos_int(question_id):
             raise ValueError(f"некорректный номер вопроса: {question_id!r}")
         msg = self._messages.get(question_id)
-        if msg is None or msg.get("origin") != "agent_question" or msg.get("deleted"):
+        if msg is None or msg.get("origin") != "agent_question" or self.is_deleted(question_id):
             known = [
                 f"#{mid}"
                 for mid in self.order
-                if self._messages[mid].get("origin") == "agent_question" and not self._messages[mid].get("deleted")
+                if self._messages[mid].get("origin") == "agent_question" and not self.is_deleted(mid)
             ]
             raise ValueError(
                 f"нет вопроса #{question_id}; номер — в выводе --ask" + (f", есть: {', '.join(known)}" if known else "")

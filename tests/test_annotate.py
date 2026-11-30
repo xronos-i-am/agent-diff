@@ -30,7 +30,12 @@ class FakeJournal:
     def __init__(self, messages=None, groups=None):
         self._messages = {}
         for m in messages or []:
-            self._messages[m["id"]] = {**m, "deleted": m.get("deleted", False), "canceled": m.get("canceled", False)}
+            self._messages[m["id"]] = {
+                **m,
+                "deleted": m.get("deleted", False),
+                "hidden": m.get("hidden", False),
+                "canceled": m.get("canceled", False),
+            }
         self._groups = copy.deepcopy(groups)
         self.next_id = max(self._messages, default=0) + 1
         self.events = []
@@ -40,22 +45,33 @@ class FakeJournal:
 
     def is_deleted(self, message_id):
         msg = self._messages.get(message_id)
-        if msg is None or msg.get("deleted") or msg.get("canceled"):
+        if msg is None or msg.get("deleted") or msg.get("hidden") or msg.get("canceled"):
             return True
         thread = msg.get("thread")
-        return thread is not None and self.is_deleted(thread)
+        if thread is None:
+            return False
+        root = self._messages.get(thread)
+        return root is None or root.get("hidden") or root.get("canceled")
 
     def snapshot_messages(self):
         return {mid: dict(msg) for mid, msg in self._messages.items()}
 
     def active_summary(self):
-        found = [m for m in self._messages.values() if m.get("origin") == "annotation_summary" and not m.get("deleted")]
+        found = [
+            m
+            for m in self._messages.values()
+            if m.get("origin") == "annotation_summary" and not self.is_deleted(m["id"])
+        ]
         return max(found, key=lambda m: m["id"], default=None)
 
     def active_group_desc_ids(self):
         if not self._groups:
             return set()
-        return {g["description_id"] for g in self._groups if g.get("description_id") is not None}
+        return {
+            g["description_id"]
+            for g in self._groups
+            if g.get("description_id") is not None and not self.is_deleted(g["description_id"])
+        }
 
     def current_groups(self):
         return copy.deepcopy(self._groups)
@@ -68,6 +84,7 @@ class FakeJournal:
                 self._messages[ev["id"]] = {
                     **{k: v for k, v in ev.items() if k != "type"},
                     "deleted": False,
+                    "hidden": False,
                     "canceled": False,
                 }
             elif ev["type"] == "delete":
@@ -226,6 +243,17 @@ class Plan(unittest.TestCase):
         self.assertEqual(events[1]["id"], 2)
         self.assertEqual(events[1]["text"], "новое")
 
+    def test_summary_replacement_with_replies_is_allowed(self):
+        journal = FakeJournal(
+            messages=[
+                {"id": 1, "author": "agent", "origin": "annotation_summary", "text": "старое"},
+                {"id": 2, "author": "human", "origin": "human_reply", "thread": 1, "text": "ответ"},
+            ]
+        )
+        events, result = annotate.plan(journal, [{"op": "summary", "text": "новое"}], FILES, "h")
+        self.assertEqual(result["ids"], [3])
+        self.assertEqual(events[0], {"type": "delete", "id": 1})
+
     def test_groups_reuse_same_description_and_delete_replaced(self):
         journal = FakeJournal(
             messages=[
@@ -252,7 +280,7 @@ class Plan(unittest.TestCase):
             "h",
         )
         self.assertEqual(result["results"], [{"op": "groups", "description_ids": [1, 3]}])
-        self.assertIn({"type": "delete", "id": 2}, events)
+        self.assertIn({"type": "delete", "id": 2, "group_title": "G2"}, events)
         self.assertNotIn({"type": "delete", "id": 1}, events)
         self.assertEqual(next(ev for ev in events if ev["type"] == "message")["id"], 3)
 
@@ -285,11 +313,62 @@ class Plan(unittest.TestCase):
             messages=[
                 {"id": 1, "author": "human", "text": "вопрос"},
                 {"id": 2, "author": "agent", "origin": "annotation", "text": "удалён", "deleted": True},
+                {"id": 3, "author": "agent", "origin": "annotation", "text": "скрыт", "hidden": True},
             ]
         )
         with self.assertRaises(annotate.AnnotateError) as ctx:
-            annotate.plan(journal, [{"op": "delete", "id": 1}, {"op": "delete", "id": 2}], FILES, "h")
-        self.assertEqual(len(ctx.exception.violations), 2)
+            annotate.plan(
+                journal,
+                [{"op": "delete", "id": 1}, {"op": "delete", "id": 2}, {"op": "delete", "id": 3}],
+                FILES,
+                "h",
+            )
+        self.assertEqual(len(ctx.exception.violations), 3)
+
+    def test_delete_with_replies_is_allowed(self):
+        journal = FakeJournal(
+            messages=[
+                {"id": 1, "author": "agent", "origin": "annotation", "text": "комментарий"},
+                {"id": 2, "author": "human", "origin": "human_reply", "thread": 1, "text": "ответ"},
+                {"id": 3, "author": "agent", "origin": "agent_reply", "thread": 1, "reply_to": 2, "text": "ещё"},
+            ]
+        )
+        events, result = annotate.plan(journal, [{"op": "delete", "id": 1}], FILES, "h")
+        self.assertEqual(events, [{"type": "delete", "id": 1}])
+        self.assertEqual(result["results"], [{"op": "delete", "id": 1}])
+
+    def test_replaced_group_description_keeps_its_group_title(self):
+        journal = FakeJournal(
+            messages=[{"id": 1, "author": "agent", "origin": "annotation_group", "text": "старое"}],
+            groups=[
+                {
+                    "title": "G",
+                    "files": [
+                        {"path": "a.py", "role": "read", "note": ""},
+                        {"path": "gone.py", "role": "read", "note": ""},
+                    ],
+                    "description_id": 1,
+                }
+            ],
+        )
+        events, _ = annotate.plan(
+            journal,
+            [
+                {
+                    "op": "groups",
+                    "groups": [
+                        {
+                            "title": "G",
+                            "description": "новое",
+                            "files": [{"path": "a.py"}, {"path": "gone.py"}],
+                        }
+                    ],
+                }
+            ],
+            FILES,
+            "h",
+        )
+        self.assertIn({"type": "delete", "id": 1, "group_title": "G"}, events)
 
 
 class LoadGroups(unittest.TestCase):

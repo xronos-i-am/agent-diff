@@ -111,6 +111,8 @@ export interface DiscussionReply {
   client_id?: string;
   state?: ReplyState;
   images?: MessageImage[];
+  // Мягко удалённое сообщение агента: видно на странице серым, но не участвует в работе
+  deleted?: boolean;
 }
 
 export interface ServerDiscussion {
@@ -139,6 +141,8 @@ export interface ServerDiscussion {
   // Вид обращения человека: «feedback» — претензия или пожелание владельцу скилла
   kind?: DiscussionKind;
   images?: MessageImage[];
+  // Корень треда мягко удалён агентом: он виден серым, а ответы остаются обычными
+  deleted?: boolean;
   replies?: DiscussionReply[];
 }
 

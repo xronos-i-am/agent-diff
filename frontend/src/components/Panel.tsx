@@ -91,6 +91,7 @@ function PanelThreadItem({
 }) {
   // Источник и метки импортированного треда: локальный статус живёт отдельно от статуса в PR/MR
   const meta = [
+    thread.deleted ? 'удалено' : '',
     thread.external ? (thread.external.source === 'github' ? 'GitHub' : 'GitLab') : '',
     thread.external?.outdated ? 'устарело' : '',
     thread.external?.resolved_externally ? 'Решён в PR/MR' : '',
@@ -111,7 +112,7 @@ function PanelThreadItem({
         type="button"
         class={pitemCls(
           isCurrent,
-          `pl-[26px] ${thread.resolved ? 'opacity-55 ' : ''}${rootUnread ? 'bg-primary/10 ' : ''}`,
+          `pl-[26px] ${thread.resolved || thread.deleted ? 'opacity-55 ' : ''}${rootUnread ? 'bg-primary/10 ' : ''}`,
         )}
         data-panel-item="1"
         data-key={thread.key}

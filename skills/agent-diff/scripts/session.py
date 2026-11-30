@@ -439,7 +439,7 @@ class ReviewSession:
         target = self.journal.message(target_id)
         if (
             target is not None
-            and not self.journal.is_deleted(target_id)
+            and not self.journal.is_hidden(target_id)
             and discussions.feedback_root(target, self.journal.snapshot_messages())
         ):
             problem = feedback.check(text or "")

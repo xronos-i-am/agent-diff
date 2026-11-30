@@ -258,9 +258,9 @@ class SessionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "4 096 байт"):
             self.session.reply({"id": feedback_msg["id"], "text": "я" * 700})
 
-    def test_reply_to_unknown_or_deleted_message_fails(self):
+    def test_reply_to_unknown_or_hidden_message_fails(self):
         self.session.ask({"text": "вопрос?"})
-        self.session.delete({"id": 1})
+        self.session.message({"kind": "reanalyze"})
         for num in (7, 1):
             with self.assertRaisesRegex(ValueError, f"нет сообщения #{num} или оно удалено"):
                 self.session.reply({"id": num, "text": "ответ"})

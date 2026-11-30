@@ -99,7 +99,7 @@ def page_data(path, journal=None):
     data["ann"] = {"summary": summary["text"] if summary else "", "groups": carried_groups}
     anchored = [
         msg
-        for msg in j.active_messages()
+        for msg in j.visible_messages()
         if msg.get("origin") in ("annotation", "agent_question", "human_question") and msg.get("path") is not None
     ]
     carried = {c["id"]: c for c in live.carry_messages(anchored, m, cur)}

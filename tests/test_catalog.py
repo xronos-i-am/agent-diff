@@ -233,17 +233,58 @@ class AnnotateAndDelete(CatalogCase):
         self.assertFalse(os.path.exists(self.file("journal.jsonl")))
         self.assertEqual(j.next_id, 1)
 
-    def test_delete_removes_agent_message_and_refuses_human(self):
+    def test_delete_marks_agent_message_and_keeps_thread_replies(self):
         j = catalog.Journal(self.dir)
         apply_annotate(j, [{"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "c"}], FILES, "h")
         j.add_human_message({"text": "ответ", "thread": 1})
+        j.add_reply(2, "ответ агента")
         j.delete_message(1)
         self.assertTrue(j.is_deleted(1))
-        # Ответ человека в удалённом треде тоже исчезает
-        self.assertTrue(j.is_deleted(2))
-        self.assertEqual(j.active_messages(), [])
+        self.assertTrue(j.message(1)["deleted"])
+        # Мягко удалённый корень не прячет ответы: тред жив, и в него можно ответить снова
+        self.assertFalse(j.is_deleted(2))
+        self.assertFalse(j.is_deleted(3))
+        self.assertEqual([m["id"] for m in j.active_messages()], [2, 3])
+        self.assertEqual([m["id"] for m in j.visible_messages()], [1, 2, 3])
+        catalog.set_status(self.dir, 1, "resolved")
+        again = j.add_human_message({"text": "ещё", "thread": 1})
+        self.assertEqual(again["id"], 4)
+        self.assertEqual(catalog.read_resolved(self.dir)[1], "open")
         with self.assertRaisesRegex(ValueError, "не от агента"):
             j.delete_message(2)
+        with self.assertRaisesRegex(ValueError, "уже удалено"):
+            j.delete_message(1)
+
+    def test_delete_group_description_keeps_its_group_title(self):
+        j = catalog.Journal(self.dir)
+        apply_annotate(
+            j,
+            [
+                {
+                    "op": "groups",
+                    "groups": [
+                        {"title": "G", "description": "описание", "files": [{"path": "a.py"}, {"path": "b.py"}]}
+                    ],
+                }
+            ],
+            FILES,
+            "h",
+        )
+        j.delete_message(1)
+        self.assertEqual(self.events()[-1], {"type": "delete", "id": 1, "group_title": "G"})
+
+    def test_visible_messages_keep_soft_deleted_but_drop_hidden_and_canceled(self):
+        j = catalog.Journal(self.dir)
+        j.add_question("вопрос?")
+        j.add_human_message({"text": "ответ", "thread": 1})
+        j.add_human_message({"text": "отменённое"})
+        j.cancel_human_message(3)
+        j.delete_message(1)
+        self.assertEqual([m["id"] for m in j.visible_messages()], [1, 2])
+        j.add_human_message({"kind": "reanalyze"})
+        self.assertEqual([m["id"] for m in j.visible_messages()], [4])
+        self.assertTrue(j.message(2)["hidden"])
+        self.assertFalse(j.message(2)["deleted"])
 
 
 class ClearOnReanalyze(CatalogCase):
@@ -284,6 +325,8 @@ class ClearOnReanalyze(CatalogCase):
         self.assertEqual(request["id"], 9)
         self.assertEqual([m["id"] for m in j.active_messages()], [9])
         self.assertTrue(all(j.is_deleted(mid) for mid in range(1, 9)))
+        self.assertTrue(all(j.message(mid)["hidden"] for mid in range(1, 9)))
+        self.assertEqual([m["id"] for m in j.visible_messages()], [9])
         self.assertIsNone(j.current_groups())
         self.assertEqual(j.next_id, 10)
         self.assertEqual(j.delivered, 8)

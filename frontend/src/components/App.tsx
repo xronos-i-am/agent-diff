@@ -1215,8 +1215,8 @@ export function App({initialData, categories}: AppProps) {
             ))}
           </div>
           {data.ann.groups.map((g, k) => {
-            // Описание группы — первое сообщение её треда: на него отвечают и его решают как общий summary
-            const groupThread = talk.group(k);
+            // Описание группы — тред под её заголовком: прежние описания остаются рядом серыми следами
+            const groupThreads = talk.groupAll(k);
             return (
               <Fragment key={`grp-${k}`}>
                 {numbers[k].theme && (
@@ -1228,9 +1228,11 @@ export function App({initialData, categories}: AppProps) {
                   <h2 class={SECTION_H2} data-section-heading="1">
                     {numbers[k].label}. {g.title || ''}
                   </h2>
-                  {groupThread ? (
+                  {groupThreads.length ? (
                     <div class="text-[17px] my-3 max-w-[1000px]">
-                      <ThreadBox thread={groupThread} view={view} actions={threadActions} />
+                      {groupThreads.map(t => (
+                        <ThreadBox key={t.key} thread={t} view={view} actions={threadActions} />
+                      ))}
                     </div>
                   ) : g.description ? (
                     <div class="text-[17px] my-3 max-w-[1000px]">

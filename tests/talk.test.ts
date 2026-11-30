@@ -1163,3 +1163,57 @@ test('повторный анализ: sending → late → ok, гашение �
   assert.deepEqual(talk.reanalyzeFail('нет сервера'), {state: 'fail', analyzed: 'a2', id: 14, err: 'нет сервера'});
   assert.equal(talk.reask()?.err, 'нет сервера');
 });
+
+test('мягко удалённые тред и ответы остаются в модели, но не ждут ответа', () => {
+  const talk = createTalk({
+    files: FILES,
+    delivered: 3,
+    discussions: [
+      agent(1, 'a.py', 2, 'удалённый комментарий', {
+        deleted: true,
+        replies: [
+          {id: 2, author: 'human', text: 'ответ человека'},
+          {id: 3, author: 'agent', text: 'удалённый ответ', reply_to: 2, deleted: true},
+        ],
+      }),
+    ],
+  });
+
+  const t = talk.thread(talk.fileThreads(0)[0].key);
+  assert.ok(t);
+  assert.equal(t.deleted, true);
+  assert.deepEqual(t.items, [
+    {type: 'agent', id: 1, text: 'удалённый комментарий', deleted: true},
+    {type: 'sent', state: 'ok', id: 2, text: 'ответ человека', err: undefined},
+    {type: 'agent', id: 3, text: 'удалённый ответ', deleted: true},
+  ]);
+  assert.deepEqual([t.replies, t.waiting, t.canReply], [2, false, true]);
+  assert.deepEqual(talk.counts(), {total: 1, waiting: 0});
+
+  const snap = talk.snapshot();
+  assert.equal(snap[0].deleted, true);
+  assert.equal(snap[0].replies?.[1].deleted, true);
+});
+
+test('прежнее описание группы стоит рядом с новым, а без группы уходит в «Общие»', () => {
+  const talk = createTalk({
+    files: FILES,
+    discussions: [
+      group(1, 0, 'старое описание', {deleted: true}),
+      group(2, 0, 'новое описание'),
+      group(3, 0, 'описание исчезнувшей группы', {deleted: true, group: undefined}),
+    ],
+  });
+
+  assert.deepEqual(
+    talk.groupAll(0).map(t => [t.text, t.deleted]),
+    [
+      ['старое описание', true],
+      ['новое описание', false],
+    ],
+  );
+  assert.deepEqual(
+    talk.general().map(t => t.text),
+    ['описание исчезнувшей группы'],
+  );
+});

@@ -119,7 +119,14 @@ export interface ReaskState {
 }
 
 export type ThreadItem =
-  | {type: 'agent'; id: number; text: string; images?: MessageImage[]}
+  | {
+      type: 'agent';
+      id: number;
+      text: string;
+      images?: MessageImage[];
+      // Мягко удалённое сообщение агента: страница показывает его серым с пометкой «удалено»
+      deleted?: boolean;
+    }
   | {
       type: 'sent';
       state: ReplyState;
@@ -144,6 +151,8 @@ export interface Thread {
   id: number | string | undefined;
   author: 'human' | 'agent';
   origin: string;
+  // Корень треда мягко удалён агентом: виден серым, ответы остаются обычными
+  deleted: boolean;
   // Импортированный тред PR/MR: верхняя ветка сообщений и независимый локальный статус
   external: ExternalThread | undefined;
   // Номер локального корня в импортированном треде: ответы в него идут обычным thread
@@ -224,6 +233,8 @@ export interface TalkApi {
   reanalyzeFail(err: string): ReaskState | null;
   // Тред группы аннотации по номеру группы в D.ann.groups
   group(index: number): Thread | null;
+  // Все треды группы: активное описание и серые следы прежних, они стоят под одним заголовком
+  groupAll(index: number): Thread[];
   fileThreads(file: number): Thread[];
   outOfDiff(): Thread[];
   general(): Thread[];
@@ -260,6 +271,8 @@ interface AgentEntry {
   reply_to: number | undefined;
   text: string;
   images: MessageImage[];
+  // Мягко удалённое сообщение агента: страница не прячет его, а сереет
+  deleted: boolean;
 }
 
 type InternalEntry = HumanEntry | AgentEntry;
@@ -269,6 +282,7 @@ interface InternalDiscussion {
   id: number | string | undefined;
   author: 'human' | 'agent';
   origin: string;
+  deleted: boolean;
   external: ExternalThread | undefined;
   localId: number | undefined;
   kind: DiscussionKind | undefined;
@@ -394,6 +408,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
           id: entry.id,
           text: entry.text,
           ...(entry.images.length ? {images: entry.images} : {}),
+          ...(entry.deleted ? {deleted: true} : {}),
         });
       } else {
         items.push({
@@ -426,6 +441,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       id: disc.id,
       author: disc.author,
       origin: disc.origin,
+      deleted: disc.deleted,
       external: disc.external,
       localId: disc.localId,
       kind: disc.kind,
@@ -510,6 +526,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         id: undefined,
         author: 'human',
         origin: 'human_question',
+        deleted: false,
         external: undefined,
         localId: undefined,
         kind: message.kind,
@@ -624,6 +641,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         client_id: inc.client_id,
         state: inc.state,
         images: inc.images,
+        ...(inc.deleted ? {deleted: true} : {}),
       },
     ];
     for (const item of inc.replies || []) out.push(item);
@@ -649,6 +667,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         id: undefined,
         author: inc.author,
         origin: inc.origin,
+        deleted: false,
         external: undefined,
         localId: undefined,
         kind: undefined,
@@ -670,6 +689,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         id: inc.id,
         author: inc.author,
         origin: inc.origin,
+        deleted: Boolean(inc.deleted),
         external: inc.external,
         localId: inc.local_id,
         kind: inc.kind,
@@ -717,6 +737,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
             existing.text = item.text;
             existing.reply_to = item.reply_to;
             existing.images = item.images ?? [];
+            existing.deleted = Boolean(item.deleted);
             return existing;
           }
           return {
@@ -726,6 +747,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
             reply_to: item.reply_to,
             text: item.text,
             images: item.images ?? [],
+            deleted: Boolean(item.deleted),
           };
         }
         const existing = disc.entries.find(
@@ -788,12 +810,24 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     list.map(disc => thread(disc.key)).filter((t): t is Thread => t !== null);
   const fileThreads = (file: number) => threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) === file));
   const outOfDiff = () => threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) < 0));
-  // Описание группы — тред под заголовком группы, а не общий тред
+  // Описание группы — тред под заголовком группы, а не общий тред. Тред без группы — прежнее описание,
+  // чья группа исчезла из снимка: он уходит в «Общие»
+  const groupList = (index: number) =>
+    threadsOf(discs.filter(disc => disc.origin === 'annotation_group' && disc.group === index));
   const groupThreads = () =>
-    threadsOf(discs.filter(disc => disc.origin === 'annotation_group')).sort((a, b) => (a.group ?? 0) - (b.group ?? 0));
-  const group = (index: number) =>
-    threadsOf(discs.filter(disc => disc.origin === 'annotation_group' && disc.group === index))[0] ?? null;
-  const general = () => threadsOf(discs.filter(disc => disc.path === null && disc.origin !== 'annotation_group'));
+    threadsOf(discs.filter(disc => disc.origin === 'annotation_group' && disc.group !== null)).sort(
+      (a, b) => (a.group ?? 0) - (b.group ?? 0),
+    );
+  const group = (index: number) => groupList(index)[0] ?? null;
+  const groupAll = (index: number) => groupList(index);
+  const general = () =>
+    threadsOf(
+      discs.filter(
+        disc =>
+          (disc.path === null && disc.origin !== 'annotation_group') ||
+          (disc.origin === 'annotation_group' && disc.group === null),
+      ),
+    );
   const thinking = () =>
     discs.flatMap(disc => {
       const answered = answeredIn(disc);
@@ -903,7 +937,13 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       const replies: DiscussionReply[] = rest.map(entry => {
         const reply =
           entry.author === 'agent'
-            ? {id: entry.id, author: 'agent' as const, text: entry.text, reply_to: entry.reply_to}
+            ? {
+                id: entry.id,
+                author: 'agent' as const,
+                text: entry.text,
+                reply_to: entry.reply_to,
+                ...(entry.deleted ? {deleted: true} : {}),
+              }
             : {
                 id: entry.id,
                 author: 'human' as const,
@@ -927,6 +967,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         replies,
       };
       if (first?.images?.length) item.images = first.images;
+      if (disc.deleted) item.deleted = true;
       if (disc.external) {
         item.external = disc.external;
         if (first?.author === 'human' && first.id !== undefined) item.local_id = first.id;
@@ -965,6 +1006,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     reanalyzeSent,
     reanalyzeFail,
     group,
+    groupAll,
     fileThreads,
     outOfDiff,
     general,

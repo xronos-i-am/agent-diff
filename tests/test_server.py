@@ -229,6 +229,22 @@ class ExchangeTest(unittest.TestCase):
         self.assertIn("чтобы `x` был задан", page_html)
         self.assertIn('"text": "зачем?"', page_html)
 
+    def test_human_replies_in_soft_deleted_thread_and_agent_reply_passes(self):
+        question = self.post("ask", {"text": "вопрос?"})
+        self.assertEqual(question["id"], 1)
+        self.post("delete", {"id": 1})
+        self.assertEqual(self.post("message", {"thread": 1, "text": "ответ человеку"})["id"], 2)
+
+        replier = self.tool("--reply", self.dir, "2")
+        replier.stdin.write("ответ агента")
+        threading.Timer(0.2, replier.stdin.close).start()
+        out, _ = replier.communicate(timeout=5)
+        self.assertEqual(replier.returncode, 0, out)
+        journal = catalog.Journal(self.dir)
+        self.assertTrue(journal.message(1)["deleted"])
+        self.assertEqual([r["text"] for r in journal.visible_messages()], ["вопрос?", "ответ человеку", "ответ агента"])
+        self.assertEqual(journal.message(3)["reply_to"], 2)
+
     def test_bye_marks_page_closed_and_alive_clears_it(self):
         self.post("alive", {"tab": "t1"})
         self.assertFalse(catalog.page_closed(self.dir))

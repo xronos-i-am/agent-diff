@@ -154,6 +154,14 @@ def _check_extra(obj, allowed, prefix, violations):
     return bool(extra)
 
 
+def _delete_event(message_id, group_titles):
+    """Событие мягкого удаления; у описания группы оно помнит заголовок, чтобы страница нашла прежнюю группу."""
+    ev = {"type": "delete", "id": message_id}
+    if message_id in group_titles:
+        ev["group_title"] = group_titles[message_id]
+    return ev
+
+
 def _scattered_themes(groups):
     """Нарушения: темы, группы которых идут не подряд, — страница считает их разными темами."""
     done, last, warnings = set(), "", []
@@ -183,6 +191,12 @@ def plan(journal, ops, files, head):
     active_sum = journal.active_summary()
     sim_summary_id = active_sum["id"] if active_sum else None
     sim_group_desc_ids = journal.active_group_desc_ids()
+    # Заголовки текущих описаний: мягко удалённое описание остаётся под своей группой, пока та есть в пачке
+    sim_group_titles = {
+        g["description_id"]: g.get("title") or ""
+        for g in journal.current_groups() or []
+        if g.get("description_id") is not None
+    }
 
     violations = []
     events = []
@@ -271,7 +285,12 @@ def plan(journal, ops, files, head):
                         violations.append(f"{gp}.description_id: ожидалось положительное целое число")
                     else:
                         ref = sim_messages.get(did)
-                        if ref is None or ref.get("deleted") or ref.get("origin") != "annotation_group":
+                        if (
+                            ref is None
+                            or ref.get("deleted")
+                            or ref.get("hidden")
+                            or ref.get("origin") != "annotation_group"
+                        ):
                             violations.append(f"{gp}.description_id: нет активного описания группы #{did}")
                         elif did in seen_desc_ids:
                             violations.append(f"{gp}.description_id: описание #{did} уже привязано к другой группе")
@@ -312,6 +331,8 @@ def plan(journal, ops, files, head):
                     built_files.append({"path": fpath, "role": role, "note": note if isinstance(note, str) else ""})
 
                 desc_ids_out.append(desc_id)
+                if desc_id is not None:
+                    sim_group_titles[desc_id] = title if isinstance(title, str) else ""
                 entry = {"title": title if isinstance(title, str) else "", "files": built_files}
                 if theme:
                     entry["theme"] = theme
@@ -332,7 +353,7 @@ def plan(journal, ops, files, head):
                 new_desc_set = {d for d in desc_ids_out if d is not None}
                 for old_did in sorted(sim_group_desc_ids - new_desc_set):
                     if not sim_messages[old_did].get("deleted"):
-                        events.append({"type": "delete", "id": old_did})
+                        events.append(_delete_event(old_did, sim_group_titles))
                         sim_messages[old_did]["deleted"] = True
                 sim_group_desc_ids = new_desc_set
                 issued_ids.extend(new_ids)
@@ -398,12 +419,12 @@ def plan(journal, ops, files, head):
             if target.get("author") != "agent":
                 violations.append(f"{prefix}.id: сообщение #{mid} не от агента")
                 continue
-            if target.get("deleted"):
+            if target.get("deleted") or target.get("hidden"):
                 violations.append(f"{prefix}.id: сообщение #{mid} уже удалено")
                 continue
             if has_extra:
                 continue
-            events.append({"type": "delete", "id": mid})
+            events.append(_delete_event(mid, sim_group_titles))
             target["deleted"] = True
             if sim_summary_id == mid:
                 sim_summary_id = None

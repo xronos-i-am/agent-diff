@@ -366,6 +366,55 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual(mr_refresh.locator("svg").get_attribute("viewBox"), "0 0 24 24")
             page.close()
 
+    def test_soft_deleted_comment_is_grey_with_replies_still_normal(self):
+        self.journal.add_human_message({"thread": 3, "text": "ответ человека"})
+        self.journal.add_reply(4, "ответ агента")
+        self.journal.delete_message(3)
+
+        with self.serve() as url:
+            page = self._context.new_page()
+            # Живой агент: без него страница не открывает форму ответа, а показывает, что сообщения не дойдут
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 0}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+
+            deleted = page.locator('[data-msg-id="3"] [data-deleted="1"]')
+            deleted.wait_for()
+            self.assertIn("удалено", deleted.inner_text())
+            self.assertIn("Комментарий агента", deleted.inner_text())
+            self.assertEqual(page.locator('[data-msg-id="4"] [data-deleted="1"]').count(), 0)
+            self.assertEqual(page.locator('[data-msg-id="5"] [data-deleted="1"]').count(), 0)
+
+            # В тред с серым корнем по-прежнему можно ответить со страницы
+            page.locator('[data-cmt-row]:not([data-ghost]) [data-a="reply"]').first.click()
+            page.wait_for_selector("#ask", state="visible")
+            page.fill("#ask [data-ask-input]", "ответ в серый тред")
+            page.click('#ask [data-a="send"]')
+            page.locator('[data-cmt-row]:not([data-ghost]):has-text("ответ в серый тред")').wait_for()
+
+            journal = catalog.Journal(self.review)
+            self.assertEqual(journal.message(3)["deleted"], True)
+            self.assertEqual(
+                [m["text"] for m in journal.visible_messages()],
+                [
+                    "Общее резюме\n\n```python\nok = True\n```",
+                    "Группа с `markdown`\n\n```python\nflag = True\n```",
+                    "Комментарий агента",
+                    "ответ человека",
+                    "ответ агента",
+                    "ответ в серый тред",
+                ],
+            )
+            page.close()
+            self.assertEqual(errors, [])
+
     def test_fragment_selection_across_lines(self):
         with self.serve() as url:
             page = self._context.new_page()

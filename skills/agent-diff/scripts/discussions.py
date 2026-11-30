@@ -26,6 +26,7 @@ def message_record(ev):
     msg = {k: v for k, v in ev.items() if k != "type"}
     msg.setdefault("canceled", False)
     msg.setdefault("deleted", False)
+    msg.setdefault("hidden", False)
     return msg
 
 
@@ -92,8 +93,10 @@ def collect(journal, ann_groups, resolved=None, carried=None, external=None):
     carried = carried or {}
     external = external or []
 
+    # Страница видит и мягко удалённые сообщения: они остаются серыми, а скрытые и отменённые не отдаются
+    visible = journal.visible_messages()
     threads = {}
-    for msg in journal.active_messages():
+    for msg in visible:
         root = msg.get("thread")
         if root is not None and msg.get("kind") != REANALYZE:
             threads.setdefault(root, []).append(msg)
@@ -105,48 +108,67 @@ def collect(journal, ann_groups, resolved=None, carried=None, external=None):
                 reply = {"id": m["id"], "author": "human", "text": m.get("text", ""), **_extra(m, "client_id")}
             else:
                 reply = {"id": m["id"], "author": "agent", "text": m.get("text", ""), "reply_to": m.get("reply_to")}
+            if m.get("deleted"):
+                reply["deleted"] = True
             out.append(_with_images(reply, m))
         return out
 
+    # Текущие группы по описанию и по заголовку: мягко удалённое описание остаётся под своей группой, пока
+    # та есть в новом снимке, а исчезнувшая группа отпускает его в «Общие»
+    group_index = {}
+    group_title_index = {}
+    for gi, g in enumerate(ann_groups):
+        if g.get("placeholder"):
+            continue
+        did = g.get("description_id")
+        if did is not None:
+            group_index.setdefault(did, gi)
+        # Заголовок годится для поиска прежней группы, только если он непустой и не повторяется: иначе
+        # старое описание приклеилось бы не к той группе, а «Общие» безопаснее
+        title = g.get("title") or ""
+        if title:
+            group_title_index[title] = None if title in group_title_index else gi
+
     found = []
-    summary = journal.active_summary()
-    if summary is not None:
-        sid = summary["id"]
-        found.append(
-            {
-                "id": sid,
+    # summary и описания групп — отдельные треды: прежний текст после замены остаётся на странице следом
+    for msg in visible:
+        if msg.get("thread") is not None:
+            continue
+        origin = msg.get("origin")
+        if origin == "annotation_summary":
+            entry = {
+                "id": msg["id"],
                 "author": "agent",
                 "origin": "annotation_summary",
                 "anchor": _anchor(None, None, None, None, False),
-                "text": summary["text"],
-                "replies": format_replies(sid),
-                "status": resolved.get(sid, "open"),
+                "text": msg.get("text", ""),
+                "replies": format_replies(msg["id"]),
+                "status": resolved.get(msg["id"], "open"),
             }
-        )
-
-    # Описание группы — первое сообщение треда под заголовком группы; группа без описания треда не имеет,
-    # а синтетическая группа страницы («Без группы») — не группа агента
-    for gi, g in enumerate(ann_groups):
-        did = g.get("description_id")
-        if did is None or g.get("placeholder") or journal.is_deleted(did):
-            continue
-        msg = journal.message(did)
-        found.append(
-            {
-                "id": did,
+        elif origin == "annotation_group":
+            gi = group_index.get(msg["id"])
+            if gi is None:
+                gi = group_title_index.get(msg.get("group_title") or "")
+            entry = {
+                "id": msg["id"],
                 "author": "agent",
                 "origin": "annotation_group",
-                "group": gi,
                 "anchor": _anchor(None, None, None, None, False),
-                "text": msg["text"],
-                "replies": format_replies(did),
-                "status": resolved.get(did, "open"),
+                "text": msg.get("text", ""),
+                "replies": format_replies(msg["id"]),
+                "status": resolved.get(msg["id"], "open"),
             }
-        )
+            if gi is not None:
+                entry["group"] = gi
+        else:
+            continue
+        if msg.get("deleted"):
+            entry["deleted"] = True
+        found.append(entry)
 
     # Локальный корень импортированного треда: первое сообщение человека с привязкой к внешнему id
     local_roots = {}
-    for msg in journal.active_messages():
+    for msg in visible:
         ext_id = msg.get("external_id")
         if ext_id and msg.get("thread") is None and msg.get("author") == "human":
             local_roots.setdefault(ext_id, msg)
@@ -209,15 +231,16 @@ def collect(journal, ann_groups, resolved=None, carried=None, external=None):
         }
         if msg.get("kind"):
             entry["kind"] = msg["kind"]
+        if msg.get("deleted"):
+            entry["deleted"] = True
         return _with_images(entry, msg)
 
-    active = journal.active_messages()
     for origin in ("annotation", "agent_question"):
-        for msg in active:
+        for msg in visible:
             if msg.get("origin") == origin:
                 found.append(make_thread(msg, "agent", origin))
 
-    for msg in active:
+    for msg in visible:
         if (
             msg.get("author") == "human"
             and msg.get("thread") is None

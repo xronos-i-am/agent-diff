@@ -174,18 +174,20 @@ class Discussions(unittest.TestCase):
         self.assertEqual([(d["id"], d["origin"]) for d in found], [(1, "annotation_summary"), (2, "annotation_group")])
         self.assertEqual(found[1]["group"], 0)
 
-        # Ответ человека на summary #1; затем замена summary создаёт #4 и удаляет #1 вместе с тредом
+        # Ответ человека на summary #1; затем замена summary создаёт #4, а #1 остаётся серым следом с ответом
         self.j.add_human_message({"text": "поясни", "thread": 1})
         apply_annotate(self.j, [{"op": "summary", "text": "новое summary"}], self.files, "h")
         found = self.discussions()
         self.assertEqual(
-            [(d["id"], d["origin"], d["text"]) for d in found],
+            [(d["id"], d["origin"], d["text"], d.get("deleted", False)) for d in found],
             [
-                (4, "annotation_summary", "новое summary"),
-                (2, "annotation_group", "Новый флаг."),
+                (1, "annotation_summary", "суть разбора", True),
+                (2, "annotation_group", "Новый флаг.", False),
+                (4, "annotation_summary", "новое summary", False),
             ],
         )
-        self.assertEqual(found[0]["replies"], [])
+        self.assertEqual(found[0]["replies"], [{"id": 3, "author": "human", "text": "поясни"}])
+        self.assertEqual(found[2]["replies"], [])
 
     def test_images_are_thread_urls_and_survive_in_replies(self):
         root = self.j.add_human_message({"path": "a.py", "side": "new", "start": 2, "end": 2, "images": [IMAGE]})
@@ -199,7 +201,7 @@ class Discussions(unittest.TestCase):
         # Адрес — относительный: страница отдаёт файл сама, байтов в данных нет
         self.assertNotIn("base64", str(thread))
 
-    def test_agent_can_reply_to_own_comment_and_delete_removes_whole_thread(self):
+    def test_agent_can_reply_to_own_comment_and_delete_keeps_thread(self):
         apply_annotate(
             self.j, [{"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "первый"}], self.files, "h"
         )
@@ -214,7 +216,15 @@ class Discussions(unittest.TestCase):
             ],
         )
         self.j.delete_message(1)
-        self.assertEqual(self.discussions(), [])
+        (d,) = self.discussions()
+        self.assertEqual((d["id"], d["deleted"], d["text"]), (1, True, "первый"))
+        self.assertEqual(
+            d["replies"],
+            [
+                {"id": 2, "author": "agent", "text": "добавление агента", "reply_to": 1},
+                {"id": 3, "author": "human", "text": "вопрос"},
+            ],
+        )
 
     def test_external_thread_has_pr_branch_and_local_discussion_with_independent_status(self):
         thread = {

@@ -447,7 +447,7 @@ def _thread_target(journal, thread):
     Внешний id берётся с корня переписки и с самого сообщения; у ответа в локальном треде своего якоря
     нет — он берётся с корня переписки, с фолбэком на сообщение."""
     msg = journal.message(thread)
-    if msg is None or journal.is_deleted(thread):
+    if msg is None or journal.is_hidden(thread):
         raise ValueError(f"нет сообщения #{thread} или оно удалено")
     root = journal.root_of(msg)
     external_id = root.get("external_id") or msg.get("external_id")

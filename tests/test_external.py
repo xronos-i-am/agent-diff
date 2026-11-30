@@ -410,6 +410,15 @@ class Publish(unittest.TestCase):
         self.assertIn("side=LEFT", cmd)
         self.assertIn("line=2", cmd)
 
+    def test_soft_deleted_root_keeps_its_anchor_for_publish(self):
+        root = self.journal.add_question("где?", {"path": "a.py", "side": "new", "start": 3})
+        self.journal.delete_message(root["id"])
+        cli = ScriptedCli(({"html_url": "https://gh/n"}, None), ([], None))
+        external.publish(self.dir, "итог", thread=root["id"], runner=cli)
+        cmd = " ".join(cli.cmds[0])
+        self.assertIn("path=a.py", cmd)
+        self.assertIn("line=3", cmd)
+
     def test_gitlab_reply_goes_to_discussion(self):
         catalog.write_analysis(
             self.dir,

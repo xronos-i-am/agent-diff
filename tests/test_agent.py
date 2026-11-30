@@ -372,12 +372,25 @@ class AgentTest(unittest.TestCase):
         self.assertNotIn("старое сообщение", payload["display"])
         self.assertEqual(unanswered(self.dir), [])
 
-    def test_reply_to_unknown_or_deleted_message_fails(self):
+    def test_reply_to_unknown_or_hidden_message_fails(self):
         self.client.post(self.dir, "ask", {"text": "вопрос?"})
-        self.client.post(self.dir, "delete", {"id": 1})
+        # Повторный анализ скрывает прежний вопрос насовсем: отвечать в него уже нельзя
+        self.client.post(self.dir, "message", {"kind": "reanalyze"})
         for num in (7, 1):
             with self.assertRaisesRegex(ValueError, f"нет сообщения #{num} или оно удалено"):
                 send_reply(self.dir, num, "ответ", client=self.client, timings=self.timings)
+
+    def test_next_brings_answer_from_soft_deleted_thread_and_delete_keeps_it(self):
+        self.client.post(self.dir, "ask", {"text": "вопрос?"})
+        deleted = agent_module.delete_message(self.dir, 1, client=self.client)
+        self.assertEqual(deleted["deleted"], 1)
+        self.assertIn("помечено удалённым", deleted["display"])
+        self.client.post(self.dir, "message", {"thread": 1, "text": "ответ в удалённом треде"})
+
+        payload = self.next_()
+        self.assertEqual([m["id"] for m in payload["messages"]], [2])
+        self.assertIn("ответ в удалённом треде", payload["display"])
+        self.assertEqual(unanswered(self.dir), [2])
 
     def test_next_after_page_closed_delivers_messages_without_reply_cmd(self):
         self.queue(MESSAGE)

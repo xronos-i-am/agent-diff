@@ -18,4 +18,4 @@ devDependencies:
 dependencies:
   apm:
     - git: xronos-i-am/outdated-skills-pro
-      ref: v0.1.8
+      ref: v0.1.9

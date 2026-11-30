@@ -1,6 +1,6 @@
 {
   "name": "agent-diff",
-  "version": "0.28.10",
+  "version": "0.28.11",
   "description": "Открывает MR, PR, issue, коммит, ветку, тег или хеш в браузере side-by-side с механикой и комментариями агента к строкам",
   "author": {
     "name": "Sergei Malykh"

@@ -54,8 +54,10 @@ const MODE_TITLES: Record<PageMode, string> = {
 };
 // Кнопки в стиле GitHub Primer: зелёная New issue и серая квадратная со значком репозитория
 const GITHUB_FOCUS_CLS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0969da]';
+// Тем же зелёным GitHub красится индикатор режима: рядом с New issue они обозначают «работает» и «действие»
+const GITHUB_GREEN_TEXT_CLS = 'text-[var(--gh-green)]';
 const FEEDBACK_BTN_CLS =
-  'h-8 shrink-0 inline-flex items-center rounded-md border border-[rgba(31,35,40,0.15)] bg-[#1f883d] px-4 text-sm font-medium text-white whitespace-nowrap cursor-pointer hover:bg-[#1a7f37] dark:border-[rgba(240,246,252,0.1)] dark:bg-[#238636] dark:hover:bg-[#2ea043]';
+  'h-8 shrink-0 inline-flex items-center rounded-md border border-[rgba(31,35,40,0.15)] bg-[var(--gh-green)] px-4 text-sm font-medium text-white whitespace-nowrap cursor-pointer hover:bg-[var(--gh-green-hover)] dark:border-[rgba(240,246,252,0.1)]';
 const REPO_BTN_CLS =
   'h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-md border border-[#d0d7de] bg-[#f6f8fa] text-[#24292f] cursor-pointer hover:bg-[#f3f4f6] dark:border-[#30363d] dark:bg-[#21262d] dark:text-[#c9d1d9] dark:hover:bg-[#30363d]';
 
@@ -244,7 +246,7 @@ export function Toolbar({
               <span
                 data-mode-indicator={mode}
                 data-listening={agentOff ? '0' : '1'}
-                class={`text-sm font-semibold shrink-0 whitespace-nowrap ${agentOff ? 'text-error' : 'text-success'}`}
+                class={`text-sm font-semibold shrink-0 whitespace-nowrap ${agentOff ? 'text-error' : GITHUB_GREEN_TEXT_CLS}`}
                 title={modeTitle}
               >
                 • {mode}

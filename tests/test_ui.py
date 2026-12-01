@@ -709,6 +709,20 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual(indicator.get_attribute("data-listening"), "1")
             self.assertIn("агент слушает", indicator.get_attribute("title"))
             self.assertEqual(page.locator("[data-mode]").count(), 0)
+            # Индикатор красится тем же зелёным GitHub, что и кнопка New issue, а не зелёным темы
+            self.assertEqual(indicator.evaluate("el => getComputedStyle(el).color"), "rgb(31, 136, 61)")
+            self.assertEqual(
+                indicator.evaluate("el => getComputedStyle(el).color"),
+                page.locator('#barhost [data-a="feedback"]').evaluate("el => getComputedStyle(el).backgroundColor"),
+            )
+            # В тёмной теме — свой GitHub-зелёный, и он тоже совпадает с фоном кнопки
+            page.emulate_media(color_scheme="dark")
+            self.assertEqual(indicator.evaluate("el => getComputedStyle(el).color"), "rgb(35, 134, 54)")
+            self.assertEqual(
+                indicator.evaluate("el => getComputedStyle(el).color"),
+                page.locator('#barhost [data-a="feedback"]').evaluate("el => getComputedStyle(el).backgroundColor"),
+            )
+            page.emulate_media(color_scheme="light")
 
             # Подсветка markdown через MutationObserver и ссылки #N у сообщений агента в треде
             page.wait_for_selector("#general [data-md] [data-md-code][data-highlighted]")
@@ -894,6 +908,11 @@ class PageUiTest(unittest.TestCase):
             # При отсутствии live в данных тулбар показывает remote, а затем можно вернуть live
             page.evaluate("() => { const d = JSON.parse(JSON.stringify(window.D)); d.live = null; window.rebuild(d); }")
             self.assertEqual(page.locator('#barhost [data-mode-indicator="remote"]').count(), 1)
+            # Цвет режима тот же GitHub-зелёный: различает режимы слово, а не оттенок
+            self.assertEqual(
+                page.locator('#barhost [data-mode-indicator="remote"]').evaluate("el => getComputedStyle(el).color"),
+                "rgb(31, 136, 61)",
+            )
             page.evaluate(
                 "() => { const d = JSON.parse(JSON.stringify(window.D)); d.live = {root: '.'}; window.rebuild(d); }"
             )

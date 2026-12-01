@@ -7,3 +7,16 @@
     light --default,
     dark --prefersdark;
 }
+
+/* Зелёный GitHub — один токен на кнопку New issue и индикатор режима: рядом они обозначают
+   «действие» и «работает» и не должны расходиться в оттенке */
+:root {
+  --gh-green: #1f883d;
+  --gh-green-hover: #1a7f37;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --gh-green: #238636;
+    --gh-green-hover: #2ea043;
+  }
+}

@@ -25,12 +25,13 @@ from unittest import mock
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", "skills", "agent-diff", "scripts")
+SERVER = os.path.join(SCRIPTS, "server.py")
 sys.path.insert(0, SCRIPTS)
 # Паузы опроса сервера — ожидание без проверки: в тестах их нет, и подпроцессы наследуют переменную
 os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
 import catalog
 from agent import next_messages
-from client import open_page, stop, wait_agent
+from client import open_page, start, stop, wait_agent
 from gitcmd import ENV
 from server import MAX_MESSAGE_BODY
 from session import Timings
@@ -97,7 +98,7 @@ class ExchangeTest(unittest.TestCase):
         os.chmod(chrome, 0o755)
         env = self.env = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"]}
         self.server = subprocess.Popen(
-            [sys.executable, "-B", TOOL, "--serve", self.dir, "--foreground", "--no-open"],
+            [sys.executable, "-B", SERVER, self.dir, "--no-open"],
             stdout=subprocess.PIPE,
             text=True,
             env=env,
@@ -132,7 +133,7 @@ class ExchangeTest(unittest.TestCase):
 
     def next_(self):
         started = time.time()
-        p = self.tool("--next", self.dir)
+        p = self.tool("next", self.dir)
         self.assertTrue(wait_agent(self.dir, started, 10))
         return p
 
@@ -154,16 +155,16 @@ class ExchangeTest(unittest.TestCase):
                     "◆ agent-diff #1 · a.py new:3",
                     "  │ x = 1",
                     "  комментарий: зачем?",
-                    f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1",
+                    f"  ответ — текст в stdin: {TOOL} reply {self.dir} 1",
                     (
                         "ждать следующих: ответ на последнее сообщение ждёт сам, а без строки «ответ — текст в stdin» — "
-                        f"{TOOL} --next {self.dir}"
+                        f"{TOOL} next {self.dir}"
                     ),
                 ]
             ),
         )
         self.assertEqual(payload["state"], "messages")
-        self.assertEqual(payload["next_cmd"], f"{TOOL} --next {self.dir}")
+        self.assertEqual(payload["next_cmd"], f"{TOOL} next {self.dir}")
         self.assertEqual(self.post("alive", {"tab": "t1"}), {"listening": True, "delivered": 1})
 
     def test_image_message_saves_file_serves_it_and_next_reports_absolute_path(self):
@@ -214,7 +215,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(self.post("message", self.MESSAGE)["id"], 1)
         nxt.communicate(timeout=5)
         version = catalog.data_version(self.dir)
-        replier = self.tool("--reply", self.dir, "1")
+        replier = self.tool("reply", self.dir, "1")
         replier.stdin.write("чтобы `x` был задан")
         threading.Timer(0.2, replier.stdin.close).start()
         started = time.time()
@@ -235,7 +236,7 @@ class ExchangeTest(unittest.TestCase):
         self.post("delete", {"id": 1})
         self.assertEqual(self.post("message", {"thread": 1, "text": "ответ человеку"})["id"], 2)
 
-        replier = self.tool("--reply", self.dir, "2")
+        replier = self.tool("reply", self.dir, "2")
         replier.stdin.write("ответ агента")
         threading.Timer(0.2, replier.stdin.close).start()
         out, _ = replier.communicate(timeout=5)
@@ -289,7 +290,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual((payload["state"], payload["display"]), ("done", "разбор окончен: страница закрыта"))
 
         r = subprocess.run(
-            [sys.executable, "-B", TOOL, "--open", self.dir],
+            [sys.executable, "-B", TOOL, "serve", self.dir, "--reopen", "--wait", "0.05"],
             capture_output=True,
             text=True,
             env=self.env,
@@ -299,20 +300,20 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(json.loads(r.stdout)["restarted"])
         stopped = subprocess.run(
-            [sys.executable, "-B", TOOL, "--stop", self.dir], capture_output=True, text=True, check=False
+            [sys.executable, "-B", TOOL, "stop", self.dir], capture_output=True, text=True, check=False
         )
         self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
 
 
 class StartTest(unittest.TestCase):
-    """Фоновый --serve: выходит, когда сервер слушает порт, или переиспользует уже разбуженный сервер."""
+    """Фоновый запуск сервера через client.start: выходит, когда сервер слушает порт, или переиспользует живой."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.tool = os.path.join(SCRIPTS, "agent-diff")
 
     def tearDown(self):
-        subprocess.run([sys.executable, "-B", self.tool, "--stop", self.dir], capture_output=True, check=False)
+        subprocess.run([sys.executable, "-B", self.tool, "stop", self.dir], capture_output=True, check=False)
         shutil.rmtree(self.dir)
 
     def run_tool(self, *args, env=None, stdin=None):
@@ -337,20 +338,22 @@ class StartTest(unittest.TestCase):
 
     def test_annotate_wakes_server_and_serve_reuses_it(self):
         catalog.write_analysis(self.dir, {"title": "t", "head": "h", "files": []}, "", "")
-        ann = self.run_tool("--annotate", self.dir, stdin=json.dumps([{"op": "summary", "text": "суть"}]))
+        ann = self.run_tool("annotate", self.dir, stdin=json.dumps([{"op": "summary", "text": "суть"}]))
         self.assertEqual(ann.returncode, 0, ann.stderr)
         self.assertEqual(json.loads(ann.stdout)["ids"], [1])
         self.assertTrue(catalog.has_url(self.dir))
         first_url = catalog.read_url(self.dir)
 
-        s = self.run_tool("--serve", self.dir, "--no-open")
-        self.assertEqual(s.returncode, 0, s.stderr)
-        self.assertEqual(json.loads(s.stdout)["url"], first_url)
+        code, payload = start(self.dir, False)
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["url"], first_url)
 
     def test_serve_fails_when_server_crashes_or_old_catalog(self):
-        r = self.run_tool("--serve", self.dir, "--no-open")
-        self.assertEqual(r.returncode, 4)
-        self.assertIn("map.json", r.stderr)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code, payload = start(self.dir, False)
+        self.assertEqual((code, payload), (4, None))
+        self.assertIn("map.json", err.getvalue())
 
         catalog.write_analysis(
             self.dir,
@@ -358,16 +361,18 @@ class StartTest(unittest.TestCase):
             "",
             "",
         )
-        r2 = self.run_tool("--serve", self.dir, "--no-open")
-        self.assertEqual(r2.returncode, 4)
-        self.assertIn("каталог разметки старой версии", r2.stderr)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code, payload = start(self.dir, False)
+        self.assertEqual((code, payload), (4, None))
+        self.assertIn("каталог разметки старой версии", err.getvalue())
 
     def test_serve_twice_opens_browser_once(self):
         catalog.write_analysis(self.dir, {"title": "t", "head": "h", "files": []}, "", "")
         calls = os.path.join(self.dir, "chrome-calls")
         env = self.make_chrome(f'echo call >> "{calls}"\nexit 0')
 
-        first = self.run_tool("--serve", self.dir, env=env)
+        first = self.run_tool("serve", self.dir, "--wait", "0.05", env=env)
         self.assertEqual(first.returncode, 0, first.stderr)
         url = json.loads(first.stdout)["url"]
 
@@ -380,26 +385,27 @@ class StartTest(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=15) as r:
             self.assertTrue(json.load(r)["id"])
 
-        second = self.run_tool("--serve", self.dir, env=env)
+        second = self.run_tool("serve", self.dir, "--wait", "0.05", env=env)
         self.assertEqual(second.returncode, 0, second.stderr)
         payload = json.loads(second.stdout)
         self.assertEqual(payload["url"], url)
-        self.assertIn(f"страница уже открыта: {url}", payload["display"])
+        self.assertTrue(payload["already"])
 
         # Второй запрос на открытие при подключённой странице окно не запускает
-        opened = self.run_tool("--open", self.dir, env=env)
+        opened = self.run_tool("serve", self.dir, "--reopen", "--wait", "0.05", env=env)
         self.assertEqual(opened.returncode, 0, opened.stderr)
-        self.assertIn(f"страница уже открыта: {url}", json.loads(opened.stdout)["display"])
+        self.assertTrue(json.loads(opened.stdout)["already"])
 
         with open(calls) as f:
             self.assertEqual(len(f.read().splitlines()), 1)
 
     def test_server_stops_after_page_closed(self):
         catalog.write_analysis(self.dir, {"title": "t", "head": "h", "files": []}, "", "")
-        env = {**os.environ, "AGENT_DIFF_POLL_SCALE": "0", "AGENT_DIFF_WINDOW_IDLE": "0.5"}
-        started = self.run_tool("--serve", self.dir, "--no-open", env=env)
-        self.assertEqual(started.returncode, 0, started.stderr)
-        url = json.loads(started.stdout)["url"]
+        env = {"AGENT_DIFF_POLL_SCALE": "0", "AGENT_DIFF_WINDOW_IDLE": "0.5"}
+        with mock.patch.dict(os.environ, env):
+            code, payload = start(self.dir, False)
+        self.assertEqual(code, 0)
+        url = payload["url"]
 
         def post(action, body):
             req = urllib.request.Request(url + action, json.dumps(body).encode(), {"Content-Type": "application/json"})
@@ -416,23 +422,24 @@ class StartTest(unittest.TestCase):
         self.assertTrue(catalog.page_closed(self.dir))
 
         # Новый запуск сервера без браузера снимает старый маркер закрытия
-        restarted = self.run_tool("--serve", self.dir, "--no-open", env=env)
-        self.assertEqual(restarted.returncode, 0, restarted.stderr)
+        with mock.patch.dict(os.environ, env):
+            code, _ = start(self.dir, False)
+        self.assertEqual(code, 0)
         self.assertFalse(catalog.page_closed(self.dir))
 
     def test_stop_clears_url_of_killed_server_and_fails_without_server(self):
         catalog.write_url(self.dir, "http://127.0.0.1:9/token/")
-        r = self.run_tool("--stop", self.dir)
-        self.assertEqual(r.returncode, 3)
+        r = self.run_tool("stop", self.dir)
+        self.assertEqual(r.returncode, 4)
         self.assertFalse(catalog.has_url(self.dir))
 
-        r2 = self.run_tool("--stop", self.dir)
-        self.assertEqual(r2.returncode, 3)
+        r2 = self.run_tool("stop", self.dir)
+        self.assertEqual(r2.returncode, 4)
 
     def test_serve_fails_when_browser_crashes_on_start(self):
         catalog.write_analysis(self.dir, {"title": "t", "files": []}, "", "")
         env = self.make_chrome('echo "chrome: no access to cache" >&2\nexit 1')
-        r = self.run_tool("--serve", self.dir, env=env)
+        r = self.run_tool("serve", self.dir, env=env)
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertIn("не удалось открыть окно браузера", r.stderr)
         self.assertFalse(catalog.has_url(self.dir))
@@ -462,11 +469,208 @@ class StartTest(unittest.TestCase):
 
         catalog.write_url(self.dir, stale_url)
         env = self.make_chrome("exit 0")
-        r = self.run_tool("--open", self.dir, env=env)
+        r = self.run_tool("serve", self.dir, "--reopen", "--wait", "0.05", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         payload = json.loads(r.stdout)
         self.assertTrue(payload["restarted"])
         self.assertNotEqual(payload["url"], stale_url)
+
+
+class SubcommandCliTest(unittest.TestCase):
+    """RED-тесты контракта подкомандного CLI agent-diff и сквозного serve (дельта #136)."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.alive_log = os.path.join(self.dir, "alive-on-open.log")
+
+    def tearDown(self):
+        if catalog.has_url(self.dir):
+            with contextlib.suppress(Exception):
+                stop(self.dir)
+        # [INV-1] При открытии Страницы через serve файл agent.alive уже существует
+        if os.path.exists(self.alive_log):
+            with open(self.alive_log) as f:
+                lines = f.read().splitlines()
+            for line in lines:
+                self.assertEqual(line, "yes", "[INV-1] agent.alive должен существовать до запуска браузера")
+
+    def run_tool(self, *args, env=None, stdin=""):
+        return subprocess.run(
+            [sys.executable, "-B", TOOL, *args],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            env=env,
+            input=stdin,
+        )
+
+    def make_chrome(self):
+        bin_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, bin_dir)
+        alive = catalog.alive_file(self.dir)
+        chrome = os.path.join(bin_dir, "google-chrome")
+        with open(chrome, "w") as f:
+            f.write(
+                f'#!/bin/sh\nif [ -f "{alive}" ]; then echo yes >> "{self.alive_log}"; '
+                f'else echo no >> "{self.alive_log}"; fi\nexit 0\n'
+            )
+        os.chmod(chrome, 0o755)
+        return {**os.environ, "PATH": bin_dir + os.pathsep + os.environ["PATH"]}
+
+    def test_rule_2_1_prepare_incompatible_args_exit_2(self):
+        """[RULE-2.1] [RULE-2.2] [RULE-2.3] Отказ prepare при несовместимых аргументах с кодом 2."""
+        # Given / When / Then
+        cases = [
+            (["prepare", "--doc", "--review"], "RULE-2.1"),
+            (["prepare", "--review", "HEAD"], "RULE-2.2"),
+            (["prepare", "a.py", "b.py"], "RULE-2.3"),
+        ]
+        for args, tag in cases:
+            with self.subTest(tag=tag, args=args):
+                r = self.run_tool(*args)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn("usage: agent-diff prepare", r.stderr)
+
+    def test_rule_4_1_cli_serve_starts_server_touches_alive_and_waits(self):
+        """[RULE-4.1] Сквозной serve DIR --wait поднимает сервер, ставит agent.alive до окна и ждёт."""
+        # Given
+        catalog.write_analysis(self.dir, {"title": "t", "head": "h", "files": []}, "", "")
+        env = self.make_chrome()
+        # When
+        r = self.run_tool("serve", self.dir, "--wait", "1", env=env)
+        # Then
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        payload = json.loads(r.stdout)
+        self.assertEqual(payload["state"], "empty")
+        self.assertEqual(payload["next_cmd"], f"{TOOL} next {self.dir} --wait 1")
+        self.assertTrue(catalog.has_url(self.dir))
+        self.assertTrue(os.path.exists(self.alive_log))
+
+    def test_rule_4_1_cli_serve_delivers_message(self):
+        """[RULE-4.1] Сквозной serve: начатое им ожидание возвращает пришедшее сообщение."""
+        # Given
+        catalog.write_analysis(self.dir, {"title": "t", "head": "h", "files": []}, "", "")
+        env = self.make_chrome()
+        proc = subprocess.Popen(
+            [sys.executable, "-B", TOOL, "serve", self.dir, "--wait", "5"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        self.addCleanup(proc.kill)
+        deadline = time.time() + 10
+        while not catalog.has_url(self.dir) and time.time() < deadline:
+            time.sleep(0.02)
+        # When
+        self.assertTrue(catalog.has_url(self.dir))
+        req = urllib.request.Request(
+            catalog.read_url(self.dir) + "message",
+            json.dumps({"text": "вопрос"}).encode(),
+            {"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=10) as r:
+            self.assertEqual(json.load(r)["id"], 1)
+        out, err = proc.communicate(timeout=15)
+        # Then
+        self.assertEqual(proc.returncode, 0, out + err)
+        payload = json.loads(out)
+        self.assertEqual(payload["state"], "messages")
+        self.assertEqual(payload["next_cmd"], f"{TOOL} next {self.dir} --wait 5")
+        self.assertEqual(payload["messages"][0]["comment"], "вопрос")
+        self.assertTrue(os.path.exists(self.alive_log))
+
+    def test_rule_6_2_cli_serve_reopen_restarts_stopped_server(self):
+        """[RULE-6.2] Сквозной serve DIR --reopen перезапускает остановленный сервер и снимает page.closed."""
+        # Given
+        catalog.write_analysis(self.dir, {"title": "t", "head": "h", "files": []}, "", "")
+        catalog.mark_page_closed(self.dir)
+        env = self.make_chrome()
+        # When
+        r = self.run_tool("serve", self.dir, "--reopen", "--wait", "1", env=env)
+        # Then
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        payload = json.loads(r.stdout)
+        self.assertEqual(payload["state"], "empty")
+        self.assertEqual(payload["next_cmd"], f"{TOOL} next {self.dir} --wait 1")
+        self.assertTrue(catalog.has_url(self.dir))
+        self.assertFalse(catalog.page_closed(self.dir))
+
+    def test_rule_9_1_non_positive_wait_exit_2(self):
+        """[RULE-9.1] [EDGE-9.1] Отказ при --wait <= 0 в serve, next и reply с кодом 2."""
+        # Given / When / Then
+        cases = [
+            (["serve", self.dir, "--wait", "-5"], "RULE-9.1-serve"),
+            (["serve", self.dir, "--wait", "0"], "EDGE-9.1-serve"),
+            (["serve", self.dir, "--wait", "nan"], "EDGE-9.1-serve-nan"),
+            (["serve", self.dir, "--wait", "inf"], "EDGE-9.1-serve-inf"),
+            (["next", self.dir, "--wait", "0"], "EDGE-9.1-next"),
+            (["reply", self.dir, "1", "--wait", "-1"], "RULE-9.1-reply"),
+        ]
+        for args, tag in cases:
+            with self.subTest(tag=tag, args=args):
+                r = self.run_tool(*args)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn(f"usage: agent-diff {args[0]}", r.stderr)
+                self.assertIn("--wait", r.stderr)
+
+    def test_rule_15_2_stop_stopped_server_exit_4(self):
+        """[RULE-15.2] Остановка уже остановленного сервера командой stop завершается с кодом 4."""
+        # Given — сервер не запущен (server.url отсутствует)
+        # When
+        r = self.run_tool("stop", self.dir)
+        # Then
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+
+    def test_rule_17_1_legacy_action_flags_exit_2(self):
+        """[RULE-17.1] Прежние флаги-действия отклоняются с кодом 2."""
+        # Given / When / Then
+        legacy = [
+            ["--prepare"],
+            ["--annotate", self.dir],
+            ["--serve", self.dir],
+            ["--open", self.dir],
+            ["--next", self.dir],
+            ["--reply", self.dir, "1"],
+            ["--ask", self.dir, "вопрос"],
+            ["--withdraw", self.dir, "1"],
+            ["--delete", self.dir, "1"],
+            ["--publish", self.dir],
+            ["--stop", self.dir],
+        ]
+        for args in legacy:
+            with self.subTest(args=args):
+                r = self.run_tool(*args)
+                self.assertEqual(r.returncode, 2, f"ожидался код 2 для {args}, получено {r.returncode}: {r.stderr}")
+
+    def test_rule_17_2_removed_flags_exit_2(self):
+        """[RULE-17.2] Удалённые флаги отклоняются с кодом 2."""
+        # Given / When / Then
+        removed = [
+            (["serve", self.dir, "--port", "8080"], "--port"),
+            (["serve", self.dir, "--idle-minutes", "10"], "--idle-minutes"),
+            (["serve", self.dir, "--foreground"], "--foreground"),
+            (["serve", self.dir, "--ready-fd", "3"], "--ready-fd"),
+            (["serve", self.dir, "--no-open"], "--no-open"),
+            (["prepare", "-M", "30"], "-M"),
+            (["prepare", "--renames", "30"], "--renames"),
+            (["prepare", "--min-lines", "3"], "--min-lines"),
+        ]
+        for args, flag in removed:
+            with self.subTest(args=args):
+                r = self.run_tool(*args)
+                self.assertEqual(r.returncode, 2, f"ожидался код 2 для {args}, получено {r.returncode}: {r.stderr}")
+                self.assertIn("unrecognized arguments", r.stderr)
+                self.assertIn(flag, r.stderr)
+
+    def test_rule_17_3_target_without_subcommand_exit_2(self):
+        """[RULE-17.3] Передача цели без подкоманды отклоняется с кодом 2."""
+        # Given / When
+        r = self.run_tool("HEAD")
+        # Then
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ from unittest import mock
 # __pycache__ рядом с модулями попал бы в установленный скилл
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", "skills", "agent-diff", "scripts")
+SERVER = os.path.join(SCRIPTS, "server.py")
 sys.path.insert(0, SCRIPTS)
 # Паузы опроса сервера — ожидание без проверки: в тестах их нет, и подпроцессы наследуют переменную
 os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
@@ -73,7 +74,7 @@ class LiveTest(unittest.TestCase):
             f.write(text)
 
     def prepare(self):
-        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", self.dir, cwd=self.repo)
+        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "prepare", "--dir", self.dir, cwd=self.repo)
         return catalog.read_analysis(self.dir)
 
     def annotate(self, comments, files=None):
@@ -315,7 +316,7 @@ class LiveTest(unittest.TestCase):
         self.write("a.py", self.lines("line1 FIX"))
         analyzed = self.prepare()["head"]
         server = subprocess.Popen(
-            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--serve", self.dir, "--no-open"],
+            [sys.executable, "-B", SERVER, self.dir, "--no-open"],
             stdout=subprocess.PIPE,
             text=True,
         )
@@ -332,7 +333,7 @@ class LiveTest(unittest.TestCase):
                 ev = json.load(r)
         finally:
             stopped = subprocess.run(
-                [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--stop", self.dir],
+                [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "stop", self.dir],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -352,8 +353,9 @@ class LiveTest(unittest.TestCase):
                 sys.executable,
                 "-B",
                 os.path.join(SCRIPTS, "agent-diff"),
+                "prepare",
                 *args,
-                "--prepare",
+                "--dir",
                 out_dir or self.dir,
                 cwd=self.repo,
             )

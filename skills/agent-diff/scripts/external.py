@@ -61,7 +61,7 @@ def label_of(ext_id):
 
 
 def index_threads(threads):
-    """Внешние треды по external_id: формат пачки --next читает файл один раз, а не на каждое сообщение."""
+    """Внешние треды по external_id: формат пачки next читает файл один раз, а не на каждое сообщение."""
     return {t.get("external_id"): t for t in threads or [] if t.get("external_id")}
 
 
@@ -289,12 +289,12 @@ def _review_context(path, error="разбор не по PR/MR — обновля
         raise ValueError(error)
     root = m.get("root") or ((m.get("live") or {}).get("root"))
     if not root:
-        raise ValueError("в карте нет корня репозитория — запустите --prepare заново")
+        raise ValueError("в карте нет корня репозитория — запустите prepare заново")
     return review, root, m.get("files"), m.get("head")
 
 
 def import_threads(path, root, review, files, *, runner=None):
-    """Импорт обсуждений при --prepare: (слитый список, предупреждение).
+    """Импорт обсуждений при prepare: (слитый список, предупреждение).
 
     Сеть идёт вне замка; при сбое threads.json не трогается вовсе, поэтому прежние треды остаются."""
     threads, warning = fetch_threads(root, review, files, runner=runner)
@@ -505,7 +505,7 @@ def publish(
 
 
 def compact_threads(threads):
-    """Компактная сводка открытых внешних тредов для агента при --prepare."""
+    """Компактная сводка открытых внешних тредов для агента при prepare."""
     out = []
     for thread in threads or []:
         # Сводка — только открытые: зарезолвленный в PR/MR тред агенту дублировать незачем

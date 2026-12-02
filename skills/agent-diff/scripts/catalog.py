@@ -1,6 +1,6 @@
 """Каталог разметки: файлы одного разбора на диске. Только этот модуль знает их имена и как они защищены
 от одновременного доступа, а вызывающие зовут операции: данные разбора, журнал Аннотации и Переписки,
-версия данных, ожидание --next и адрес сервера."""
+версия данных, ожидание next и адрес сервера."""
 
 import base64
 import binascii
@@ -29,7 +29,7 @@ _RESOLVED = "resolved.json"
 # Импортированные из PR/MR открытые inline-треды — отдельный файл каталога: их пишет сервер, а человек их не правит
 _THREADS = "threads.json"
 _RESOLVED_LOCK = "resolved.lock"
-# Вокруг чтения-слияния-записи threads.json: файл пишут --prepare, сервер и --publish, в том числе без сервера
+# Вокруг чтения-слияния-записи threads.json: файл пишут prepare, сервер и publish, в том числе без сервера
 _THREADS_LOCK = "threads.lock"
 _LOCK = "next.lock"
 _OWNER = "next.owner"
@@ -160,17 +160,17 @@ def _remove(path, name):
 
 
 def read_analysis(path, *, check_version=False):
-    """Данные разбора map.json; check_version — ValueError на каталоге, который `--prepare` записал старой версией."""
+    """Данные разбора map.json; check_version — ValueError на каталоге, который `prepare` записал старой версией."""
     name = _file(path, _ANALYSIS)
     try:
         with open(name) as f:
             data = json.load(f)
     except FileNotFoundError:
-        raise ValueError(f"нет {name}; запустите --prepare {path}") from None
+        raise ValueError(f"нет {name}; запустите prepare --dir {path}") from None
     except ValueError as e:
-        raise ValueError(f"повреждён {name}: {e}; запустите --prepare {path} заново") from None
+        raise ValueError(f"повреждён {name}: {e}; запустите prepare --dir {path} заново") from None
     if check_version and any("key" not in f for f in data.get("files", ())):
-        raise ValueError("каталог разметки старой версии — запустите --prepare заново")
+        raise ValueError("каталог разметки старой версии — запустите prepare заново")
     return data
 
 
@@ -564,7 +564,7 @@ class Journal:
             return [self._messages[mid] for mid in self.order if not self.is_hidden(mid)]
 
     def human_messages(self):
-        """Активные сообщения человека по порядку (для --next и проверки unanswered)."""
+        """Активные сообщения человека по порядку (для next и проверки unanswered)."""
         return [m for m in self.active_messages() if m.get("author") == "human"]
 
     def active_summary(self):
@@ -747,13 +747,13 @@ class Journal:
                 if self._messages[mid].get("origin") == "agent_question" and not self.is_deleted(mid)
             ]
             raise ValueError(
-                f"нет вопроса #{question_id}; номер — в выводе --ask" + (f", есть: {', '.join(known)}" if known else "")
+                f"нет вопроса #{question_id}; номер — в выводе ask" + (f", есть: {', '.join(known)}" if known else "")
             )
         set_status(self.path, question_id, "resolved")
 
 
 def load_journal(path):
-    """Загружает текущее состояние журнала с диска (для чтения в --next, page_data и тестах)."""
+    """Загружает текущее состояние журнала с диска (для чтения в next, page_data и тестах)."""
     return Journal(path)
 
 
@@ -769,7 +769,7 @@ def read_delivered(path):
 
 @contextlib.contextmanager
 def next_lock(path):
-    """Замок доставки между процессами: под ним --next читает и отмечает доставленное."""
+    """Замок доставки между процессами: под ним next читает и отмечает доставленное."""
     with open(_file(path, _LOCK), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
@@ -826,7 +826,7 @@ def remove_url(path):
 
 @contextlib.contextmanager
 def server_lock(path):
-    """Удерживает замок живого сервера: по нему --next, --stop и --open видят сервер без сети на 127.0.0.1."""
+    """Удерживает замок живого сервера: по нему next, stop и serve --reopen видят сервер без сети на 127.0.0.1."""
     with open(_file(path, _SERVER_LOCK), "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

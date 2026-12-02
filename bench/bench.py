@@ -170,12 +170,12 @@ def main():
         t, (repo, changed) = timed(build_repo, tmp, a)
         print(f"репозиторий: {a.tracked} файлов, MR {a.files} файлов, lock {a.lock_lines} строк (собран за {t:.1f} с)")
 
-        # --prepare как человек: отдельный процесс
-        cmd = [sys.executable, "-B", TOOL, "--prepare", review]
+        # prepare как человек: отдельный процесс
+        cmd = [sys.executable, "-B", TOOL, "prepare", "--dir", review]
         t, r = timed(lambda: subprocess.run(cmd, check=False, cwd=repo, capture_output=True, text=True))
         if r.returncode != 0:
-            sys.exit(f"--prepare упал: {r.stderr or r.stdout}")
-        print(f"--prepare: {t:.2f} с")
+            sys.exit(f"prepare упал: {r.stderr or r.stdout}")
+        print(f"prepare: {t:.2f} с")
         shutil.rmtree(review)
         steps = prepare_steps(repo, review)
         for k, v in steps.items():
@@ -241,7 +241,7 @@ def browser_and_idle(review, a):
     from playwright.sync_api import sync_playwright
 
     server = subprocess.Popen(
-        [sys.executable, "-B", TOOL, "--serve", review, "--foreground", "--no-open"],
+        [sys.executable, "-B", os.path.join(SCRIPTS, "server.py"), review, "--no-open"],
         stdout=subprocess.PIPE,
         text=True,
     )

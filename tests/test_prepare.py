@@ -199,14 +199,30 @@ class RepoCase(unittest.TestCase):
 
 
 class ProjectRules(RepoCase):
-    """Строка «правила:» вывода --prepare: по ней агент читает файл правил перед разбором."""
+    """Строка «правила:» вывода prepare: по ней агент читает файл правил перед разбором."""
+
+    def setUp(self):
+        super().setUp()
+        # Образец правил лежит в этом репозитории: HOME у его корня делает проверку «~» независимой от места чекаута
+        home = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(SCRIPTS))))
+        patcher = mock.patch.dict(os.environ, {"HOME": home})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.env["HOME"] = home
 
     def prepare(self):
         """Вывод --prepare и map.json разбора; запуск из подкаталога — правила ищутся от корня репозитория."""
         sub = os.path.join(self.repo, "docs")
         os.makedirs(sub, exist_ok=True)
         out = subprocess.run(
-            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", os.path.join(self.tmp, "out")],
+            [
+                sys.executable,
+                "-B",
+                os.path.join(SCRIPTS, "agent-diff"),
+                "prepare",
+                "--dir",
+                os.path.join(self.tmp, "out"),
+            ],
             cwd=sub,
             check=True,
             capture_output=True,
@@ -294,7 +310,7 @@ class DocReading(RepoCase):
 
     def read(self, *args, cwd=None):
         out = subprocess.run(
-            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--doc", *args, "--prepare", self.out()],
+            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "prepare", "--doc", *args, "--dir", self.out()],
             cwd=cwd or self.repo,
             check=False,
             capture_output=True,
@@ -370,7 +386,7 @@ class DocReading(RepoCase):
 
     def test_several_paths_are_only_for_doc(self):
         out = subprocess.run(
-            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "a", "b"],
+            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "prepare", "a", "b"],
             cwd=self.repo,
             check=False,
             capture_output=True,
@@ -409,7 +425,7 @@ class ReviewMode(RepoCase):
         self.write("docs/agents/agent-diff-rules.md", "- правила разбора правок\n")
         self.write("docs/agents/agent-read-doc-rules.md", "- правила вычитки\n")
         out_dir = os.path.join(self.tmp, "out")
-        r = self.tool("--review", "--prepare", out_dir)
+        r = self.tool("prepare", "--review", "--dir", out_dir)
         self.assertEqual(r.returncode, 0, r.stderr)
         data = catalog.read_analysis(out_dir)
         self.assertEqual(data["rules"]["path"], os.path.realpath(rules.REVIEW.sample))
@@ -420,12 +436,12 @@ class ReviewMode(RepoCase):
         os.makedirs(os.path.dirname(personal), exist_ok=True)
         with open(personal, "w") as f:
             f.write("- личные правила ревью\n")
-        r = self.tool("--review", "--prepare", out_dir)
+        r = self.tool("prepare", "--review", "--dir", out_dir)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["rules"]["display"], rules.display(os.path.realpath(personal)))
 
         self.write("docs/agents/agent-review-diff-rules.md", "- проектные правила ревью\n")
-        r = self.tool("--review", "--prepare", out_dir)
+        r = self.tool("prepare", "--review", "--dir", out_dir)
         self.assertEqual(r.returncode, 0, r.stderr)
         project = os.path.join(os.path.realpath(self.repo), "docs/agents/agent-review-diff-rules.md")
         self.assertEqual(json.loads(r.stdout)["rules"]["display"], rules.display(project))
@@ -433,8 +449,8 @@ class ReviewMode(RepoCase):
     def test_review_prepare_uses_isolated_default_dir_and_sets_live_flag(self):
         tmpdir = os.path.join(self.tmp, "t")
         os.makedirs(tmpdir)
-        plain = self.tool("--prepare", tmpdir=tmpdir)
-        review = self.tool("--review", "--prepare", tmpdir=tmpdir)
+        plain = self.tool("prepare", tmpdir=tmpdir)
+        review = self.tool("prepare", "--review", tmpdir=tmpdir)
         self.assertEqual(plain.returncode, 0, plain.stderr)
         self.assertEqual(review.returncode, 0, review.stderr)
         plain_dir = json.loads(plain.stdout)["dir"]
@@ -445,12 +461,12 @@ class ReviewMode(RepoCase):
         self.assertTrue(data["live"]["review"])
 
     def test_review_rejects_target_and_doc(self):
-        self.assertEqual(self.tool("--review", "HEAD").returncode, gitcmd.USAGE)
-        self.assertEqual(self.tool("--review", "--doc").returncode, gitcmd.USAGE)
+        self.assertEqual(self.tool("prepare", "--review", "HEAD").returncode, gitcmd.USAGE)
+        self.assertEqual(self.tool("prepare", "--review", "--doc").returncode, gitcmd.USAGE)
 
     def test_review_on_default_branch_explains_why_empty(self):
         self.run_git("-C", self.repo, "commit", "-qam", "clean")
-        r = self.tool("--review", "--prepare")
+        r = self.tool("prepare", "--review")
         self.assertEqual(r.returncode, gitcmd.NOTHING)
         self.assertIn("основной ветке", json.loads(r.stdout)["display"])
 
@@ -472,7 +488,7 @@ class DefaultPrepareDir(RepoCase):
     def prepare(self, *args):
         env = dict(self.env, TMPDIR=self.tmpdir)
         r = subprocess.run(
-            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), *args],
+            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "prepare", *args],
             cwd=self.repo,
             capture_output=True,
             text=True,
@@ -482,23 +498,23 @@ class DefaultPrepareDir(RepoCase):
         return self.catalog_dir(r)
 
     def test_worktree_prepare_without_dir_isolates_each_analysis(self):
-        first = self.prepare("--prepare")
+        first = self.prepare()
         for name in self.STATE_FILES:
             with open(os.path.join(first, name), "w") as f:
                 f.write("{}\n")
 
-        second = self.prepare("--prepare")
+        second = self.prepare()
         self.assertNotEqual(first, second)
         for name in self.STATE_FILES:
             self.assertFalse(os.path.exists(os.path.join(second, name)))
 
         self.run_git("-C", self.repo, "checkout", "-q", "-b", "feature/login")
-        third = self.prepare("--prepare")
+        third = self.prepare()
         self.assertNotIn(third, (first, second))
         self.assertIn("feature_login", os.path.basename(third))
 
     def test_explicit_dir_is_reused_for_reanalysis(self):
-        first = self.prepare("--prepare")
+        first = self.prepare()
         for name in self.STATE_FILES:
             with open(os.path.join(first, name), "w") as f:
                 f.write('{"keep": true}\n')
@@ -515,7 +531,7 @@ class DefaultPrepareDir(RepoCase):
                 self.assertEqual(f.read(), '{"keep": true}\n')
 
     def test_closed_page_stops_prepare_and_annotate_for_reanalysis(self):
-        first = self.prepare("--prepare")
+        first = self.prepare()
         before_head = catalog.read_analysis(first)["head"]
         self.write("a.txt", "три\n")
         catalog.mark_page_closed(first)
@@ -533,7 +549,7 @@ class DefaultPrepareDir(RepoCase):
         self.assertEqual(catalog.read_analysis(first)["head"], before_head)
 
         annotated = subprocess.run(
-            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--annotate", first],
+            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "annotate", first],
             input=json.dumps([{"op": "summary", "text": "новая суть"}]),
             cwd=self.repo,
             capture_output=True,
@@ -547,21 +563,21 @@ class DefaultPrepareDir(RepoCase):
 
     def test_target_and_doc_prepare_without_dir_isolate_each_analysis(self):
         self.run_git("-C", self.repo, "commit", "-qam", "two")
-        t1 = self.prepare("HEAD~..HEAD", "--prepare")
-        t2 = self.prepare("HEAD~..HEAD", "--prepare")
+        t1 = self.prepare("HEAD~..HEAD")
+        t2 = self.prepare("HEAD~..HEAD")
         self.assertNotEqual(t1, t2)
 
-        d1 = self.prepare("--doc", "a.txt", "--prepare")
-        d2 = self.prepare("--doc", "a.txt", "--prepare")
+        d1 = self.prepare("--doc", "a.txt")
+        d2 = self.prepare("--doc", "a.txt")
         self.assertNotEqual(d1, d2)
 
     def test_detached_head_and_long_branch_without_dir(self):
         self.run_git("-C", self.repo, "checkout", "-q", "--detach")
-        detached = self.prepare("--prepare")
+        detached = self.prepare()
         self.assertIn("-worktree-", os.path.basename(detached))
 
         self.run_git("-C", self.repo, "checkout", "-q", "-b", "ветка-" + "я" * 100)
-        long_branch = self.prepare("--prepare")
+        long_branch = self.prepare()
         self.assertLessEqual(len(os.path.basename(long_branch).encode("utf-8")), 130)
         self.assertNotEqual(detached, long_branch)
 
@@ -637,7 +653,7 @@ class AwkwardNames(unittest.TestCase):
 
     def test_map_json_and_page_carry_every_name(self):
         out = os.path.join(self.tmp, "out")
-        r = self.tool("HEAD~..HEAD", "--prepare", out)
+        r = self.tool("prepare", "HEAD~..HEAD", "--dir", out)
         self.assertEqual(r.returncode, 0, r.stderr)
         with open(os.path.join(out, "map.json")) as f:
             files = {(e["status"][0], e["old"], e["new"]) for e in json.load(f)["files"]}
@@ -848,7 +864,7 @@ class Command(RepoCase):
         # Основной чекаут без незакоммиченного: разбирается последний коммит, а не «изменений нет»
         self.change()
         out = os.path.join(self.tmp, "out")
-        r = self.tool("--prepare", out, cwd=self.repo)
+        r = self.tool("prepare", "--dir", out, cwd=self.repo)
         self.assertEqual(r.returncode, 0, r.stderr)
         payload = json.loads(r.stdout)
         self.assertEqual(payload["span"], f"коммит {sh('git', 'rev-parse', '--short=7', 'HEAD', cwd=self.repo)}")
@@ -858,21 +874,21 @@ class Command(RepoCase):
         self.change()
         sub = os.path.join(self.repo, "sub")
         os.makedirs(sub)
-        r = self.tool("HEAD~..HEAD", "--prepare", "out", cwd=sub)
+        r = self.tool("prepare", "HEAD~..HEAD", "--dir", "out", cwd=sub)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(os.path.exists(os.path.join(sub, "out", "map.json")))
 
     def test_prepare_writes_no_mr_md_and_does_not_name_it(self):
         self.change()
         out = os.path.join(self.tmp, "out")
-        r = self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
+        r = self.tool("prepare", "HEAD~..HEAD", "--dir", out, cwd=self.repo)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(os.path.exists(os.path.join(out, "mr.md")))
         self.assertNotIn("mr.md", r.stdout)
 
     def test_read_diff_lines_are_counted_by_lf_only(self):
         self.change(after=b"one\rtwo\rthree\n")
-        r = self.tool("HEAD~..HEAD", "--prepare", os.path.join(self.tmp, "out"), cwd=self.repo)
+        r = self.tool("prepare", "HEAD~..HEAD", "--dir", os.path.join(self.tmp, "out"), cwd=self.repo)
         with open(os.path.join(self.tmp, "out", "read.diff"), newline="\n") as f:
             self.assertEqual(len(f.readlines()), 13)
         self.assertEqual(json.loads(r.stdout)["read"]["lines"], 13)
@@ -883,7 +899,7 @@ class Command(RepoCase):
         sh("git", "mv", "kept.txt", "renamed.txt", cwd=self.repo)
         self.commit("a.txt", b"three\n")
         out = os.path.join(self.tmp, "out")
-        r = self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
+        r = self.tool("prepare", "HEAD~..HEAD", "--dir", out, cwd=self.repo)
         self.assertEqual(r.returncode, 0, r.stderr)
         with open(os.path.join(out, "read.diff")) as f:
             reading = f.read()
@@ -897,7 +913,7 @@ class Command(RepoCase):
     def test_map_carries_key_without_fresh_lines(self):
         self.change()
         out = os.path.join(self.tmp, "out")
-        self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
+        self.tool("prepare", "HEAD~..HEAD", "--dir", out, cwd=self.repo)
         with open(os.path.join(out, "map.json")) as f:
             (file,) = json.load(f)["files"]
         self.assertNotIn("fresh", file)
@@ -918,7 +934,7 @@ class Command(RepoCase):
     def prepared(self):
         """--prepare диапазона HEAD~..HEAD: данные страницы и дифф файлов «читать»."""
         out = os.path.join(self.tmp, "out")
-        r = self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
+        r = self.tool("prepare", "HEAD~..HEAD", "--dir", out, cwd=self.repo)
         self.assertEqual(r.returncode, 0, r.stderr)
         with open(os.path.join(out, "map.json")) as f:
             data = json.load(f)
@@ -979,7 +995,7 @@ class Command(RepoCase):
         # Каталог на месте гитлинка: без него git add -A снимка посчитал бы сабмодуль удалённым
         os.mkdir(os.path.join(self.repo, "sub"))
         out = os.path.join(self.tmp, "out")
-        r = self.tool("--prepare", out, cwd=self.repo)
+        r = self.tool("prepare", "--dir", out, cwd=self.repo)
         self.assertEqual(r.returncode, 0, r.stderr)
         with open(os.path.join(out, "map.json")) as f:
             data = json.load(f)
@@ -989,37 +1005,37 @@ class Command(RepoCase):
 
     def test_card_does_not_read_files(self):
         self.add_submodule()
-        r = self.tool("HEAD~..HEAD", cwd=self.repo)
+        r = self.tool("prepare", "HEAD~..HEAD", cwd=self.repo)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("ОСТАЛЬНОЕ — читать (1)\n  sub", json.loads(r.stdout)["card"])
 
     def test_card_is_printed_before_files_are_read(self):
         self.add_submodule()
-        r = self.tool("HEAD~..HEAD", "--prepare", os.path.join(self.tmp, "out"), cwd=self.repo)
+        r = self.tool("prepare", "HEAD~..HEAD", "--dir", os.path.join(self.tmp, "out"), cwd=self.repo)
         self.assertIn("ОСТАЛЬНОЕ — читать (1)\n  sub", json.loads(r.stdout)["card"])
 
     def test_no_changes_is_message_and_exit_1(self):
         self.change()
-        r = self.tool("HEAD..HEAD", cwd=self.repo)
+        r = self.tool("prepare", "HEAD..HEAD", cwd=self.repo)
         self.assertEqual(
             (r.returncode, json.loads(r.stdout)["display"], r.stderr), (1, "HEAD..HEAD: изменений нет", "")
         )
 
     def test_git_failure_is_message_without_traceback(self):
         self.commit("a.txt", b"one\n")
-        r = self.tool("нет-такой..HEAD", cwd=self.repo)
+        r = self.tool("prepare", "нет-такой..HEAD", cwd=self.repo)
         self.assertEqual(r.returncode, 4)
         self.assertTrue(r.stderr.startswith("agent-diff: git rev-parse нет-такой\n"), r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
     def test_outside_repository(self):
-        r = self.tool(cwd=self.tmp)
+        r = self.tool("prepare", cwd=self.tmp)
         self.assertEqual(r.returncode, 4)
         self.assertEqual(r.stderr.strip(), "agent-diff: не git-репозиторий; запустите внутри репозитория")
 
     def test_missing_remote(self):
         self.commit("a.txt", b"one\n")
-        r = self.tool("https://github.com/other/repo/pull/1", cwd=self.repo)
+        r = self.tool("prepare", "https://github.com/other/repo/pull/1", cwd=self.repo)
         self.assertEqual(r.returncode, 4)
         self.assertEqual(
             r.stderr.strip(),
@@ -1031,7 +1047,7 @@ class Command(RepoCase):
         locked = os.path.join(self.tmp, "locked")
         os.makedirs(locked, mode=0o500)
         self.addCleanup(os.chmod, locked, 0o700)
-        r = self.tool("HEAD~..HEAD", "--prepare", os.path.join(locked, "out"), cwd=self.repo)
+        r = self.tool("prepare", "HEAD~..HEAD", "--dir", os.path.join(locked, "out"), cwd=self.repo)
         self.assertEqual(r.returncode, 3)
         self.assertTrue(r.stderr.startswith("agent-diff: нет прав на "), r.stderr)
         self.assertIn("; проверьте права или укажите другой каталог", r.stderr)
@@ -1040,8 +1056,8 @@ class Command(RepoCase):
     def test_annotate_corrupt_json_exits_1_and_writes_nothing(self):
         self.change()
         out = os.path.join(self.tmp, "out")
-        self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
-        r = self.tool("--annotate", out, cwd=self.repo, stdin='{"op": "summary"')
+        self.tool("prepare", "HEAD~..HEAD", "--dir", out, cwd=self.repo)
+        r = self.tool("annotate", out, cwd=self.repo, stdin='{"op": "summary"')
         self.assertEqual(r.returncode, 1)
         self.assertIn("невалидный JSON", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
@@ -1050,15 +1066,15 @@ class Command(RepoCase):
     def test_annotate_lists_every_violation_in_stderr_with_exit_1_and_stops_server(self):
         self.change()
         out = os.path.join(self.tmp, "out")
-        self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
-        self.addCleanup(lambda: self.tool("--stop", out, cwd=self.repo))
+        self.tool("prepare", "HEAD~..HEAD", "--dir", out, cwd=self.repo)
+        self.addCleanup(lambda: self.tool("stop", out, cwd=self.repo))
         ops = json.dumps(
             [
                 {"op": "summary", "text": 1},
                 {"op": "groups", "groups": [{"title": "g", "files": [{"path": "a.txt", "role": "x"}]}]},
             ]
         )
-        r = self.tool("--annotate", out, cwd=self.repo, stdin=ops)
+        r = self.tool("annotate", out, cwd=self.repo, stdin=ops)
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout, "")
         self.assertIn("op[0].text:", r.stderr)
@@ -1068,8 +1084,8 @@ class Command(RepoCase):
     def test_annotate_names_file_in_two_groups(self):
         self.change()
         out = os.path.join(self.tmp, "out")
-        self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
-        self.addCleanup(lambda: self.tool("--stop", out, cwd=self.repo))
+        self.tool("prepare", "HEAD~..HEAD", "--dir", out, cwd=self.repo)
+        self.addCleanup(lambda: self.tool("stop", out, cwd=self.repo))
         ops = json.dumps(
             [
                 {
@@ -1081,15 +1097,15 @@ class Command(RepoCase):
                 }
             ]
         )
-        r = self.tool("--annotate", out, cwd=self.repo, stdin=ops)
+        r = self.tool("annotate", out, cwd=self.repo, stdin=ops)
         self.assertEqual(r.returncode, 1)
         self.assertIn("groups[1].files[0]: файл a.txt уже в группе groups[0]", r.stderr)
 
     def test_annotate_jsonl_prints_issued_ids_and_wakes_server(self):
         self.change()
         out = os.path.join(self.tmp, "out")
-        self.tool("HEAD~..HEAD", "--prepare", out, cwd=self.repo)
-        self.addCleanup(lambda: self.tool("--stop", out, cwd=self.repo))
+        self.tool("prepare", "HEAD~..HEAD", "--dir", out, cwd=self.repo)
+        self.addCleanup(lambda: self.tool("stop", out, cwd=self.repo))
         jsonl = "\n".join(
             [
                 json.dumps({"op": "summary", "text": "суть"}),
@@ -1099,7 +1115,7 @@ class Command(RepoCase):
                 json.dumps({"op": "comment", "path": "a.txt", "side": "new", "line": 1, "text": "комментарий"}),
             ]
         )
-        r = self.tool("--annotate", out, cwd=self.repo, stdin=jsonl)
+        r = self.tool("annotate", out, cwd=self.repo, stdin=jsonl)
         self.assertEqual(r.returncode, 0, r.stderr)
         payload = json.loads(r.stdout)
         self.assertEqual(payload["ids"], [1, 2, 3])
@@ -1108,7 +1124,7 @@ class Command(RepoCase):
 
     def test_target_error_is_message(self):
         self.commit("a.txt", b"one\n")
-        r = self.tool("6", cwd=self.repo)
+        r = self.tool("prepare", "6", cwd=self.repo)
         self.assertEqual(r.returncode, 2)
         self.assertTrue(r.stderr.startswith("agent-diff: 6 — не ссылка и не диапазон; дайте ссылку"), r.stderr)
 
@@ -1202,8 +1218,9 @@ class PrepareThreads(unittest.TestCase):
                 sys.executable,
                 "-B",
                 os.path.join(SCRIPTS, "agent-diff"),
+                "prepare",
                 "https://github.com/corp/app/pull/1",
-                "--prepare",
+                "--dir",
                 out,
             ],
             cwd=self.work,

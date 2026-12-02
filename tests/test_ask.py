@@ -103,10 +103,10 @@ class AskJournal(AskCase):
 class Command(AskCase):
     def setUp(self):
         super().setUp()
-        self.addCleanup(lambda: self.tool("--stop", self.dir))
+        self.addCleanup(lambda: self.tool("stop", self.dir))
 
     def test_ask_withdraw_and_delete_wake_server_and_use_numeric_ids(self):
-        out = self.tool("--ask", self.dir, "это", "намеренно?")
+        out = self.tool("ask", self.dir, "это", "намеренно?")
         self.assertEqual(out.returncode, 0, out.stderr)
         payload = json.loads(out.stdout)
         self.assertEqual(payload["id"], 1)
@@ -114,16 +114,16 @@ class Command(AskCase):
         self.assertIn("вопрос #1 записан", payload["display"])
         self.assertTrue(catalog.has_url(self.dir))
 
-        out2 = self.tool("--ask", self.dir, stdin="из stdin\n")
+        out2 = self.tool("ask", self.dir, stdin="из stdin\n")
         self.assertEqual(out2.returncode, 0, out2.stderr)
         self.assertEqual(json.loads(out2.stdout)["id"], 2)
 
-        w = self.tool("--withdraw", self.dir, "1")
+        w = self.tool("withdraw", self.dir, "1")
         self.assertEqual(w.returncode, 0, w.stderr)
         self.assertEqual(json.loads(w.stdout), {"question": 1, "display": "вопрос #1 снят"})
         self.assertEqual(catalog.read_resolved(self.dir), {1: "resolved"})
 
-        d = self.tool("--delete", self.dir, "2")
+        d = self.tool("delete", self.dir, "2")
         self.assertEqual(d.returncode, 0, d.stderr)
         self.assertEqual(
             json.loads(d.stdout),
@@ -132,13 +132,13 @@ class Command(AskCase):
         self.assertEqual([(x["id"], x.get("deleted", False)) for x in self.discussions()], [(1, False), (2, True)])
 
     def test_line_outside_diff_and_bad_args(self):
-        out = self.tool("--ask", self.dir, "?", "--path", "a.py", "--line", "99")
+        out = self.tool("ask", self.dir, "?", "--path", "a.py", "--line", "99")
         self.assertEqual(out.returncode, 4)
         self.assertIn("a.py:99 (new) нет в диффе", out.stderr)
-        self.assertEqual(self.tool("--ask", self.dir, stdin="").returncode, 2)
-        self.assertEqual(self.tool("--ask", self.dir, "?", "--line", "3").returncode, 2)
-        self.assertEqual(self.tool("--path", "a.py").returncode, 2)
-        self.assertEqual(self.tool("--withdraw", self.dir, "q:1").returncode, 2)
+        self.assertEqual(self.tool("ask", self.dir, stdin="").returncode, 2)
+        self.assertEqual(self.tool("ask", self.dir, "?", "--line", "3").returncode, 2)
+        self.assertEqual(self.tool("ask", "--path", "a.py").returncode, 2)
+        self.assertEqual(self.tool("withdraw", self.dir, "q:1").returncode, 2)
 
 
 class Lost(AskCase):

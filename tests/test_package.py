@@ -58,7 +58,7 @@ class InstalledCommand(unittest.TestCase):
         with open(os.path.join(repo, "a.txt"), "w") as f:
             f.write("два\n")
 
-        out = sh(tool, cwd=repo, env=env)
+        out = sh(tool, "prepare", cwd=repo, env=env)
         self.assertIn("a.txt", out)
 
 

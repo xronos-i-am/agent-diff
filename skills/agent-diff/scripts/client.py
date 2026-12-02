@@ -30,8 +30,9 @@ STOP_WAIT = 5
 START_WAIT = 60
 # Предел ожидания одного HTTP-запроса CLI: сервер отвечает быстро, а long-poll событий держит поток
 HTTP_TIMEOUT = 15
-# start запускает сервер отдельным процессом той же командой, что и человек, только с --foreground
+# start запускает сервер отдельным процессом напрямую через server.py: внутренние флаги из CLI agent-diff убраны
 TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-diff")
+SERVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "server.py")
 
 
 class ServerClient:
@@ -72,7 +73,7 @@ class HttpClient(ServerClient):
     """Продакшен-адаптер: server.url, urllib и пробуждение сервера, когда он спит."""
 
     def post(self, path, action, body, *, wake=True):
-        """Отправляет POST на сервер каталога path; если сервер спит и wake=True — будит его в фоне с --no-open."""
+        """Отправляет POST на сервер каталога path; если сервер спит и wake=True — будит его в фоне без браузера."""
         url = None
         with contextlib.suppress(FileNotFoundError):
             url = catalog.read_url(path)
@@ -93,7 +94,7 @@ class HttpClient(ServerClient):
                 catalog.remove_url(path)
         if not wake:
             raise FileNotFoundError(SERVER_GONE)
-        code, payload = start(path, open_browser=False, port=0)
+        code, payload = start(path, open_browser=False)
         if code != OK or not payload:
             raise ValueError(f"не удалось запустить сервер для {path} (код {code})")
         try:
@@ -146,10 +147,10 @@ def wait_agent(path, since, timeout, timings=None):
         time.sleep(poll)
 
 
-def start(path, open_browser, port, idle_minutes=30):
+def start(path, open_browser):
     """Запускает сервер отдельным процессом и ждёт, пока он не начнёт слушать порт: (0, ответ) или (код ошибки, None).
 
-    Если сервер уже работает (например, его разбудил --annotate с --no-open), --serve переиспользует его
+    Если сервер уже работает (например, его разбудил annotate без браузера), serve переиспользует его
     и при open_browser=True открывает окно."""
     # next_cmd — текстовый слой агента; импорт внутри функции разрывает цикл client → agent
     from agent import next_cmd
@@ -160,20 +161,7 @@ def start(path, open_browser, port, idle_minutes=30):
         url = catalog.read_url(path)
         return OK, {"url": url, "display": f"страница: {url}", "next_cmd": next_cmd(path)}
     r, w = os.pipe()
-    cmd = [
-        sys.executable,
-        "-B",
-        TOOL,
-        "--serve",
-        path,
-        "--foreground",
-        "--ready-fd",
-        str(w),
-        "--port",
-        str(port),
-        "--idle-minutes",
-        str(idle_minutes),
-    ] + ([] if open_browser else ["--no-open"])
+    cmd = [sys.executable, "-B", SERVER, path, "--ready-fd", str(w)] + ([] if open_browser else ["--no-open"])
     with catalog.open_log(path) as log:
         proc = subprocess.Popen(
             cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, pass_fds=(w,), start_new_session=True
@@ -226,7 +214,7 @@ def stop(path, client=None, timings=None):
     deadline = time.time() + STOP_WAIT
     while client.has_server(path):
         if time.time() >= deadline:
-            raise ValueError(f"сервер страницы не погас за {STOP_WAIT} с")
+            raise TimeoutError(f"сервер страницы не погас за {STOP_WAIT} с")
         time.sleep(timings.stop_poll)
     return {"display": "сервер остановлен"}
 
@@ -255,10 +243,10 @@ def server_gone(path):
 
 
 def open_page(path, auto=False):
-    """Просит запущенный --serve снова открыть окно страницы, а погасший сервер запускает заново.
+    """Просит запущенный serve снова открыть окно страницы, а погасший сервер запускает заново.
 
     Возвращает (код выхода, ответ): код — как у start, ответ — данные и display для чата. Окно нового сервера
-    открывает он сам: второе окно от --open встало бы рядом. При auto=True (повторный --serve) уже закрытую
+    открывает он сам: второе окно от serve --reopen встало бы рядом. При auto=True (повторный serve) уже закрытую
     страницу сервер не переоткрывает."""
     # next_cmd — текстовый слой агента; импорт внутри функции разрывает цикл client → agent
     from agent import next_cmd
@@ -272,7 +260,7 @@ def open_page(path, auto=False):
         res = None
     except OSError as e:
         # Живой замок при недоступном loopback — сеть песочницы, а не погасший сервер
-        print(f"agent-diff: {e}; откройте страницу вручную или запустите --open вне песочницы", file=sys.stderr)
+        print(f"agent-diff: {e}; откройте страницу вручную или запустите serve --reopen вне песочницы", file=sys.stderr)
         return ENV, None
     if res is not None:
         url = catalog.read_url(path)
@@ -286,7 +274,7 @@ def open_page(path, auto=False):
                 "next_cmd": wait_cmd,
             }
         if res.get("page_closed"):
-            # Автоматический --serve после закрытия страницы не возвращает окно сам
+            # Автоматический serve после закрытия страницы не возвращает окно сам
             return OK, {
                 "url": url,
                 "opened": False,
@@ -303,12 +291,12 @@ def open_page(path, auto=False):
             f"страница: {url}" if opened else f"нет ни Chrome, ни xdg-open или open — откройте адрес вручную: {url}"
         )
         return OK, {"url": url, "opened": opened, "display": display, "next_cmd": wait_cmd}
-    code, payload = start(path, True, 0)
+    code, payload = start(path, True)
     if code == OK:
         payload["restarted"] = True
         payload["display"] = (
             payload["display"]
-            + f"\n{SERVER_GONE} и запущен заново: --next вышел вместе с ним — ждать сообщений: {wait_cmd}"
+            + f"\n{SERVER_GONE} и запущен заново: next вышел вместе с ним — ждать сообщений: {wait_cmd}"
         )
         payload["next_cmd"] = wait_cmd
     return code, payload

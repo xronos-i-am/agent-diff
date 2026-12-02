@@ -6,6 +6,20 @@ import os
 from typing import NamedTuple
 
 SKILLS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..")
+# В колесе команды scripts и assets лежат рядом в agent_diff: корень установленного скилла — каталог над scripts
+PACKAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..")
+
+
+def sample_path(skill):
+    """Образец правил скилла: из дерева skills/ или (для agent-diff) из assets установленного колеса."""
+    bases = [os.path.join(SKILLS, skill)]
+    if skill == "agent-diff":
+        bases.append(PACKAGE)
+    for base in bases:
+        path = os.path.join(base, "assets", "rules.md")
+        if os.path.isfile(path):
+            return path
+    return os.path.join(SKILLS, skill, "assets", "rules.md")
 
 
 class Kind(NamedTuple):
@@ -21,7 +35,7 @@ class Kind(NamedTuple):
 CHANGES = Kind(
     "docs/agents/agent-diff-rules.md",
     "agent-diff/agent-diff-rules.md",
-    os.path.join(SKILLS, "agent-diff", "assets", "rules.md"),
+    sample_path("agent-diff"),
     "agent-diff",
 )
 # Вычитка файлов: замечания к тексту, а не к правкам, поэтому свои правила.
@@ -29,14 +43,14 @@ CHANGES = Kind(
 READING = Kind(
     "docs/agents/agent-read-doc-rules.md",
     "agent-diff/agent-read-doc-rules.md",
-    os.path.join(SKILLS, "agent-read-doc", "assets", "rules.md"),
+    sample_path("agent-read-doc"),
     "agent-read-doc",
 )
 # Ревью ветки: чем ревьюить и как подавать Находки, поэтому свои правила
 REVIEW = Kind(
     "docs/agents/agent-review-diff-rules.md",
     "agent-diff/agent-review-diff-rules.md",
-    os.path.join(SKILLS, "agent-review-diff", "assets", "rules.md"),
+    sample_path("agent-review-diff"),
     "agent-review-diff",
 )
 

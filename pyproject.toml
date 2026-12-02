@@ -30,7 +30,7 @@ include = ["/skills/agent-diff", "/cli", "/apm.yml", "/README.md"]
 [tool.hatch.build.targets.wheel]
 bypass-selection = true
 
-# Раскладка скилла как есть: page.py ищет шаблон в ../assets, а сервер запускает соседний scripts/agent-diff.
+# Раскладка скилла как есть: page.py ищет шаблон в ../assets, а сервер запускает соседний scripts/server.py.
 # Новый каталог скилла, нужный команде, добавляется сюда
 [tool.hatch.build.targets.wheel.force-include]
 "cli/agent_diff.py" = "agent_diff/__init__.py"

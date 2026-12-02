@@ -1,81 +1,47 @@
 #!/usr/bin/env python3
-"""Механическая карта MR: какие изменения — переименование, перенос кода, пробелы
-или форматирование, а какие остаются читать.
+"""Механическая карта MR и страница разбора для человека.
 
-  agent-diff https://github.com/owner/repo/pull/6
-                                PR #6 от основной ветки, из remote с этим репозиторием
-  agent-diff https://gitlab.example.com/group/project/-/merge_requests/123
-                                MR !123 так же
-  agent-diff https://github.com/owner/repo/commit/<sha>
-                                коммит против первого родителя (и …/-/commit/<sha> в GitLab)
-  agent-diff https://github.com/owner/repo/issues/19
-                                issue (и …/-/issues/19 в GitLab): PR или MR, который его закрывает; нескольких
-                                — список ссылок, никакого — коммиты из ленты issue
-  agent-diff 21                 номер, ветка, тег или хеш: номер — сначала PR или MR (git ls-remote у upstream,
-  agent-diff feature/login      origin и остальных remote), иначе ветка от основной ветки, а тег и хеш —
-                                один коммит против первого родителя
-  agent-diff main...feature     от merge-base до feature
-  agent-diff A..B               от A до B
-  agent-diff                    на ветке задачи — все её коммиты от общего предка с основной веткой
-                                и незакоммиченное, с индексом и новыми файлами; на основной ветке
-                                (или в detached HEAD) — незакоммиченное, а без него — последний
-                                коммит HEAD; в worktree — коммиты от общего предка с веткой
-                                основного чекаута
-
-Основная ветка — <remote>/HEAD; если задача сделана от другой ветки, задайте её:
-git remote set-head origin <ветка>.
-
-  agent-diff --doc [ПУТЬ|КАТАЛОГ|МАСКА ...]
-                                вычитка файлов целиком, а не правок: каждый файл рабочего дерева против пустого
-                                дерева, с незакоммиченным; каталоги — рекурсивно, маски — docs/*.md или
-                                **/SKILL.md; без путей — *.md из корня, docs/ и skills/; игнорируемое не берётся.
-                                Остальные ключи — как у цели: --doc README.md --prepare
-  agent-diff --review --prepare [DIR]
-                                ревью текущей ветки: отдельный каталог и правила подачи для agent-review-diff;
-                                цель не принимает и с --doc несовместим; на основной ветке без
-                                незакоммиченного — «изменений для ревью нет»
-
-  agent-diff <цель> --prepare [DIR]
-                                данные страницы и дифф с номерами строк для агента; без DIR —
-                                в каталоге, который скрипт выбирает по цели
-  agent-diff --annotate DIR     записать операции аннотации (summary, groups, comment, delete) из stdin
+  agent-diff prepare [ЦЕЛЬ ...] [--doc | --review] [--dir DIR]
+                                цель — ссылка на issue (…/issues/19), MR, PR или коммит, номер, ветка, тег или хеш,
+                                либо диапазон A...B / A..B; без цели — рабочее дерево (на основной ветке —
+                                последний коммит HEAD). --dir — каталог разметки, без него временный.
+                                --doc — вычитка файлов целиком: цель — пути, каталоги и маски, без них —
+                                *.md из корня, docs/ и skills/. --review — ревью текущей ветки для
+                                agent-review-diff; цель не принимает и с --doc несовместим.
+  agent-diff annotate DIR       записать операции аннотации (summary, groups, comment, delete) из stdin
                                 (JSONL или JSON-массив): валидирует пачку атомарно (при ошибке ничего не пишет,
                                 выводит нарушения в stderr и завершается с кодом 1) и печатает выданные #N
-  agent-diff --delete DIR N     пометить сообщение агента #N (комментарий, описание, summary, вопрос, ответ)
-                                удалённым: оно остаётся на странице серым, а тред и ответы живут
-  agent-diff --serve DIR        та же страница с сервера: фрагмент уходит агенту сообщением;
-                                сервер уходит в фон, когда слушает порт, и гаснет сам, когда
-                                страница закрыта; --foreground — без фона
-  agent-diff --stop DIR         остановить сервер страницы из DIR
-  agent-diff --open DIR         снова открыть окно страницы --serve, а погасший сервер запустить заново
-  agent-diff --next DIR         ждать сообщения со страницы, которые агент ещё не получил, и вывести
-                                их одной пачкой; без них выходит по своему таймауту или вслед за сервером
-  agent-diff --next DIR --wait S
-                                то же, но без сообщений выходит через S секунд; --reply с --wait
-                                ждёт следующих столько же
-  agent-diff --reply DIR N      ответ агента из stdin на видимое сообщение #N (мягко удалённое тоже): сервер находит тред,
-                                записывает новое #M с reply_to: N и закрывает в unanswered только #N;
-                                ответ, после которого полученных без ответа нет, дальше ждёт, как --next.
-                                Ответ и ожидание — один JSON: id, replied, display, state, messages, next_cmd
-  agent-diff --ask DIR [ТЕКСТ] [--path ФАЙЛ [--side old|new] [--line N]]
+  agent-diff serve DIR [--reopen] [--wait S]
+                                поднять сервер страницы, открыть окно и сразу ждать сообщений; agent.alive
+                                свежий до открытия вкладки, поэтому страница не пишет «Агент не слушает».
+                                --reopen — переоткрыть закрытую страницу или поднять погасший сервер.
+                                --wait — сколько секунд ждать (по умолчанию 240)
+  agent-diff next DIR [--wait S]
+                                ждать сообщения со страницы, которые агент ещё не получил, и вывести их
+                                одной пачкой; без них выходит по таймауту или вслед за сервером
+  agent-diff reply DIR N [--wait S]
+                                ответ агента из stdin на видимое сообщение #N (мягко удалённое тоже):
+                                ответ, после которого полученных без ответа нет, дальше ждёт, как next
+  agent-diff ask DIR [ТЕКСТ] [--path ФАЙЛ [--side old|new] [--line N]]
                                 вопрос агента человеку на странице; текст — из аргумента или stdin;
-                                без --path вопрос общий, с --path — к файлу, с --line — к строке диффа;
-                                печатает номер #N; ответ человека придёт блоком --next
-  agent-diff --withdraw DIR N   снять вопрос агента #N, как кнопка «✓ решено»: агент нашёл ответ сам
-  agent-diff --publish DIR [--thread N | --external-id ID] [--path ФАЙЛ [--side old|new] [--line N]]
+                                без --path вопрос общий, с --path — к файлу, с --line — к строке диффа
+  agent-diff withdraw DIR N     снять вопрос агента #N, как кнопка «✓ решено»
+  agent-diff delete DIR N       пометить сообщение агента #N удалённым: оно остаётся на странице
+                                серым, а тред и ответы живут
+  agent-diff publish DIR [--thread N | --external-id ID] [--path ФАЙЛ [--side old|new] [--line N]]
                                 опубликовать текст из stdin в PR или MR: ответ в существующий inline-тред
-                                (по локальному #N или внешнему id) или новый комментарий к строке диффа;
-                                после успеха обновляет импортированные обсуждения
+                                (по локальному #N или внешнему id) или новый комментарий к строке диффа
+  agent-diff stop DIR           остановить сервер страницы из DIR
 
 Механика посчитана git и difftastic, а не пересказана; комментарии агента на странице помечены.
 
 Все команды печатают в stdout JSON, всегда и без отдельного ключа. В поле `display` — готовый текст для
-чата: агент печатает его дословно. Исключения — нарушения `--annotate` (строками в stderr и код 1) и ошибки
+чата: агент печатает его дословно. Исключения — нарушения `annotate` (строками в stderr и код 1) и ошибки
 (`agent-diff: …` в stderr).
 
 Коды выхода:
   0  успех
-  1  изменений нет (или у --annotate есть нарушения в пачке)
+  1  изменений нет (или у `annotate` есть нарушения в пачке)
   2  ошибка аргументов
   3  ошибка окружения или инструмента
   4  ошибка git или данных
@@ -83,6 +49,7 @@ git remote set-head origin <ветка>.
 
 import argparse
 import hashlib
+import math
 import os
 import re
 import sys
@@ -99,7 +66,6 @@ import annotate
 import catalog
 import external
 from agent import (
-    NEXT_WAIT,
     ask_question,
     delete_message,
     next_messages,
@@ -107,17 +73,21 @@ from agent import (
     withdraw_question,
 )
 from analysis import Analysis, env_text
-from client import HttpClient, open_page, start, stop
+from client import HttpClient, stop
 from gitcmd import DATA, ENV, NOTHING, USAGE, GitError, check_git, out, repo_root
 from output import emit
 from prepare import prepare
 from resolve import at_head, doc_specs, resolve, resolve_doc, short_target
-from server import serve
 
 
 def die(msg, code):
     print(f"agent-diff: {msg}", file=sys.stderr)
     sys.exit(code)
+
+
+# Порог сходства переименований и минимум строк переноса: раньше были флагами -M и --min-lines
+RENAMES = 30
+MIN_LINES = 3
 
 
 def os_error(e):
@@ -128,137 +98,124 @@ def os_error(e):
 
 
 def parse_pos_int(raw, label):
-    if not raw.isdigit() or int(raw) < 1:
+    if not str(raw).isdigit() or int(raw) < 1:
         die(f"нужен положительный номер {label}, а не {raw!r}", USAGE)
     return int(raw)
 
 
+def positive_wait(raw):
+    """Срок ожидания serve/next/reply: конечное положительное число секунд; иначе ошибка аргументов."""
+    try:
+        value = float(raw)
+    except ValueError:
+        raise argparse.ArgumentTypeError("--wait — положительное число секунд") from None
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError("--wait — положительное число секунд")
+    return value
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument(
+    commands = p.add_subparsers(dest="command", required=True, metavar="КОМАНДА")
+
+    prepare = commands.add_parser("prepare", help="посчитать разбор и подготовить каталог страницы")
+    prepare.add_argument(
         "target",
         nargs="*",
         help="ссылка на issue, MR, PR или коммит, номер, ветка, тег, хеш или диапазон A...B / A..B; "
         "без цели — рабочее дерево; с --doc — пути, каталоги и маски файлов",
     )
-    p.add_argument(
+    prepare.add_argument(
         "--doc",
         action="store_true",
         help="вычитка файлов целиком: цель — пути, каталоги и маски, без них — *.md из корня, docs/ и skills/",
     )
-    p.add_argument(
+    prepare.add_argument(
         "--review",
         action="store_true",
         help="ревью текущей ветки: отдельный каталог и правила подачи для agent-review-diff",
     )
-    p.add_argument(
-        "-M", "--renames", type=int, default=30, help="порог сходства для переименований, %% (по умолчанию 30)"
-    )
-    p.add_argument(
-        "--min-lines",
-        type=int,
-        default=3,
-        help="перенесённые блоки короче этого не получают пометок и ссылок (по умолчанию 3)",
-    )
-    p.add_argument(
-        "--prepare",
-        metavar="DIR",
-        nargs="?",
-        const="",
-        help="сложить в DIR данные для страницы и дифф для агента; без DIR — во временный каталог по цели",
-    )
-    p.add_argument(
-        "--annotate",
-        metavar="DIR",
-        help="применить операции аннотации из stdin (JSONL или JSON-массив): при ошибке нарушения в stderr и код 1",
-    )
-    p.add_argument(
-        "--delete",
-        nargs=2,
-        metavar=("DIR", "N"),
-        help="пометить сообщение агента #N удалённым: оно остаётся серым на странице, а тред и ответы живут",
-    )
-    p.add_argument("--serve", metavar="DIR", help="отдавать страницу из DIR и принимать сообщения для агента")
-    p.add_argument("--foreground", action="store_true", help="--serve без фона: отдавать страницу из этого процесса")
-    # Канал готовности от фонового --serve к запустившему его: человеку не нужен
-    p.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
-    p.add_argument("--stop", metavar="DIR", help="остановить сервер страницы из DIR")
-    p.add_argument("--port", type=int, default=0, help="порт для --serve (по умолчанию свободный)")
-    p.add_argument(
-        "--idle-minutes",
-        type=int,
-        default=30,
-        help="через сколько минут без открытой страницы --serve гаснет (по умолчанию 30)",
-    )
-    p.add_argument("--open", metavar="DIR", help="снова открыть окно страницы, которую отдаёт --serve из DIR")
-    p.add_argument(
-        "--next", metavar="DIR", help="ждать сообщения из DIR, которые агент ещё не получил, и напечатать их"
-    )
-    p.add_argument(
-        "--reply",
-        nargs=2,
-        metavar=("DIR", "N"),
-        help="показать на странице ответ из stdin на сообщение #N; последний ответ дальше ждёт, как --next",
-    )
-    p.add_argument(
-        "--ask",
-        nargs="+",
-        metavar=("DIR", "ТЕКСТ"),
-        help="вопрос агента человеку на странице: текст — слова после DIR или stdin",
-    )
-    p.add_argument("--withdraw", nargs=2, metavar=("DIR", "N"), help="снять вопрос агента #N, на который ответ найден")
-    p.add_argument(
-        "--publish",
-        metavar="DIR",
-        help="опубликовать текст из stdin в PR или MR: ответ в тред по --thread N или --external-id ID, "
-        "а без них — новый комментарий к строке --path --side --line",
-    )
-    p.add_argument(
-        "--thread", type=int, metavar="N", help="номер локального сообщения, в чей внешний тред отвечает --publish"
-    )
-    p.add_argument("--external-id", metavar="ID", help="внешний id треда (gh:… или gl:…) для ответа --publish")
-    p.add_argument("--path", help="файл, к которому относится --ask")
-    p.add_argument("--side", choices=("old", "new"), help="сторона файла для --ask с --path")
-    p.add_argument("--line", type=int, metavar="N", help="строка стороны --side для --ask с --path")
-    p.add_argument(
-        "--wait",
-        type=int,
-        metavar="S",
-        help=f"сколько секунд --next и --reply ждут сообщений, прежде чем выйти пустыми (по умолчанию {NEXT_WAIT})",
-    )
-    p.add_argument("--no-open", action="store_true", help="не открывать страницу в браузере")
-    args = p.parse_args()
-    if args.review and args.doc:
-        p.error("--review и --doc нельзя вместе")
-    if args.review and args.target:
-        p.error("--review проверяет только текущую ветку, без цели")
-    if not args.doc and len(args.target) > 1:
-        p.error(f"лишние аргументы: {' '.join(args.target[1:])}; цель одна — а несколько путей только с --doc")
-    # Дальше без --doc цель — одна строка или None, а с --doc — список путей
-    if not args.doc:
-        args.target = args.target[0] if args.target else None
-    if args.wait is not None and not (args.next or args.reply):
-        p.error("--wait — только с --next или --reply")
-    if args.wait is not None and args.wait <= 0:
-        p.error("--wait — положительное число секунд")
+    prepare.add_argument("--dir", metavar="DIR", help="каталог разметки; без него — временный по цели")
 
-    if (args.thread is not None or args.external_id is not None) and not args.publish:
-        p.error("--thread и --external-id — только с --publish")
-    if args.thread is not None and args.external_id is not None:
-        p.error("--thread и --external-id называют один и тот же тред — оставьте одно")
-    if (args.path or args.side or args.line is not None) and not (args.ask or args.publish):
-        p.error("--path, --side и --line — только с --ask или --publish")
-    if (args.side or args.line is not None) and not args.path:
-        p.error("--side и --line — только с --path")
-    if args.line is not None and args.line <= 0:
-        p.error("--line — положительный номер строки")
+    annotate_cmd = commands.add_parser("annotate", help="записать операции аннотации из stdin")
+    annotate_cmd.add_argument("dir", metavar="DIR", help="каталог разметки")
+    serve_cmd = commands.add_parser("serve", help="поднять сервер, открыть страницу и ждать сообщений")
+    serve_cmd.add_argument("dir", metavar="DIR", help="каталог разметки")
+    serve_cmd.add_argument("--reopen", action="store_true", help="переоткрыть закрытую страницу или погасший сервер")
+    serve_cmd.add_argument("--wait", type=positive_wait, metavar="S", help="сколько секунд ждать сообщений")
+
+    next_cmd_parser = commands.add_parser("next", help="ждать и напечатать неполученные сообщения")
+    next_cmd_parser.add_argument("dir", metavar="DIR", help="каталог разметки")
+    next_cmd_parser.add_argument("--wait", type=positive_wait, metavar="S", help="сколько секунд ждать сообщений")
+
+    reply = commands.add_parser("reply", help="ответить из stdin на сообщение и дальше ждать")
+    reply.add_argument("dir", metavar="DIR", help="каталог разметки")
+    reply.add_argument("n", metavar="N", help="номер сообщения, на которое отвечает агент")
+    reply.add_argument("--wait", type=positive_wait, metavar="S", help="сколько секунд ждать следующих сообщений")
+
+    ask = commands.add_parser("ask", help="задать вопрос человеку на странице")
+    ask.add_argument("dir", metavar="DIR", help="каталог разметки")
+    ask.add_argument("text", nargs="*", metavar="ТЕКСТ", help="текст вопроса; без него — из stdin")
+    ask.add_argument("--path", help="файл, к которому относится вопрос")
+    ask.add_argument("--side", choices=("old", "new"), help="сторона файла для вопроса с --path")
+    ask.add_argument("--line", type=int, metavar="N", help="строка стороны --side для вопроса с --path")
+
+    withdraw = commands.add_parser("withdraw", help="снять вопрос агента")
+    withdraw.add_argument("dir", metavar="DIR", help="каталог разметки")
+    withdraw.add_argument("n", metavar="N", help="номер вопроса")
+
+    delete = commands.add_parser("delete", help="мягко удалить сообщение агента")
+    delete.add_argument("dir", metavar="DIR", help="каталог разметки")
+    delete.add_argument("n", metavar="N", help="номер сообщения")
+
+    publish = commands.add_parser("publish", help="опубликовать текст из stdin в PR или MR")
+    publish.add_argument("dir", metavar="DIR", help="каталог разметки")
+    publish.add_argument(
+        "--thread", type=int, metavar="N", help="номер локального сообщения, в чей внешний тред отвечает publish"
+    )
+    publish.add_argument("--external-id", metavar="ID", help="внешний id треда (gh:… или gl:…) для ответа")
+    publish.add_argument("--path", help="файл нового комментария к строке")
+    publish.add_argument("--side", choices=("old", "new"), help="сторона файла для комментария с --path")
+    publish.add_argument("--line", type=int, metavar="N", help="строка стороны --side для комментария с --path")
+
+    stop_cmd = commands.add_parser("stop", help="остановить сервер страницы")
+    stop_cmd.add_argument("dir", metavar="DIR", help="каталог разметки")
+
+    args = p.parse_args()
+
+    if args.command == "prepare":
+        if args.review and args.doc:
+            prepare.error("--review и --doc нельзя вместе")
+        if args.review and args.target:
+            prepare.error("--review проверяет только текущую ветку, без цели")
+        if not args.doc and len(args.target) > 1:
+            prepare.error(
+                f"лишние аргументы: {' '.join(args.target[1:])}; цель одна — а несколько путей только с --doc"
+            )
+        # Дальше без --doc цель — одна строка или None, а с --doc — список путей
+        if not args.doc:
+            args.target = args.target[0] if args.target else None
+    if args.command == "ask":
+        if (args.side or args.line is not None) and not args.path:
+            ask.error("--side и --line — только с --path")
+        if args.line is not None and args.line <= 0:
+            ask.error("--line — положительный номер строки")
+    if args.command == "publish":
+        if args.thread is not None and args.external_id is not None:
+            publish.error("--thread и --external-id называют один и тот же тред — оставьте одно")
+        if args.thread is not None and args.thread < 1:
+            die("--thread — положительный номер сообщения", USAGE)
+        if (args.side or args.line is not None) and not args.path:
+            publish.error("--side и --line — только с --path")
+        if args.line is not None and args.line <= 0:
+            publish.error("--line — положительный номер строки")
 
     try:
         check_git()
-        if args.annotate:
+        if args.command == "annotate":
             try:
                 ops = annotate.parse_annotate_stdin(sys.stdin.read())
-                payload = agent.annotate(os.path.abspath(args.annotate), ops)
+                payload = agent.annotate(os.path.abspath(args.dir), ops)
             except annotate.AnnotateError as e:
                 print("\n".join(e.violations), file=sys.stderr)
                 sys.exit(NOTHING)
@@ -266,29 +223,27 @@ def main():
             if payload.get("page_closed"):
                 sys.exit(NOTHING)
             return
-        if args.delete:
-            mid = parse_pos_int(args.delete[1], "сообщения")
-            emit(delete_message(os.path.abspath(args.delete[0]), mid))
+        if args.command == "delete":
+            mid = parse_pos_int(args.n, "сообщения")
+            emit(delete_message(os.path.abspath(args.dir), mid))
             return
-        if args.ask:
-            text = " ".join(args.ask[1:]).strip() or ("" if sys.stdin.isatty() else sys.stdin.read().strip())
+        if args.command == "ask":
+            text = " ".join(args.text).strip() or ("" if sys.stdin.isatty() else sys.stdin.read().strip())
             if not text:
                 die("нужен текст вопроса; передайте его словами после DIR или в stdin", USAGE)
-            emit(ask_question(os.path.abspath(args.ask[0]), text, args.path, args.side, args.line))
+            emit(ask_question(os.path.abspath(args.dir), text, args.path, args.side, args.line))
             return
-        if args.withdraw:
-            qid = parse_pos_int(args.withdraw[1], "вопроса")
-            emit(withdraw_question(os.path.abspath(args.withdraw[0]), qid))
+        if args.command == "withdraw":
+            qid = parse_pos_int(args.n, "вопроса")
+            emit(withdraw_question(os.path.abspath(args.dir), qid))
             return
-        if args.publish:
+        if args.command == "publish":
             text = sys.stdin.read().strip()
             if not text:
                 die("нужен текст комментария в stdin", USAGE)
-            if args.thread is not None and args.thread < 1:
-                die("--thread — положительный номер сообщения", USAGE)
             emit(
                 external.publish(
-                    os.path.abspath(args.publish),
+                    os.path.abspath(args.dir),
                     text,
                     thread=args.thread,
                     external_id=args.external_id,
@@ -299,36 +254,25 @@ def main():
                 )
             )
             return
-        if args.serve and args.foreground:
-            serve(os.path.abspath(args.serve), not args.no_open, args.port, args.idle_minutes, args.ready_fd)
+        if args.command == "serve":
+            emit(agent.serve_page(os.path.abspath(args.dir), args.reopen, args.wait))
             return
-        if args.serve:
-            code, payload = start(os.path.abspath(args.serve), not args.no_open, args.port, args.idle_minutes)
-            if payload:
-                emit(payload)
-            sys.exit(code)
-        if args.stop:
+        if args.command == "stop":
             try:
-                payload = stop(os.path.abspath(args.stop))
+                payload = stop(os.path.abspath(args.dir))
             except ValueError as e:
-                die(e, ENV)
+                die(e, DATA)
             emit(payload)
             return
-        if args.open:
-            code, payload = open_page(os.path.abspath(args.open))
-            if payload:
-                emit(payload)
-            sys.exit(code)
-        if args.next:
-            emit(next_messages(os.path.abspath(args.next), args.wait))
+        if args.command == "next":
+            emit(next_messages(os.path.abspath(args.dir), args.wait))
             return
-        if args.reply:
+        if args.command == "reply":
             text = sys.stdin.read().strip()
-            if not args.reply[1].isdigit() or int(args.reply[1]) < 1 or not text:
-                die(
-                    "нужны номер сообщения и текст ответа в stdin; передайте положительное число и текст в stdin", USAGE
-                )
-            emit(send_reply(os.path.abspath(args.reply[0]), int(args.reply[1]), text, args.wait))
+            mid = parse_pos_int(args.n, "сообщения")
+            if not text:
+                die("нужен текст ответа в stdin", USAGE)
+            emit(send_reply(os.path.abspath(args.dir), mid, text, args.wait))
             return
         analysis(args)
     except GitError as e:
@@ -372,9 +316,9 @@ def default_prepare_dir(root, args):
 
 
 def analysis(args):
-    """Разбор цели: карта в stdout, а с --prepare — каталог разметки."""
+    """Разбор цели командой prepare: карта в stdout и каталог разметки."""
     # Повторный анализ в закрытую страницу не продолжается: окно не открывается заново, аннотация не пишется
-    closed_dir = os.path.abspath(args.prepare) if args.prepare else None
+    closed_dir = os.path.abspath(args.dir) if args.dir else None
     if closed_dir and catalog.page_closed(closed_dir) and os.path.exists(catalog.analysis_file(closed_dir)):
         emit({"page_closed": True, "display": "повторный анализ прекращён: страница закрыта"})
         sys.exit(NOTHING)
@@ -383,7 +327,7 @@ def analysis(args):
         # Пути от корня: от них же сервер страницы заново выбирает файлы, а своего текущего каталога у него нет
         args.target = doc_specs(root, args.target)
     target = resolve_doc(root, args.target) if args.doc else resolve(root, args.target, review_mode=args.review)
-    result = Analysis(root, target, args.renames, args.min_lines)
+    result = Analysis(root, target, RENAMES, MIN_LINES)
     if not result.items:
         if args.review and target.on_default:
             message = "На основной ветке (или без ветки от основной) изменений для ревью нет"
@@ -393,12 +337,12 @@ def analysis(args):
         emit({"span": target.span, "display": message})
         sys.exit(NOTHING)
 
-    path = args.prepare
-    if not path and args.prepare is not None:
+    path = args.dir
+    if not path:
         path = default_prepare_dir(root, args)
-    path = os.path.abspath(path) if path else None
+    path = os.path.abspath(path)
 
-    # Обсуждения PR/MR импортируются при --prepare; нет gh, glab или сети — предупреждение, а страница живёт
+    # Обсуждения PR/MR импортируются при prepare; нет gh, glab или сети — предупреждение, а страница живёт
     threads, warning = None, None
     if path and target.review:
         threads, warning = external.import_threads(path, root, target.review, result.data()["files"])
@@ -425,8 +369,8 @@ def analysis(args):
         live = (
             {
                 "root": root,
-                "renames": args.renames,
-                "min_lines": args.min_lines,
+                "renames": RENAMES,
+                "min_lines": MIN_LINES,
                 # Пути и маски вычитки: сервер заново выбирает по ним файлы, и новый файл по маске попадает на страницу
                 **({"doc": args.target} if args.doc else {}),
                 # Исходная цель: сервер пересчитывает её базу теми же аргументами, а голову берёт из снимка

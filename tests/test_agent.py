@@ -24,6 +24,7 @@ from agent import (
     ask_question,
     next_messages,
     send_reply,
+    serve_page,
     unanswered,
 )
 from client import InProcessClient
@@ -74,10 +75,10 @@ class AgentTest(unittest.TestCase):
                     "◆ agent-diff #1 · a.py new:3",
                     "  │ x = 1",
                     "  комментарий: зачем?",
-                    f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1",
+                    f"  ответ — текст в stdin: {TOOL} reply {self.dir} 1",
                     (
                         "ждать следующих: ответ на последнее сообщение ждёт сам, а без строки «ответ — текст в stdin» — "
-                        f"{TOOL} --next {self.dir}"
+                        f"{TOOL} next {self.dir}"
                     ),
                 ]
             ),
@@ -93,12 +94,12 @@ class AgentTest(unittest.TestCase):
                     "end": 3,
                     "code": "x = 1",
                     "comment": "зачем?",
-                    "reply_cmd": f"{TOOL} --reply {self.dir} 1",
+                    "reply_cmd": f"{TOOL} reply {self.dir} 1",
                 }
             ],
         )
         self.assertEqual(payload["state"], "messages")
-        self.assertEqual(payload["next_cmd"], f"{TOOL} --next {self.dir}")
+        self.assertEqual(payload["next_cmd"], f"{TOOL} next {self.dir}")
         self.assertEqual(self.client.post(self.dir, "alive", {"tab": "t1"}), {"listening": True, "delivered": 1})
 
     def test_reads_threads_file_once_per_batch_and_shows_external_threads(self):
@@ -191,17 +192,17 @@ class AgentTest(unittest.TestCase):
             {
                 "state": "empty",
                 "messages": [],
-                "display": f"сообщений нет — ждать дальше: {TOOL} --next {self.dir} --wait 0.05",
-                "next_cmd": f"{TOOL} --next {self.dir} --wait 0.05",
+                "display": f"сообщений нет — ждать дальше: {TOOL} next {self.dir} --wait 0.05",
+                "next_cmd": f"{TOOL} next {self.dir} --wait 0.05",
             },
         )
 
     def test_wait_carries_into_printed_commands(self):
         self.queue(MESSAGE)
         payload = next_messages(self.dir, 540, client=self.client, timings=self.timings)
-        self.assertIn(f"  ответ — текст в stdin: {TOOL} --reply {self.dir} 1 --wait 540\n", payload["display"])
-        self.assertEqual(payload["next_cmd"], f"{TOOL} --next {self.dir} --wait 540")
-        self.assertEqual(payload["messages"][0]["reply_cmd"], f"{TOOL} --reply {self.dir} 1 --wait 540")
+        self.assertIn(f"  ответ — текст в stdin: {TOOL} reply {self.dir} 1 --wait 540\n", payload["display"])
+        self.assertEqual(payload["next_cmd"], f"{TOOL} next {self.dir} --wait 540")
+        self.assertEqual(payload["messages"][0]["reply_cmd"], f"{TOOL} reply {self.dir} 1 --wait 540")
 
     def test_new_next_takes_over_waiting(self):
         first, second = {}, {}
@@ -359,7 +360,7 @@ class AgentTest(unittest.TestCase):
             )
         self.queue({"kind": "reanalyze"})
         out = self.next_()["display"]
-        self.assertIn(f"  разобрать заново: cd '{root}' && {TOOL} -M 50 --min-lines 5 --prepare {self.dir}", out)
+        self.assertIn(f"  разобрать заново: cd '{root}' && {TOOL} prepare --dir {self.dir}", out)
 
     def test_reanalyze_hides_old_undelivered_messages_from_next(self):
         self.queue({**MESSAGE, "text": "старое сообщение"})
@@ -449,6 +450,265 @@ class AgentTest(unittest.TestCase):
         self.assertTrue(payload["page_closed"])
         self.assertEqual(payload["display"], "повторный анализ прекращён: страница закрыта")
         self.assertIsNone(self.session.journal.active_summary())
+
+
+class ServePageTest(unittest.TestCase):
+    """In-process RED-тесты связки serve_page (открытие Страницы + ожидание сообщений)."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        with open(os.path.join(self.dir, "map.json"), "w") as f:
+            json.dump(
+                {
+                    "title": "t",
+                    "head": "h",
+                    "files": [
+                        {"status": "M", "old": "a.py", "new": "a.py", "category": "read", "patch": PATCH, "key": "k"}
+                    ],
+                },
+                f,
+            )
+        self.timings = Timings(deliver_wait=0, listen_poll=0.01, events_wait=1, events_poll=0.01, page_close_wait=0.02)
+        self.session = ReviewSession(self.dir, timings=self.timings)
+        self.client = InProcessClient(self.session)
+        self.open_calls = []
+
+    def tearDown(self):
+        # [INV-1] В момент открытия Страницы через serve Слушатель агента уже в состоянии слушает
+        for call in self.open_calls:
+            self.assertIsNotNone(call["alive"], "[INV-1] agent.alive должен быть выставлен до открытия вкладки")
+
+    def make_open_fn(self, payload=None, *, on_open=None):
+        def _open(path, *, auto=True):
+            self.open_calls.append({"path": path, "auto": auto, "alive": catalog.alive_at(path)})
+            if on_open is not None:
+                on_open()
+            return 0, payload if payload is not None else {"url": "http://127.0.0.1:1/tok/"}
+
+        return _open
+
+    def queue(self, *messages):
+        return [self.client.post(self.dir, "message", m)["id"] for m in messages]
+
+    def test_rule_4_1_first_serve_touches_alive_before_open_and_delivers(self):
+        """[RULE-4.1] Первый показ Страницы включает Слушатель до открытия вкладки и доставляет Сообщение."""
+        # Given
+        self.queue(MESSAGE)
+        open_fn = self.make_open_fn()
+        # When
+        payload = serve_page(self.dir, wait=60, open_fn=open_fn, client=self.client, timings=self.timings)
+        # Then
+        self.assertIsInstance(payload, dict)
+        self.assertEqual(len(self.open_calls), 1)
+        self.assertTrue(self.open_calls[0]["auto"])
+        self.assertIsNotNone(self.open_calls[0]["alive"])
+        self.assertEqual(payload["state"], "messages")
+        self.assertEqual(payload["next_cmd"], f"{TOOL} next {self.dir} --wait 60")
+        self.assertEqual(payload["messages"][0]["reply_cmd"], f"{TOOL} reply {self.dir} 1 --wait 60")
+
+    def test_rule_4_2_repeat_serve_reuses_open_page(self):
+        """[RULE-4.2] Повторный serve при уже открытой Странице переиспользует сервер без второй вкладки."""
+        # Given
+        self.queue(MESSAGE)
+        open_fn = self.make_open_fn({"url": "http://127.0.0.1:1/tok/", "already": True})
+        # When
+        payload = serve_page(self.dir, open_fn=open_fn, client=self.client, timings=self.timings)
+        # Then
+        self.assertIsInstance(payload, dict)
+        self.assertEqual(len(self.open_calls), 1)
+        self.assertTrue(self.open_calls[0]["auto"])
+        self.assertEqual(payload["state"], "messages")
+        self.assertEqual(payload["next_cmd"], f"{TOOL} next {self.dir}")
+
+    def test_rule_4_3_page_closed_during_wait_returns_done(self):
+        """[RULE-4.3] Закрытие Страницы во время ожидания serve завершает его со state done."""
+
+        # Given
+        def close_later():
+            t = threading.Timer(0.03, catalog.mark_page_closed, args=(self.dir,))
+            t.start()
+            self.addCleanup(t.join, 2)
+            self.addCleanup(t.cancel)
+
+        open_fn = self.make_open_fn(on_open=close_later)
+        # When
+        payload = serve_page(self.dir, wait=1, open_fn=open_fn, client=self.client, timings=self.timings)
+        # Then
+        self.assertIsInstance(payload, dict)
+        self.assertEqual(payload["state"], "done")
+        self.assertIsNone(payload["next_cmd"])
+
+    def test_rule_4_4_superseded_by_next_returns_superseded(self):
+        """[RULE-4.4] Перехват ожидания serve новым вызовом next завершает serve со state superseded."""
+
+        # Given
+        def hijack():
+            t = threading.Timer(
+                0.03,
+                next_messages,
+                args=(self.dir, 0.02),
+                kwargs={"client": self.client, "timings": self.timings},
+            )
+            t.start()
+            self.addCleanup(t.join, 2)
+            self.addCleanup(t.cancel)
+
+        open_fn = self.make_open_fn(on_open=hijack)
+        # When
+        payload = serve_page(self.dir, wait=1, open_fn=open_fn, client=self.client, timings=self.timings)
+        # Then
+        self.assertIsInstance(payload, dict)
+        self.assertEqual(payload["state"], "superseded")
+        self.assertIsNone(payload["next_cmd"])
+
+    def test_edge_4_1_wait_expires_returns_empty(self):
+        """[EDGE-4.1] Истечение срока --wait без Сообщений завершает serve со state empty."""
+        # Given
+        open_fn = self.make_open_fn()
+        # When
+        payload = serve_page(self.dir, wait=0.05, open_fn=open_fn, client=self.client, timings=self.timings)
+        # Then
+        self.assertIsInstance(payload, dict)
+        self.assertEqual(payload["state"], "empty")
+        self.assertEqual(payload["next_cmd"], f"{TOOL} next {self.dir} --wait 0.05")
+
+    def test_rule_5_1_closed_page_without_reopen_returns_done(self):
+        """[RULE-5.1] Отказ повторного открытия при закрытой Странице без --reopen."""
+        # Given
+        catalog.mark_page_closed(self.dir)
+        open_fn = self.make_open_fn()
+        # When
+        payload = serve_page(self.dir, reopen=False, open_fn=open_fn, client=self.client, timings=self.timings)
+        # Then
+        self.assertIsInstance(payload, dict)
+        self.assertEqual(self.open_calls, [])
+        self.assertIsNone(catalog.alive_at(self.dir))
+        self.assertEqual(payload["state"], "done")
+        self.assertTrue(payload.get("page_closed"))
+        self.assertIsNone(payload["next_cmd"])
+
+    def test_rule_6_1_reopen_closed_page_delivers_message(self):
+        """[RULE-6.1] Повторное открытие закрытой Страницы с флагом --reopen."""
+        # Given
+        catalog.mark_page_closed(self.dir)
+        self.queue(MESSAGE)
+        open_fn = self.make_open_fn(on_open=lambda: catalog.clear_page_closed(self.dir))
+        # When
+        payload = serve_page(self.dir, reopen=True, wait=60, open_fn=open_fn, client=self.client, timings=self.timings)
+        # Then
+        self.assertIsInstance(payload, dict)
+        self.assertEqual(len(self.open_calls), 1)
+        self.assertFalse(self.open_calls[0]["auto"])
+        self.assertIsNotNone(self.open_calls[0]["alive"])
+        self.assertEqual(payload["state"], "messages")
+        self.assertEqual(payload["next_cmd"], f"{TOOL} next {self.dir} --wait 60")
+
+    def test_rule_6_3_reopen_page_closed_during_wait_returns_done(self):
+        """[RULE-6.3] Закрытие Страницы во время ожидания serve --reopen завершает его со state done."""
+        # Given
+        catalog.mark_page_closed(self.dir)
+
+        def reopen_then_close():
+            catalog.clear_page_closed(self.dir)
+            t = threading.Timer(0.03, catalog.mark_page_closed, args=(self.dir,))
+            t.start()
+            self.addCleanup(t.join, 2)
+            self.addCleanup(t.cancel)
+
+        open_fn = self.make_open_fn(on_open=reopen_then_close)
+        # When
+        payload = serve_page(self.dir, reopen=True, wait=1, open_fn=open_fn, client=self.client, timings=self.timings)
+        # Then
+        self.assertIsInstance(payload, dict)
+        self.assertEqual(payload["state"], "done")
+        self.assertIsNone(payload["next_cmd"])
+
+    def test_rule_6_4_reopen_superseded_returns_superseded(self):
+        """[RULE-6.4] Перехват ожидания serve --reopen новым вызовом next завершает его со state superseded."""
+        # Given
+        catalog.mark_page_closed(self.dir)
+
+        def reopen_then_hijack():
+            catalog.clear_page_closed(self.dir)
+            t = threading.Timer(
+                0.03,
+                next_messages,
+                args=(self.dir, 0.02),
+                kwargs={"client": self.client, "timings": self.timings},
+            )
+            t.start()
+            self.addCleanup(t.join, 2)
+            self.addCleanup(t.cancel)
+
+        open_fn = self.make_open_fn(on_open=reopen_then_hijack)
+        # When
+        payload = serve_page(self.dir, reopen=True, wait=1, open_fn=open_fn, client=self.client, timings=self.timings)
+        # Then
+        self.assertIsInstance(payload, dict)
+        self.assertEqual(payload["state"], "superseded")
+        self.assertIsNone(payload["next_cmd"])
+
+    def test_edge_6_1_reopen_wait_expires_returns_empty(self):
+        """[EDGE-6.1] Истечение срока --wait без Сообщений завершает serve --reopen со state empty."""
+        # Given
+        catalog.mark_page_closed(self.dir)
+        open_fn = self.make_open_fn(on_open=lambda: catalog.clear_page_closed(self.dir))
+        # When
+        payload = serve_page(
+            self.dir, reopen=True, wait=0.05, open_fn=open_fn, client=self.client, timings=self.timings
+        )
+        # Then
+        self.assertIsInstance(payload, dict)
+        self.assertEqual(payload["state"], "empty")
+        self.assertEqual(payload["next_cmd"], f"{TOOL} next {self.dir} --wait 0.05")
+
+    def test_inv_3_serve_independent_of_harness_env(self):
+        """[INV-3] Поведение serve одинаково в любом окружении и не зависит от переменных харнесса."""
+        # Given
+        open_fn = self.make_open_fn()
+        # When
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1", "CODEX_SANDBOX": "1"}, clear=False):
+            with_env = serve_page(self.dir, wait=0.05, open_fn=open_fn, client=self.client, timings=self.timings)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CLAUDECODE", None)
+            os.environ.pop("CODEX_SANDBOX", None)
+            without_env = serve_page(self.dir, wait=0.05, open_fn=open_fn, client=self.client, timings=self.timings)
+        # Then
+        self.assertIsInstance(with_env, dict)
+        self.assertEqual(with_env, without_env)
+
+    def test_mut_when_4_1_without_serve_listener_stays_inactive(self):
+        """[MUT-WHEN-4.1] Без вызова serve Слушатель агента остаётся неактивным, а вкладка не открывается."""
+        # Given
+        self.make_open_fn()
+        # When — serve_page не вызывается
+        # Then
+        self.assertEqual(self.open_calls, [])
+        self.assertIsNone(catalog.alive_at(self.dir))
+
+    def test_mut_given_4_2_closed_page_without_reopen_does_not_open(self):
+        """[MUT-GIVEN-4.2] При закрытой Странице serve без --reopen не открывает вкладку и не включает Слушатель."""
+        # Given
+        catalog.mark_page_closed(self.dir)
+        open_fn = self.make_open_fn()
+        # When
+        serve_page(self.dir, reopen=False, open_fn=open_fn, client=self.client, timings=self.timings)
+        # Then
+        self.assertEqual(self.open_calls, [])
+        self.assertIsNone(catalog.alive_at(self.dir))
+        self.assertTrue(catalog.page_closed(self.dir))
+
+    def test_mut_given_6_1_without_reopen_closed_page_stays_closed(self):
+        """[MUT-GIVEN-6.1] Без флага --reopen закрытая Страница остаётся в состоянии закрыта."""
+        # Given
+        catalog.mark_page_closed(self.dir)
+        open_fn = self.make_open_fn()
+        # When
+        serve_page(self.dir, reopen=False, open_fn=open_fn, client=self.client, timings=self.timings)
+        # Then
+        self.assertTrue(catalog.page_closed(self.dir))
+        self.assertEqual(self.open_calls, [])
 
 
 if __name__ == "__main__":

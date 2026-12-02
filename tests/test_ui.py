@@ -13,6 +13,7 @@ from unittest import mock
 
 sys.dont_write_bytecode = True
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", "skills", "agent-diff", "scripts")
+SERVER = os.path.join(SCRIPTS, "server.py")
 sys.path.insert(0, SCRIPTS)
 os.environ.setdefault("AGENT_DIFF_POLL_SCALE", "0")
 import annotate
@@ -158,7 +159,7 @@ class PageUiTest(unittest.TestCase):
         self.write("src/extra.py", "a = 1\nb = 2\n")
         self.write("docs/guide.md", "# Заголовок\n\nНовый абзац.\n\n```python\nx = 2\n```\n")
         self.review = os.path.join(self.tmp, "review")
-        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", self.review, cwd=self.repo)
+        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "prepare", "--dir", self.review, cwd=self.repo)
         m = catalog.read_analysis(self.review)
         self.journal = catalog.Journal(self.review)
         # #1 = summary, #2 = group description, #3 = comment on src/app.py:2
@@ -230,7 +231,7 @@ class PageUiTest(unittest.TestCase):
     @contextlib.contextmanager
     def serve(self):
         proc = subprocess.Popen(
-            [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--serve", self.review, "--no-open"],
+            [sys.executable, "-B", SERVER, self.review, "--no-open"],
             stdout=subprocess.PIPE,
             text=True,
         )
@@ -239,7 +240,7 @@ class PageUiTest(unittest.TestCase):
             yield url
         finally:
             subprocess.run(
-                [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--stop", self.review],
+                [sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "stop", self.review],
                 capture_output=True,
                 check=False,
             )
@@ -579,7 +580,7 @@ class PageUiTest(unittest.TestCase):
         with open(os.path.join(repo, "long.md"), "w") as f:
             f.write("\n".join(doc) + "\n")
         review = os.path.join(self.tmp, "review-anchor")
-        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", review, cwd=repo)
+        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "prepare", "--dir", review, cwd=repo)
 
         data = page_mod.page_data(review)
         data["live"] = {"doc": True}
@@ -1505,7 +1506,7 @@ class PageUiTest(unittest.TestCase):
         doc.append("")
         self.write("docs/list.md", "\n".join(doc))
         review = os.path.join(self.tmp, "review-list")
-        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", review, cwd=self.repo)
+        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "prepare", "--dir", review, cwd=self.repo)
 
         data = page_mod.page_data(review)
         data["live"] = {"doc": True}
@@ -1559,7 +1560,7 @@ class PageUiTest(unittest.TestCase):
             ]
         self.write("docs/terms.md", "\n".join(doc))
         review = os.path.join(self.tmp, "review-terms")
-        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", review, cwd=self.repo)
+        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "prepare", "--dir", review, cwd=self.repo)
 
         data = page_mod.page_data(review)
         data["live"] = {"doc": True}
@@ -1627,7 +1628,7 @@ class PageUiTest(unittest.TestCase):
         ]
         self.write("docs/term.md", "\n".join(doc))
         review = os.path.join(self.tmp, "review-term")
-        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", review, cwd=self.repo)
+        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "prepare", "--dir", review, cwd=self.repo)
         m = catalog.read_analysis(review)
         apply_annotate(
             catalog.Journal(review),
@@ -1785,7 +1786,7 @@ class PageUiTest(unittest.TestCase):
         self.write("src/top.py", "".join(f"top_{i} = {i}\n" for i in range(1, 50)))
         self.write("src/bottom.py", "".join(f"bot_{i} = {i}\n" for i in range(1, 50)))
         review = os.path.join(self.tmp, "review-live")
-        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "--prepare", review, cwd=self.repo)
+        sh(sys.executable, "-B", os.path.join(SCRIPTS, "agent-diff"), "prepare", "--dir", review, cwd=self.repo)
         m = catalog.read_analysis(review)
         journal = catalog.Journal(review)
         apply_annotate(

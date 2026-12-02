@@ -1,4 +1,4 @@
-"""Текстовый протокол агента: разбор stdin, команды --next и --reply, блок `◆ agent-diff #N` и JSON ответов.
+"""Текстовый протокол агента: разбор stdin, команды next и reply, блок `◆ agent-diff #N` и JSON ответов.
 
 Операции, которые меняют каталог, идут через ServerClient: в проде это HttpClient, а в тестах —
 InProcessClient поверх ReviewSession, поэтому весь протокол проверяется без подпроцессов."""
@@ -10,10 +10,11 @@ import time
 import catalog
 import discussions
 import external
-from client import SERVER_GONE, TOOL, HttpClient
+from client import SERVER_GONE, TOOL, HttpClient, open_page
+from gitcmd import OK
 from session import Timings
 
-# Состояния ответов --next и --reply: по ним агент решает, что делать дальше
+# Состояния ответов next и reply: по ним агент решает, что делать дальше
 STATE_MESSAGES = "messages"
 STATE_EMPTY = "empty"
 STATE_DONE = "done"
@@ -46,7 +47,7 @@ def wait_arg(wait):
 
 
 def annotate(path, ops, client=None):
-    """Отправляет пачку операций --annotate серверу (будит его, если спит) и возвращает ответ с выданными #N.
+    """Отправляет пачку операций annotate серверу (будит его, если спит) и возвращает ответ с выданными #N.
 
     Закрытая страница прекращает повторный анализ: сервер не будится и аннотация не пишется."""
     if catalog.page_closed(path):
@@ -73,7 +74,7 @@ def delete_message(path, message_id, client=None):
 
 
 def ask_question(path, text, file=None, side=None, line=None, client=None):
-    """Записывает вопрос агента через сервер и возвращает ответ команды --ask.
+    """Записывает вопрос агента через сервер и возвращает ответ команды ask.
 
     На закрытой странице вопрос не задаётся: сервер не будится, а агент спрашивает в чате."""
     if catalog.page_closed(path):
@@ -87,7 +88,7 @@ def ask_question(path, text, file=None, side=None, line=None, client=None):
     return {
         "id": qid,
         "text": res["text"],
-        "display": f"вопрос #{qid} записан — он на странице, ответ придёт в --next",
+        "display": f"вопрос #{qid} записан — он на странице, ответ придёт в next",
     }
 
 
@@ -117,14 +118,14 @@ def wants_reply(r):
 
 
 def prepare_cmd(path):
-    """Команда --prepare повторного анализа: те же цель и пороги, что у разбора path, и тот же каталог.
-    По памяти агент мог бы их спутать, а --prepare без каталога положил бы данные мимо страницы.
+    """Команда `prepare` повторного анализа: те же цель и каталог, что у разбора path.
+    По памяти агент мог бы их спутать, а `prepare` без --dir положил бы данные мимо страницы.
     None — разбор не живой: повторного анализа у него нет."""
     cfg = catalog.read_analysis(path).get("live")
     if not cfg:
         return None
-    args = [TOOL]
-    args += ["-M", str(cfg["renames"]), "--min-lines", str(cfg["min_lines"]), "--prepare", path]
+    # --dir идёт до цели: после `--` (пути вычитки) разбор флагов уже не идёт
+    args = [TOOL, "prepare", "--dir", path]
     # Вычитка — те же файлы и маски, что у первого разбора; пути после `--`, чтобы имя файла не стало ключом
     if cfg.get("doc") is not None:
         args += ["--doc", "--", *cfg["doc"]]
@@ -156,7 +157,7 @@ _AGENT_ORIGIN_LABELS = {
 def external_thread_of(r, journal, threads):
     """Внешний тред импортированного обсуждения, к которому относится сообщение r: (id, запись) или None.
 
-    threads — уже загруженные внешние треды по external_id: пачка --next не перечитывает threads.json
+    threads — уже загруженные внешние треды по external_id: пачка next не перечитывает threads.json
     на каждое сообщение."""
     root = journal.root_of(r)
     ext_id = root.get("external_id") or r.get("external_id")
@@ -167,7 +168,7 @@ def external_thread_of(r, journal, threads):
 
 def publish_cmd(path, external_id):
     """Команда публикации ответа в существующий тред PR/MR: текст агент подаёт в stdin."""
-    return f"{TOOL} --publish {shlex.quote(path)} --external-id {shlex.quote(external_id)}"
+    return f"{TOOL} publish {shlex.quote(path)} --external-id {shlex.quote(external_id)}"
 
 
 def external_lines(path, ext_id, thread):
@@ -258,17 +259,17 @@ def message_block(path, r, journal, wait=None, threads=None, closed=False):
 
 
 def next_cmd(path, wait=None):
-    """Команда ожидания в ответе --next: цикл ждёт так же долго, как начатый."""
-    return f"{TOOL} --next {path}{wait_arg(wait)}"
+    """Команда ожидания в ответе `next`: цикл ждёт так же долго, как начатый."""
+    return f"{TOOL} next {path}{wait_arg(wait)}"
 
 
 def reply_cmd(path, message_id, wait=None):
     """Команда ответа на сообщение: та же, что стоит строкой «ответ — текст в stdin» блока."""
-    return f"{TOOL} --reply {path} {message_id}{wait_arg(wait)}"
+    return f"{TOOL} reply {path} {message_id}{wait_arg(wait)}"
 
 
 def message(path, r, journal, wait=None, threads=None, closed=False):
-    """Сообщение ответа --next: данные строки и команда, которой на него отвечают.
+    """Сообщение ответа next: данные строки и команда, которой на него отвечают.
 
     closed — страница закрыта: поле page_closed, а команды ответа на страницу нет."""
     item = {
@@ -324,7 +325,7 @@ def wait_page_reload(path, timings):
 
 
 def next_messages(path, wait=None, client=None, timings=None):
-    """Ждёт сообщения человека, которые агент ещё не получил (id > delivered), и возвращает ответ --next."""
+    """Ждёт сообщения человека, которые агент ещё не получил (id > delivered), и возвращает ответ `next`."""
     client = client if client is not None else HttpClient()
     timings = timings if timings is not None else Timings()
     me = catalog.take_wait(path)
@@ -346,7 +347,7 @@ def next_messages(path, wait=None, client=None, timings=None):
                 return {
                     "state": STATE_SUPERSEDED,
                     "messages": [],
-                    "display": "ожидание перешло к новому вызову --next или --reply: этот вышел, звать заново не нужно",
+                    "display": "ожидание перешло к новому вызову next или reply: этот вышел, звать заново не нужно",
                     "next_cmd": None,
                 }
             journal = catalog.load_journal(path)
@@ -393,7 +394,7 @@ def next_messages(path, wait=None, client=None, timings=None):
 
 
 def send_reply(path, message_id, text, wait=None, client=None, timings=None):
-    """Ответ агента на видимое сообщение #message_id через сервер; возвращает ответ команды --reply.
+    """Ответ агента на видимое сообщение #message_id через сервер; возвращает ответ команды reply.
 
     На закрытой странице ответ не пишется на страницу: сервер не будится, а агент отвечает в чате."""
     if catalog.page_closed(path):
@@ -433,3 +434,33 @@ def unanswered(path):
     return [
         m["id"] for m in journal.human_messages() if m["id"] <= delivered and wants_reply(m) and m["id"] not in answered
     ]
+
+
+def serve_page(path, reopen=False, wait=None, *, open_fn=None, client=None, timings=None):
+    """Открывает страницу разбора (или переиспользует открытую) и сразу переходит в ожидание сообщений.
+
+    agent.alive обновляется до открытия вкладки, поэтому страница с первой миллисекунды видит, что агент слушает.
+    Повторный `serve` без --reopen закрытую страницу не открывает и сразу возвращает done(page_closed).
+    open_fn — шов тестов вместо client.open_page; возвращает (код, ответ) как open_page."""
+    client = client if client is not None else HttpClient()
+    timings = timings if timings is not None else Timings()
+    # Закрытую страницу автоматический serve не открывает: окно вернёт только явный --reopen
+    if not reopen and catalog.page_closed(path):
+        return done(
+            f"страница закрыта — окно не открывается без --reopen; открыть заново: {TOOL} serve {path} --reopen",
+            page_closed=True,
+        )
+    # [INV-1] Слушатель включается до открытия вкладки: страница не успевает показать «Агент не слушает»
+    catalog.touch_alive(path)
+    opener = open_fn if open_fn is not None else open_page
+    code, opened = opener(path, auto=not reopen)
+    if code != OK:
+        # start уже напечатал причину в stderr: код выхода — его же
+        raise SystemExit(code)
+    if opened and opened.get("page_closed"):
+        return done("страница закрыта: окно не переоткрывается без --reopen", page_closed=True)
+    payload = next_messages(path, wait, client=client, timings=timings)
+    # Ответ открытия несёт url, already, restarted или opened: агенту они не мешают, а ожидание главнее
+    for key, value in (opened or {}).items():
+        payload.setdefault(key, value)
+    return payload

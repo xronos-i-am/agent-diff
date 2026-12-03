@@ -49,7 +49,7 @@ stdin читают четыре команды: `annotate` (весь поток)
   "threads": [{"external_id": "gh:…", "source": "github", "path": "a.py", "side": "new", "line": 42,
                "outdated": false, "author": "reviewer", "text": "…", "url": "https://…"}],
   "mode": "live",
-  "mode_display": "live (следит за правками рабочего дерева)",
+  "mode_display": "local (следит за правками рабочего дерева)",
   "dir": "/abs/catalog",
   "data": "/abs/catalog/map.json",
   "read": {"path": "/abs/catalog/read.diff", "lines": 123},
@@ -59,7 +59,7 @@ stdin читают четыре команды: `annotate` (весь поток)
 }
 ```
 
-`mode` — `live` или `snapshot`. При отсутствии изменений печатается только `{"span", "display"}` и код `1`.
+`mode` — `live` или `snapshot`; человекочитаемый `mode_display` называет живой разбор `local`, как и бейдж на странице. При отсутствии изменений печатается только `{"span", "display"}` и код `1`.
 
 `threads` — компактная сводка открытых inline-тредов PR/MR, которую импортирует `prepare` (полные записи лежат в `threads.json`); у разбора не по PR/MR — пустой список. Если `gh`/`glab`, сети или прав нет, импорт пропускается, в `env` добавляется проблема, а в ответе появляется `threads_warning`.
 

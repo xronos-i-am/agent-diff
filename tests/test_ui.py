@@ -703,24 +703,26 @@ class PageUiTest(unittest.TestCase):
 
             has_contract = page.evaluate("() => Boolean(window.D && typeof window.rebuild === 'function')")
             self.assertTrue(has_contract)
-            # Режим разбора живёт в тулбаре: live — рабочее дерево, зелёный — агент слушает
-            page.wait_for_selector('#barhost [data-mode-indicator="live"]')
-            indicator = page.locator('#barhost [data-mode-indicator="live"]')
+            # Режим разбора живёт в тулбаре бейджем: local — рабочее дерево, зелёный — агент слушает
+            page.wait_for_selector('#barhost [data-mode-indicator="local"]')
+            indicator = page.locator('#barhost [data-mode-indicator="local"]')
             self.assertEqual(indicator.count(), 1)
             self.assertEqual(indicator.get_attribute("data-listening"), "1")
             self.assertIn("агент слушает", indicator.get_attribute("title"))
+            self.assertEqual(indicator.inner_text().strip(), "local")
+            self.assertIn("badge", indicator.get_attribute("class"))
             self.assertEqual(page.locator("[data-mode]").count(), 0)
-            # Индикатор красится тем же зелёным GitHub, что и кнопка New issue, а не зелёным темы
-            self.assertEqual(indicator.evaluate("el => getComputedStyle(el).color"), "rgb(31, 136, 61)")
+            # Бейдж красится тем же зелёным GitHub, что и кнопка New issue, а не зелёным темы
+            self.assertEqual(indicator.evaluate("el => getComputedStyle(el).backgroundColor"), "rgb(31, 136, 61)")
             self.assertEqual(
-                indicator.evaluate("el => getComputedStyle(el).color"),
+                indicator.evaluate("el => getComputedStyle(el).backgroundColor"),
                 page.locator('#barhost [data-a="feedback"]').evaluate("el => getComputedStyle(el).backgroundColor"),
             )
             # В тёмной теме — свой GitHub-зелёный, и он тоже совпадает с фоном кнопки
             page.emulate_media(color_scheme="dark")
-            self.assertEqual(indicator.evaluate("el => getComputedStyle(el).color"), "rgb(35, 134, 54)")
+            self.assertEqual(indicator.evaluate("el => getComputedStyle(el).backgroundColor"), "rgb(35, 134, 54)")
             self.assertEqual(
-                indicator.evaluate("el => getComputedStyle(el).color"),
+                indicator.evaluate("el => getComputedStyle(el).backgroundColor"),
                 page.locator('#barhost [data-a="feedback"]').evaluate("el => getComputedStyle(el).backgroundColor"),
             )
             page.emulate_media(color_scheme="light")
@@ -906,18 +908,20 @@ class PageUiTest(unittest.TestCase):
             page.wait_for_function("(sel) => !document.querySelector(sel).hasAttribute('data-open')", arg=extra_sel)
             page.evaluate("() => window.rebuild(JSON.parse(JSON.stringify(window.D)))")
             self.assertTrue(page.eval_on_selector(app_sel, "el => el.dataset.drawn === '1'"))
-            # При отсутствии live в данных тулбар показывает remote, а затем можно вернуть live
+            # При отсутствии live в данных тулбар показывает remote, а затем можно вернуть local
             page.evaluate("() => { const d = JSON.parse(JSON.stringify(window.D)); d.live = null; window.rebuild(d); }")
             self.assertEqual(page.locator('#barhost [data-mode-indicator="remote"]').count(), 1)
-            # Цвет режима тот же GitHub-зелёный: различает режимы слово, а не оттенок
+            # Фон бейджа тот же GitHub-зелёный: различает режимы слово, а не оттенок
             self.assertEqual(
-                page.locator('#barhost [data-mode-indicator="remote"]').evaluate("el => getComputedStyle(el).color"),
+                page.locator('#barhost [data-mode-indicator="remote"]').evaluate(
+                    "el => getComputedStyle(el).backgroundColor"
+                ),
                 "rgb(31, 136, 61)",
             )
             page.evaluate(
                 "() => { const d = JSON.parse(JSON.stringify(window.D)); d.live = {root: '.'}; window.rebuild(d); }"
             )
-            self.assertEqual(page.locator('#barhost [data-mode-indicator="live"]').count(), 1)
+            self.assertEqual(page.locator('#barhost [data-mode-indicator="local"]').count(), 1)
 
             # Действия подписаны коротко, «Сохранить HTML» — только значок, легенды «изменено» нет
             self.assertEqual(page.locator('#barhost [data-a="open"]').text_content().strip(), "▾▾ Развернуть")
@@ -974,17 +978,18 @@ class PageUiTest(unittest.TestCase):
             page.goto(url, wait_until="load")
             page.wait_for_selector("#root [data-file-card][data-drawn]")
 
-            # До первого ответа alive состояние канала неизвестно: индикатора ещё нет
+            # До первого ответа alive состояние канала неизвестно: бейджа ещё нет
             self.assertEqual(page.locator("[data-mode-indicator]").count(), 0)
             self.assertGreaterEqual(len(held), 1)
             for route in held:
                 route.fulfill(status=200, content_type="application/json", body='{"listening": false, "delivered": 0}')
 
-            # Слово остаётся режимом, красным становится цвет, причина — в подсказке
-            page.wait_for_selector('#barhost [data-mode-indicator="live"][data-listening="0"]')
-            indicator = page.locator('#barhost [data-mode-indicator="live"]')
-            self.assertIn("text-error", indicator.get_attribute("class"))
+            # Слово остаётся режимом, а «не слушает» появляется в бейдже: цвет — не единственная подсказка
+            page.wait_for_selector('#barhost [data-mode-indicator="local"][data-listening="0"]')
+            indicator = page.locator('#barhost [data-mode-indicator="local"]')
+            self.assertIn("badge-error", indicator.get_attribute("class"))
             self.assertIn("Агент не слушает", indicator.get_attribute("title"))
+            self.assertEqual(indicator.inner_text().strip(), "local · не слушает")
             # Первая загрузка без слушателя — без тоста; длинной строки в тулбаре больше нет
             self.assertEqual(page.locator("#toast").inner_text().strip(), "")
             self.assertEqual(page.locator("#agent-state").count(), 0)
@@ -1329,7 +1334,7 @@ class PageUiTest(unittest.TestCase):
             thinking.wait_for()
             # Статус «Агент думает» стоит в шапке вплотную перед индикатором режима: сначала работа, потом канал
             self.assertEqual(
-                thinking.locator("xpath=following-sibling::*[1]").get_attribute("data-mode-indicator"), "live"
+                thinking.locator("xpath=following-sibling::*[1]").get_attribute("data-mode-indicator"), "local"
             )
             toolbar_links = thinking.locator("[data-thinking-id]")
             self.assertGreater(toolbar_links.count(), 0)

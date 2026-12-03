@@ -13,9 +13,9 @@ export function setBarHeight(el?: HTMLElement | null) {
 
 export interface ToolbarProps {
   view: boolean;
-  // Режим разбора: live — рабочее дерево, remote — фиксированная ревизия
+  // Режим разбора: local — рабочее дерево, remote — фиксированная ревизия
   mode: PageMode;
-  // Был ли ответ alive: до него канал неизвестен и индикатор не показывается
+  // Был ли ответ alive: до него канал неизвестен и бейдж не показывается
   agentKnown: boolean;
   panelOpen: boolean;
   counts: {total: number; waiting: number};
@@ -47,15 +47,18 @@ const ACTION_BTN_CLS = `${TOOLBAR_BTN_CLS} gap-1.5`;
 const SAVE_TITLE = 'Сохранить страницу в HTML-файл';
 const FEEDBACK_TITLE = 'Претензия или пожелание о работе скилла agent-diff';
 const REPO_TITLE = 'Репозиторий agent-diff на GitHub';
-// Подсказка индикатора, пока канал жив: слово показывает режим, причина — состояние канала
+// Подсказка бейджа, пока канал жив: слово показывает режим, причина — состояние канала
 const MODE_TITLES: Record<PageMode, string> = {
-  live: 'Страница следит за правками рабочего дерева; агент слушает',
+  local: 'Страница следит за правками рабочего дерева; агент слушает',
   remote: 'Разбор фиксированной ревизии; агент слушает',
 };
 // Кнопки в стиле GitHub Primer: зелёная New issue и серая квадратная со значком репозитория
 const GITHUB_FOCUS_CLS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0969da]';
-// Тем же зелёным GitHub красится индикатор режима: рядом с New issue они обозначают «работает» и «действие»
-const GITHUB_GREEN_TEXT_CLS = 'text-[var(--gh-green)]';
+const MODE_BADGE_CLS = 'badge badge-sm shrink-0 whitespace-nowrap font-semibold';
+// Тем же зелёным GitHub красится бейдж режима: рядом с New issue они обозначают «работает» и «действие»
+const MODE_BADGE_ON_CLS = `${MODE_BADGE_CLS} border-transparent bg-[var(--gh-green)] text-white`;
+// Потеря канала видна словом «не слушает», а не только красным цветом
+const MODE_BADGE_OFF_CLS = `${MODE_BADGE_CLS} badge-error`;
 const FEEDBACK_BTN_CLS =
   'h-8 shrink-0 inline-flex items-center rounded-md border border-[rgba(31,35,40,0.15)] bg-[var(--gh-green)] px-4 text-sm font-medium text-white whitespace-nowrap cursor-pointer hover:bg-[var(--gh-green-hover)] dark:border-[rgba(240,246,252,0.1)]';
 const REPO_BTN_CLS =
@@ -128,8 +131,11 @@ export function Toolbar({
   const counterTitle = view
     ? `Тредов: ${counts.total}`
     : `Тредов: ${counts.total}; ждут ответа: ${counts.waiting}; непрочитанных сообщений агента: ${unreadCount}`;
-  // Слово показывает режим разбора, цвет — канал: красный, когда агент перестал слушать
+  // Слово показывает режим разбора, а «не слушает» — потерю канала; цвет только повторяет состояние
   const modeTitle = agentOff ?? MODE_TITLES[mode];
+  const modeBadge = agentOff
+    ? {cls: MODE_BADGE_OFF_CLS, text: `${mode} · не слушает`}
+    : {cls: MODE_BADGE_ON_CLS, text: mode};
 
   return (
     <div id="barhost" class="sticky top-0 z-20">
@@ -184,7 +190,7 @@ export function Toolbar({
             Комменты
           </button>
         )}
-        {mode === 'live' && !view && (
+        {mode === 'local' && !view && (
           <>
             <button
               type="button"
@@ -279,10 +285,10 @@ export function Toolbar({
               <span
                 data-mode-indicator={mode}
                 data-listening={agentOff ? '0' : '1'}
-                class={`text-sm font-semibold shrink-0 whitespace-nowrap ${agentOff ? 'text-error' : GITHUB_GREEN_TEXT_CLS}`}
+                class={modeBadge.cls}
                 title={modeTitle}
               >
-                • {mode}
+                {modeBadge.text}
               </span>
             )}
             {feedback &&

@@ -270,7 +270,7 @@ class ProjectRules(RepoCase):
         self.assertEqual(payload["read"]["lines"], catalog.read_diff_lines(payload["dir"]))
         self.assertEqual(payload["other"], os.path.join(payload["dir"], "other.diff"))
         self.assertEqual(payload["mode"], "live")
-        self.assertEqual(payload["mode_display"], "live (следит за правками рабочего дерева)")
+        self.assertEqual(payload["mode_display"], "local (следит за правками рабочего дерева)")
         self.assertEqual(payload["revision"], catalog.read_analysis(payload["dir"])["head"])
         self.assertEqual(payload["rules"]["mode"], "changes")
         self.assertTrue(payload["rules"]["display"].startswith("~/"))

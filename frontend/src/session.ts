@@ -49,7 +49,7 @@ export interface SessionApi {
   // Последние применённые данные страницы
   readonly data: PageData;
   readonly agentOff: string | null;
-  // Был ли уже ответ alive: до него состояние канала неизвестно, и индикатор не показывается
+  // Был ли уже ответ alive: до него состояние канала неизвестно, и бейдж не показывается
   readonly agentKnown: boolean;
   readonly refreshingThreads: boolean;
   readonly reask: ReaskState | null;

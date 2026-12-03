@@ -383,7 +383,7 @@ def analysis(args):
         rules = prepare(root, path, result.data(), live)
         mode = "live" if live else "snapshot"
         mode_display = (
-            "live (следит за правками рабочего дерева)" if live else "фиксированный снимок (без слежения за правками)"
+            "local (следит за правками рабочего дерева)" if live else "фиксированный снимок (без слежения за правками)"
         )
         payload.update(
             {

@@ -149,9 +149,9 @@ test('docMode: вычитка включается только настройк
   assert.equal(docMode({live: null}), false);
 });
 
-test('pageMode: рабочее дерево — live, фиксированная ревизия — remote', () => {
-  assert.equal(pageMode({live: {}}), 'live');
-  assert.equal(pageMode({live: {doc: null}}), 'live');
+test('pageMode: рабочее дерево — local, фиксированная ревизия — remote', () => {
+  assert.equal(pageMode({live: {}}), 'local');
+  assert.equal(pageMode({live: {doc: null}}), 'local');
   assert.equal(pageMode({live: null}), 'remote');
   assert.equal(pageMode({}), 'remote');
 });

@@ -25,7 +25,7 @@
 
 ## Сквозной сценарий разбора
 
-1. **`agent-diff prepare [ЦЕЛЬ ...] [--dir DIR]`** — git и difftastic считают механику, в каталоге появляются `map.json`, `read.diff`, `other.diff`, а у PR/MR ещё и `threads.json` с открытыми inline-обсуждениями. Ответ несёт `dir`, `data`, `read.path`, `other`, `mode` (`live` или `snapshot`), `rules.path` — файл правил, по которому агент пишет аннотацию, — и `threads` со сводкой обсуждений.
+1. **`agent-diff prepare [ЦЕЛЬ ...] [--dir DIR]`** — git и difftastic считают механику, в каталоге появляются `map.json`, `read.diff`, `other.diff`, а у PR/MR ещё и `threads.json` с открытыми inline-обсуждениями. Ответ несёт `dir`, `data`, `read.path`, `other`, `mode` (`live` или `snapshot`; человекочитаемый `mode_display` зовёт живой разбор `local`), `rules.path` — файл правил, по которому агент пишет аннотацию, — и `threads` со сводкой обсуждений.
 2. **Чтение** — агент читает `read.path` до `read.lines` и `rules.path`, а `threads` учитывает, чтобы не повторять уже сказанное ревьюерами.
 3. **`agent-diff annotate DIR`** — из stdin приходит JSONL или JSON-массив операций `summary`, `groups`, `comment`, `delete`. Пачка проверяется целиком: при нарушении не пишется ничего, в stderr уходят строки «место: что не так», код выхода `1`. В ответе — выданные номера `#N`.
 4. **`agent-diff serve DIR`** — `client.start` поднимает сервер на `127.0.0.1` через `server.py` (свободный порт, токен в пути), `agent.alive` обновляется до открытия вкладки, а команда сразу переходит в ожидание `next` в том же процессе. Человек открывает страницу, видит дифф и аннотацию; страница не показывает «Агент не слушает».

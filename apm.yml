@@ -15,4 +15,4 @@ devDependencies:
       # с APM 0.37 пакет из подкаталога не ставится внутрь пакета того же репозитория
       alias: dev-skills
     - git: xronos-i-am/outdated-skills
-      ref: v1.1.0
+      ref: v2.0.0

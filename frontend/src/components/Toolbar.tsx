@@ -242,16 +242,6 @@ export function Toolbar({
         </span>
         {(Boolean(feedback) || Boolean(repo) || !view) && (
           <div class="ml-auto flex items-center gap-2 flex-nowrap justify-end min-w-0 shrink">
-            {!view && agentKnown && (
-              <span
-                data-mode-indicator={mode}
-                data-listening={agentOff ? '0' : '1'}
-                class={`text-sm font-semibold shrink-0 whitespace-nowrap ${agentOff ? 'text-error' : GITHUB_GREEN_TEXT_CLS}`}
-                title={modeTitle}
-              >
-                • {mode}
-              </span>
-            )}
             {!view && (
               <span
                 id="thinking"
@@ -283,6 +273,16 @@ export function Toolbar({
                   {hasThinking && reasking ? ' и ' : null}
                   {reasking ? 'разбирает заново' : null}
                 </span>
+              </span>
+            )}
+            {!view && agentKnown && (
+              <span
+                data-mode-indicator={mode}
+                data-listening={agentOff ? '0' : '1'}
+                class={`text-sm font-semibold shrink-0 whitespace-nowrap ${agentOff ? 'text-error' : GITHUB_GREEN_TEXT_CLS}`}
+                title={modeTitle}
+              >
+                • {mode}
               </span>
             )}
             {feedback &&

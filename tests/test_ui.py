@@ -1327,6 +1327,10 @@ class PageUiTest(unittest.TestCase):
 
             thinking = page.locator("#thinking")
             thinking.wait_for()
+            # Статус «Агент думает» стоит в шапке вплотную перед индикатором режима: сначала работа, потом канал
+            self.assertEqual(
+                thinking.locator("xpath=following-sibling::*[1]").get_attribute("data-mode-indicator"), "live"
+            )
             toolbar_links = thinking.locator("[data-thinking-id]")
             self.assertGreater(toolbar_links.count(), 0)
             toolbar_links.last.click()

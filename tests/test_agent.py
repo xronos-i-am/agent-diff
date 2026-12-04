@@ -102,6 +102,27 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(payload["next_cmd"], f"{TOOL} next {self.dir}")
         self.assertEqual(self.client.post(self.dir, "alive", {"tab": "t1"}), {"listening": True, "delivered": 1})
 
+    def test_file_level_message_names_whole_file_without_side_or_lines(self):
+        self.queue({"path": "a.py", "side": "new", "start": None, "end": None, "text": "удали файл целиком"})
+        payload = self.next_()
+        self.assertEqual(
+            payload["display"].split("\n")[:2],
+            ["◆ agent-diff #1 · a.py · файл целиком", "  комментарий: удали файл целиком"],
+        )
+        message = payload["messages"][0]
+        self.assertEqual((message["path"], message["start"], message["end"]), ("a.py", None, None))
+
+    def test_whole_file_question_reply_keeps_whole_file_anchor(self):
+        qid = self.client.post(self.dir, "ask", {"text": "убрать файл?", "path": "a.py", "side": "new"})["id"]
+        self.queue({"path": "a.py", "side": "new", "text": "да", "thread": qid})
+        payload = self.next_()
+        self.assertEqual(
+            payload["display"].split("\n")[0],
+            f"◆ agent-diff #2 · ответ на вопрос #{qid} · a.py · файл целиком",
+        )
+        message = payload["messages"][0]
+        self.assertEqual((message["path"], message["start"], message["end"]), ("a.py", None, None))
+
     def test_reads_threads_file_once_per_batch_and_shows_external_threads(self):
         catalog.write_threads(
             self.dir,

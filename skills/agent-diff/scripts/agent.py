@@ -193,14 +193,16 @@ def message_block(path, r, journal, wait=None, threads=None, closed=False):
         lines = (r["code"] or "").split("\n")
     else:
         lines = None
-    # Тред без якоря — без стороны и строк: слова None в заголовке нет
-    where = "" if r.get("side") is None else str(r["side"])
-    # У сообщения без строк — файл удалён между снимками — только сторона, как where на странице
-    if r.get("start") is not None and where:
-        where += f":{r['start']}" + (f"–{r.get('end')}" if r.get("end") != r["start"] else "")
-    # Правые строки сообщения — на снимке, который показывала страница: после правок он новее
-    # разобранного, а левые всегда на базе разбора
-    where += f" · снимок {r['snapshot'][:10]}" if r.get("snapshot") and r.get("side") == "new" else ""
+    # Якорь без строки — файл целиком: сторону и номера строк не называем
+    if r.get("start") is None:
+        where = "· файл целиком" if r.get("path") else ""
+    elif r.get("side") is None:
+        where = ""
+    else:
+        where = f"{r['side']}:{r['start']}" + (f"–{r.get('end')}" if r.get("end") != r["start"] else "")
+        # Правые строки сообщения — на снимке, который показывала страница: после правок он новее
+        # разобранного, а левые всегда на базе разбора
+        where += f" · снимок {r['snapshot'][:10]}" if r.get("snapshot") and r.get("side") == "new" else ""
     thread = r.get("thread")
     source = catalog.journal_file(path)
 

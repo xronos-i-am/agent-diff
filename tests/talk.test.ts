@@ -80,6 +80,66 @@ const summary = (id: number, text: string, extra: Partial<ServerDiscussion> = {}
   ...extra,
 });
 
+test('тред файла целиком: путь без строк, без «В PR/MR», ниже аннотации', () => {
+  const talk = createTalk({
+    files: FILES,
+    delivered: 1,
+    discussions: [agent(1, 'a.py', null, 'о файле')],
+  });
+  const picked = talk.fileSelection(0);
+  assert.ok(picked);
+  assert.equal(picked.path, 'a.py');
+  assert.equal(picked.side, 'new');
+  assert.equal(picked.start, null);
+  assert.equal(picked.end, null);
+  const root = talk.send({...picked, text: 'убери файл целиком'});
+  talk.sent(root.key, {id: 2, delivered: true});
+
+  // Номер корня задаёт порядок: аннотация разбора выше нового человеческого треда
+  const threads = talk.fileThreads(0);
+  assert.deepEqual(
+    threads.map(t => t.id),
+    [1, 2],
+  );
+  assert.equal(threads[0].canReply, true);
+  // Якорь без строки в PR/MR не публикуется
+  assert.equal(threads[0].canToReview, false);
+  assert.equal(threads[1].line, null);
+  assert.equal(threads[1].path, 'a.py');
+  assert.equal(threads[1].side, 'new');
+
+  // У удалённого файла якорь стоит на старой стороне и находит свою карточку
+  const gone = talk.fileSelection(1);
+  assert.ok(gone);
+  assert.equal(gone.path, 'del.py');
+  const del = talk.send({...gone, text: 'удали'});
+  talk.sent(del.key, {id: 3, delivered: true});
+  assert.equal(talk.fileThreads(1)[0].id, 3);
+  assert.equal(talk.outOfDiff().length, 0);
+});
+
+test('треды файла идут по номеру корня: вопрос агента не обгоняет более раннего человека', () => {
+  const talk = createTalk({
+    files: FILES,
+    delivered: 1,
+    discussions: [
+      agent(1, 'a.py', null, 'аннотация'),
+      // Сервер отдаёт вопросы агента раньше человеческих сообщений — порядок задаёт номер корня
+      agent(5, 'a.py', null, 'вопрос', {origin: 'agent_question'}),
+      human(4, 'a.py', null, null, 'человек'),
+    ],
+  });
+  assert.deepEqual(
+    talk.fileThreads(0).map(t => t.id),
+    [1, 4, 5],
+  );
+  // Ещё не отправленный тред стоит последним
+  const anchor = talk.fileSelection(0);
+  assert.ok(anchor);
+  const pending = talk.send({...anchor, text: 'черновик'});
+  assert.equal(talk.fileThreads(0).at(-1)?.key, pending.rootKey);
+});
+
 test('pathOf берёт путь своей стороны, а у добавленного и удалённого — единственный', () => {
   assert.equal(pathOf(FILES[0], 'old'), 'old.py');
   assert.equal(pathOf(FILES[0], 'new'), 'a.py');

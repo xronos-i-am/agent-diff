@@ -204,6 +204,8 @@ export interface TalkInitial {
 
 export interface TalkApi {
   select(src: SelectInput): SelectedSpan;
+  // Якорь файла целиком: путь без строк, сторона — та, где у файла есть строки
+  fileSelection(file: number): SelectedSpan | null;
   send(message: SendInput): SendResult;
   sent(key: number, res: SentResult): number | null;
   fail(key: number, err: string): number | null;
@@ -479,6 +481,13 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     const file = src.file !== undefined ? src.file : fileOfSelection({path: src.path ?? null, side: src.side});
     const path = src.path !== undefined ? src.path : pathOf(files[file], src.side);
     return {file, ...selectionOf({...src, path})};
+  }
+
+  // Якорь файла целиком: у удалённого файла новой стороны нет, и якорь остаётся на старой
+  function fileSelection(file: number): SelectedSpan | null {
+    const f = files[file];
+    if (!f) return null;
+    return select({file, side: f.new ? 'new' : 'old', start: null, end: null});
   }
 
   // Ответ в существующий тред: своего фрагмента у ответа нет — он берёт выделение корня, а код автора треда
@@ -808,7 +817,15 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   // Страница рисует треды с ответами и состоянием, а не внутренние записи
   const threadsOf = (list: InternalDiscussion[]) =>
     list.map(disc => thread(disc.key)).filter((t): t is Thread => t !== null);
-  const fileThreads = (file: number) => threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) === file));
+  // Порядок тредов файла — по номеру корня: импортированные карточки без номера идут первыми,
+  // ещё не отправленный тред — последним
+  const threadOrder = (a: Thread, b: Thread): number => {
+    const rank = (t: Thread) => (t.external !== undefined ? -1 : typeof t.id === 'number' ? 0 : 1);
+    if (rank(a) !== rank(b)) return rank(a) - rank(b);
+    return rank(a) === 0 ? (a.id as number) - (b.id as number) : 0;
+  };
+  const fileThreads = (file: number) =>
+    threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) === file)).sort(threadOrder);
   const outOfDiff = () => threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) < 0));
   // Описание группы — тред под заголовком группы, а не общий тред. Тред без группы — прежнее описание,
   // чья группа исчезла из снимка: он уходит в «Общие»
@@ -988,6 +1005,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
 
   return {
     select,
+    fileSelection,
     send,
     sent,
     fail,

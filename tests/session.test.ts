@@ -446,6 +446,31 @@ test('sendMessage: гонка с events узнаёт своё сообщение
   broken.session.dispose();
 });
 
+test('sendMessage: тред файла целиком уходит с путём и пустыми строками', async () => {
+  const {session, calls} = setup(page(), {message: () => ({id: 1, delivered: true})});
+  const picked = session.talk.select({file: 0, side: 'new', start: null, end: null});
+  await session.sendMessage(picked, 'файл целиком', []);
+  const body = calls.find(call => call.action === 'message')?.body as {
+    path: string;
+    side: string;
+    start: number | null;
+    end: number | null;
+  };
+  assert.deepEqual(
+    {path: body.path, side: body.side, start: body.start, end: body.end},
+    {
+      path: 'a.py',
+      side: 'new',
+      start: null,
+      end: null,
+    },
+  );
+  const [thread] = session.talk.fileThreads(0);
+  assert.equal(thread.line, null);
+  assert.equal(thread.path, 'a.py');
+  session.dispose();
+});
+
 test('editMessage и cancelMessage: отказ сервера оставляет сообщение, успех убирает его', async () => {
   const {session, calls, toasts} = setup(page(), {
     message: () => ({id: 1, delivered: false}),

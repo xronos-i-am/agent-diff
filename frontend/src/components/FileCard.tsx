@@ -20,8 +20,11 @@ export interface FileCardProps {
   view: boolean;
   threads: Thread[];
   actions: ThreadActions;
+  agentOff: string | null;
   onToggleOpen: (open: boolean) => void;
   onCopyPath: (path: string) => Promise<boolean>;
+  // Комментарий к файлу целиком: поповер встаёт у нажатой кнопки
+  onCommentFile: (anchorEl: HTMLElement) => void;
   onBeforeExpand: () => void;
   onJump: (pairIndex: number, side: Side) => void;
   onRegister: (index: number, handle: DiffHandle | null) => void;
@@ -37,8 +40,10 @@ export function FileCard({
   view,
   threads,
   actions,
+  agentOff,
   onToggleOpen,
   onCopyPath,
+  onCommentFile,
   onBeforeExpand,
   onJump,
   onRegister,
@@ -58,6 +63,13 @@ export function FileCard({
     setCopied(true);
     clearTimeout(copyTimerRef.current);
     copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
+  };
+
+  // Клик по кнопке в шапке не раскрывает и не сворачивает карточку, как и копирование пути
+  const handleComment = (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onCommentFile(e.currentTarget as HTMLElement);
   };
 
   const roleBadgeCls =
@@ -94,6 +106,19 @@ export function FileCard({
         >
           {copied ? '✓' : '📋'}
         </button>
+        {!view && (
+          <button
+            type="button"
+            class="flex-none px-1 border-0 bg-transparent text-base-content hover:text-primary cursor-pointer leading-none disabled:opacity-40 disabled:cursor-not-allowed"
+            data-a="comment-file"
+            title={agentOff ?? 'комментировать файл'}
+            aria-label="комментировать файл"
+            disabled={Boolean(agentOff)}
+            onClick={handleComment}
+          >
+            💬
+          </button>
+        )}
         {!docMode(data) && (
           <span class="font-mono text-sm text-base-content/60" data-stat="1">
             {stat(file)}

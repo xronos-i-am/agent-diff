@@ -736,18 +736,24 @@ export function App({initialData, categories}: AppProps) {
     };
   }, [view, session]);
 
+  // Общий вход в поповер: без слушающего агента — тост, а открытый черновик не теряется
+  const guardAsk = useCallback((): boolean => {
+    if (session.agentOff) {
+      showToast(session.agentOff);
+      return false;
+    }
+    if (askRef.current.open && askPopoverRef.current?.hasDraft()) {
+      askPopoverRef.current?.bringIntoView();
+      return false;
+    }
+    return true;
+  }, [session, showToast]);
+
   const handleReply = useCallback(
     (threadKey: number, anchorEl: HTMLElement) => {
-      if (session.agentOff) {
-        showToast(session.agentOff);
-        return;
-      }
       // Повторный «ответить» в другом месте: пустую форму закрываем и открываем новую у своего треда,
       // а набранный черновик не трогаем — возвращаем его форму в кадр
-      if (askRef.current.open && askPopoverRef.current?.hasDraft()) {
-        askPopoverRef.current?.bringIntoView();
-        return;
-      }
+      if (!guardAsk()) return;
       const picked = talk.replySelection(threadKey);
       if (!picked) return;
       setAsk({
@@ -761,7 +767,7 @@ export function App({initialData, categories}: AppProps) {
         edit: null,
       });
     },
-    [talk, session, showToast],
+    [talk, guardAsk],
   );
 
   // «✎ изменить» у сообщения в очереди: тот же поповер, но текст сохраняется правкой, а не новым сообщением
@@ -898,6 +904,25 @@ export function App({initialData, categories}: AppProps) {
       return false;
     },
     [showToast],
+  );
+
+  // «💬» в шапке файла: обычный поповер, но якорь — файл целиком, без строк
+  const handleCommentFile = useCallback(
+    (fileIndex: number, anchorEl: HTMLElement) => {
+      if (!guardAsk()) return;
+      const picked = talk.fileSelection(fileIndex);
+      if (!picked) return;
+      setAsk({
+        buttonVisible: false,
+        open: true,
+        title: where(picked),
+        code: '',
+        picked: {...picked, rows: []},
+        reference: anchorEl,
+        edit: null,
+      });
+    },
+    [talk, guardAsk],
   );
 
   const handleJump = useCallback(
@@ -1099,8 +1124,10 @@ export function App({initialData, categories}: AppProps) {
         view={view}
         threads={talk.fileThreads(fileIndex)}
         actions={threadActions}
+        agentOff={session.agentOff}
         onToggleOpen={nextOpen => setFileOpen(fileIndex, nextOpen)}
         onCopyPath={handleCopyPath}
+        onCommentFile={anchorEl => handleCommentFile(fileIndex, anchorEl)}
         onBeforeExpand={closeAsk}
         onJump={handleJump}
         onRegister={registerHandle}

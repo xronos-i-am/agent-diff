@@ -416,6 +416,53 @@ class PageUiTest(unittest.TestCase):
             page.close()
             self.assertEqual(errors, [])
 
+    def test_file_level_comment_from_header_opens_thread_under_header(self):
+        with self.serve() as url:
+            page = self._context.new_page()
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 0}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+
+            app_sel = '[data-file-card][data-path="src/app.py"]'
+            card = page.locator(app_sel)
+            self.assertEqual(card.get_attribute("data-open"), "1")
+            button = card.locator('[data-file-summary] [data-a="comment-file"]')
+            self.assertEqual(button.text_content().strip(), "💬")
+            self.assertEqual(button.get_attribute("title"), "комментировать файл")
+
+            # Открывается обычная форма, но в заголовке только путь: без кода и без заготовки удаления
+            button.click()
+            page.wait_for_selector("#ask", state="visible")
+            self.assertEqual(page.locator("#ask [data-ask-where]").text_content().strip(), "src/app.py")
+            self.assertEqual(page.locator("#ask pre").count(), 0)
+            self.assertEqual(page.locator('#ask [data-a="delete-selection"]').count(), 0)
+            # Клик по кнопке не свернул карточку
+            self.assertEqual(card.get_attribute("data-open"), "1")
+
+            page.fill("#ask [data-ask-input]", "убери функцию f целиком")
+            page.click('#ask [data-a="send"]')
+            page.wait_for_selector("#ask", state="hidden")
+
+            # Тред встал в блок под шапкой, над диффом, и ушёл в журнал с путём без строк
+            header = card.locator(".__ad-file-cmts")
+            header.wait_for()
+            self.assertIn("убери функцию f целиком", header.text_content())
+            self.assertEqual(header.locator('[data-a="to-review"]').count(), 0)
+            journal = catalog.Journal(self.review)
+            message = next(m for m in journal.visible_messages() if m["text"] == "убери функцию f целиком")
+            self.assertEqual(
+                (message.get("path"), message.get("start"), message.get("end")), ("src/app.py", None, None)
+            )
+            page.close()
+            self.assertEqual(errors, [])
+
     def test_fragment_selection_across_lines(self):
         with self.serve() as url:
             page = self._context.new_page()
@@ -952,6 +999,8 @@ class PageUiTest(unittest.TestCase):
             view_page.goto(f"file://{exported_path}", wait_until="load")
             view_page.wait_for_selector("#root [data-file-card]")
             self.assertEqual(view_page.locator('#barhost [data-a="save-html"]').count(), 0)
+            # Сохранённая копия не даёт писать агенту: кнопки комментария к файлу у неё нет
+            self.assertEqual(view_page.locator('[data-a="comment-file"]').count(), 0)
             # Сохранённая копия не показывает индикатор: канала у неё нет
             self.assertEqual(view_page.locator("[data-mode-indicator]").count(), 0)
             view_page.click(f"{app_sel} > [data-file-summary]")
@@ -990,6 +1039,10 @@ class PageUiTest(unittest.TestCase):
             self.assertIn("badge-error", indicator.get_attribute("class"))
             self.assertIn("Агент не слушает", indicator.get_attribute("title"))
             self.assertEqual(indicator.inner_text().strip(), "local · не слушает")
+            # Кнопка комментария к файлу, как плавающая «💬 агенту», без слушателя неактивна и объясняет почему
+            comment = page.locator('[data-a="comment-file"]').first
+            self.assertTrue(comment.is_disabled())
+            self.assertEqual(comment.get_attribute("title"), "Агент не слушает: комментарии не дойдут")
             # Первая загрузка без слушателя — без тоста; длинной строки в тулбаре больше нет
             self.assertEqual(page.locator("#toast").inner_text().strip(), "")
             self.assertEqual(page.locator("#agent-state").count(), 0)

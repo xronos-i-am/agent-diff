@@ -70,7 +70,9 @@ test('imagePlural и previewText: пустой текст с картинкам�
 
 test('where: форматирует адресацию комментария', () => {
   assert.equal(where({path: null}), 'без строки');
-  assert.equal(where({path: 'a.py', side: 'old'}), 'a.py old');
+  // Якорь без строк — файл целиком: сторона в подписи не участвует
+  assert.equal(where({path: 'a.py', side: 'old'}), 'a.py');
+  assert.equal(where({path: 'a.py', side: 'new', start: null, end: null}), 'a.py');
   assert.equal(where({path: 'a.py', side: 'new', start: 4, end: 7}), 'a.py new:4–7');
 });
 

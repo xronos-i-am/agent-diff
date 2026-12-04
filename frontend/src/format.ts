@@ -75,7 +75,7 @@ export function messageLinks(t: Pick<Thread, 'resolved' | 'items'>): {links: Mes
   return {links: all.slice(-MAX_MESSAGE_LINKS), hidden: Math.max(all.length - MAX_MESSAGE_LINKS, 0)};
 }
 
-// У фрагмента удалённого файла строк нет: остаются путь и сторона
+// Якорь без строк — файл целиком: сторон в подписи нет, остаётся путь
 export function where(p: {
   path: string | null;
   side?: Side | null;
@@ -83,7 +83,8 @@ export function where(p: {
   end?: number | null;
 }): string {
   if (p.path === null || p.path === undefined) return 'без строки';
-  return `${p.path} ${p.side}${p.start === null || p.start === undefined ? '' : `:${p.start}${p.end !== p.start ? `–${p.end}` : ''}`}`;
+  if (p.start === null || p.start === undefined) return p.path;
+  return `${p.path} ${p.side}:${p.start}${p.end !== p.start ? `–${p.end}` : ''}`;
 }
 
 // Вычитка: страница показывает документы целиком, а не правки

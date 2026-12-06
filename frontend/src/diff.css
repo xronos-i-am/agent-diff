@@ -112,9 +112,9 @@ td[data-mv],
 }
 
 .__ad-cmt-row td {
-  background: var(--cmt);
-  border-left: 3px solid var(--cmt-edge);
-  padding: 6px 10px;
+  background: transparent;
+  border-left: 0;
+  padding: 0 10px;
 }
 /* Текст и его невидимая копия живут в колонках разной ширины: копия пуста, а её высоту задаёт alignRows */
 .__ad-cmt-body {
@@ -127,11 +127,6 @@ td[data-mv],
 }
 .__ad-cmt-row[data-ghost] td {
   visibility: hidden;
-}
-/* Свой комментарий заметен так же, как комментарий агента: сплошной фон и цветной край, только синие */
-.__ad-cmt-row[data-cmt-kind="sent"] td {
-  background: var(--mine);
-  border-left: 3px solid var(--mine-edge);
 }
 .__ad-cmt-row.__ad-mv-link td {
   background: var(--moved);
@@ -147,20 +142,6 @@ td[data-mv],
 }
 .__ad-mv-link a:hover {
   text-decoration: underline;
-}
-
-/* Решённый тред свёрнут до первого сообщения: он приглушён, под ним пометка, клик по треду раскрывает его */
-.__ad-cmt-row[data-resolved] td {
-  cursor: pointer;
-}
-.__ad-cmt-row[data-resolved]:not([data-resolved-message]) .__ad-cmt-body {
-  opacity: 0.6;
-}
-.__ad-cmt-row[data-resolved-message] td {
-  padding-top: 0;
-  padding-bottom: 2px;
-  color: color-mix(in oklab, var(--color-base-content) 60%, transparent);
-  font-size: 14px;
 }
 
 /* Кнопки раскрытия — столбик иконок в столбце номеров строки @@: строка растёт под их число */
@@ -193,6 +174,7 @@ td.__ad-expand button:hover {
   }
 }
 [data-jump] td,
+[data-jump] [data-thread-card] > div,
 [data-flash],
 [data-sent-file][data-flash] > div {
   animation: flash-fade 1.5s ease-out;

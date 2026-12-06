@@ -1029,7 +1029,7 @@ export function App({initialData, categories}: AppProps) {
       const jump = () => {
         const el =
           threadScope(t)?.querySelector(
-            `[data-sent="${t.key}"][data-message-index="${index}"], [data-sent-file="${t.key}"] [data-message-index="${index}"]`,
+            `[data-sent="${t.key}"] [data-message-index="${index}"], [data-sent-file="${t.key}"] [data-message-index="${index}"]`,
           ) ?? null;
         if (!el) return false;
         el.scrollIntoView({block: 'start'});

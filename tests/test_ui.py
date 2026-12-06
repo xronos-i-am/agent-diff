@@ -508,7 +508,9 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual(page.locator("#ask pre").text_content(), "f():\n    return")
             page.fill("#ask [data-ask-input]", "Две строки")
             page.click('#ask [data-a="send"]')
-            page.wait_for_selector(f'{app_sel} [data-cmt-row][data-cmt-kind="sent"]:has-text("Две строки")')
+            page.wait_for_selector(
+                f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-cmt-kind="sent"]:has-text("Две строки")'
+            )
             self.assertEqual(
                 page.locator(f"{app_sel} [data-cmt-row]:not([data-ghost]) [data-fragment-quote]").first.text_content(),
                 "f():\n    return",
@@ -521,7 +523,7 @@ class PageUiTest(unittest.TestCase):
                 (1, 2, 5, 10, "f():\n    return"),
             )
             # Номер сообщения в заголовке блока отделён от текста: иначе они читаются одним словом
-            row = page.locator(f'{app_sel} [data-cmt-row][data-cmt-kind="sent"]:not([data-ghost])').first
+            row = page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-cmt-kind="sent"]').first
             row.locator("[data-msg-num]").wait_for()
             self.assertIn(f"#{msg['id']} · Две строки", row.text_content())
             page.close()
@@ -876,7 +878,7 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual(page.input_value("#ask [data-ask-input]"), "Дополнение\nУдали выделенный фрагмент")
             self.assertEqual(
                 page.locator(
-                    f'{app_sel} [data-cmt-row][data-cmt-kind="sent"]:has-text("Удали выделенный фрагмент")'
+                    f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-cmt-kind="sent"]:has-text("Удали выделенный фрагмент")'
                 ).count(),
                 0,
             )
@@ -917,7 +919,9 @@ class PageUiTest(unittest.TestCase):
 
             page.fill("#ask [data-ask-input]", "Вопрос по строке")
             page.click('#ask [data-a="send"]')
-            page.wait_for_selector(f'{app_sel} [data-cmt-row][data-cmt-kind="sent"]:has-text("Вопрос по строке")')
+            page.wait_for_selector(
+                f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-cmt-kind="sent"]:has-text("Вопрос по строке")'
+            )
             self.assertEqual(
                 page.locator(f"{app_sel} [data-cmt-row]:not([data-ghost]) [data-fragment-quote]").first.inner_text(),
                 "return",
@@ -943,7 +947,7 @@ class PageUiTest(unittest.TestCase):
             page.fill("#ask [data-ask-input]", "Уточнение")
             page.click('#ask [data-a="send"]')
             replied = page.locator(
-                f'{app_sel} [data-cmt-row]:not([data-ghost])[data-cmt-kind="sent"]:has-text("Уточнение")'
+                f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-cmt-kind="sent"]:has-text("Уточнение")'
             )
             replied.wait_for()
             replied.locator('[data-a="edit-message"]').wait_for()
@@ -1011,7 +1015,7 @@ class PageUiTest(unittest.TestCase):
             )
             self.assertAlmostEqual(split_ratio(view_page, app_sel), 0.5, delta=0.01)
             self.assertEqual(
-                view_page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost])[data-cmt-kind="sent"]').count(), 2
+                view_page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-cmt-kind="sent"]').count(), 2
             )
             view_page.close()
             page.close()
@@ -1251,7 +1255,7 @@ class PageUiTest(unittest.TestCase):
             page.wait_for_function("() => document.querySelectorAll('#ask [data-ask-image=\"pending\"]').length === 2")
             self.assertFalse(lightbox.evaluate("d => d.open"))
             page.click('#ask [data-a="send"]')
-            sent = page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost])[data-cmt-kind="sent"]').last
+            sent = page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-cmt-kind="sent"]').last
             sent.wait_for()
             sent.locator("[data-thread-images] img").first.wait_for()
             self.assertEqual(sent.locator("[data-thread-images] img").count(), 2)
@@ -1378,7 +1382,7 @@ class PageUiTest(unittest.TestCase):
             links.first.click()
             page.wait_for_function(
                 "() => [...document.querySelectorAll('[data-message-index]')]"
-                ".some(el => el.hasAttribute('data-jump') && el.getBoundingClientRect().top < 120)"
+                ".some(el => el.hasAttribute('data-flash') && el.getBoundingClientRect().top < 120)"
             )
             # Панель не закрывается на широком экране
             self.assertFalse(page.locator("#panel").is_hidden())
@@ -1394,7 +1398,7 @@ class PageUiTest(unittest.TestCase):
             toolbar_links.last.click()
             page.wait_for_function(
                 "() => [...document.querySelectorAll('[data-message-index]')]"
-                ".some(el => el.hasAttribute('data-jump') && el.getBoundingClientRect().top < 120)"
+                ".some(el => el.hasAttribute('data-flash') && el.getBoundingClientRect().top < 120)"
             )
             page.close()
             self.assertEqual(errors, [])
@@ -2130,6 +2134,129 @@ class PageUiTest(unittest.TestCase):
             page.wait_for_selector("#thinking", state="hidden")
             bar_after = page.evaluate("() => document.getElementById('barhost').offsetHeight")
             self.assertEqual(bar_after, bar_without)
+
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_thread_cards_grouping_and_live_sync_order(self):
+        with self.serve() as url:
+            page = self._context.new_page()
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 100}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            app_sel = '[data-file-card][data-path="src/app.py"]'
+
+            # 1. Сначала под строкой 2 стоит только аннотация #68; затем приходит тред #67 с ответом #69
+            #    и в «Общих» добавляется обновлённое summary #70 поверх более раннего вопроса #65
+            page.evaluate(
+                """() => {
+                const next = structuredClone(window.D);
+                next.version = '10';
+                next.delivered = 100;
+                next.discussions = [
+                    {
+                        id: 68,
+                        author: 'agent',
+                        origin: 'annotation',
+                        anchor: {path: 'src/app.py', side: 'new', start: 2, end: 2},
+                        text: 'Аннотация 68',
+                        status: 'open',
+                        replies: [],
+                    },
+                ];
+                window.rebuild(next);
+            }"""
+            )
+            page.wait_for_selector(f'{app_sel} [data-thread-card]:has-text("Аннотация 68")')
+            page.evaluate(
+                """() => {
+                window.__row68 = document.querySelector('[data-file-card][data-path="src/app.py"] [data-cmt-row][data-sent]:not([data-ghost])');
+            }"""
+            )
+
+            page.evaluate(
+                """() => {
+                const next = structuredClone(window.D);
+                next.version = '11';
+                next.delivered = 100;
+                next.discussions = [
+                    {
+                        id: 70,
+                        author: 'agent',
+                        origin: 'annotation_summary',
+                        anchor: {path: null, side: null, start: null, end: null},
+                        text: 'Обновлённое summary',
+                        status: 'open',
+                        replies: [],
+                    },
+                    {
+                        id: 65,
+                        author: 'human',
+                        origin: 'human_question',
+                        anchor: {path: null, side: null, start: null, end: null},
+                        text: 'Ранний общий вопрос',
+                        state: 'ok',
+                        status: 'open',
+                        replies: [],
+                    },
+                    {
+                        id: 68,
+                        author: 'agent',
+                        origin: 'annotation',
+                        anchor: {path: 'src/app.py', side: 'new', start: 2, end: 2},
+                        text: 'Аннотация 68',
+                        status: 'open',
+                        replies: [],
+                    },
+                    {
+                        id: 67,
+                        author: 'human',
+                        origin: 'human_question',
+                        anchor: {path: 'src/app.py', side: 'new', start: 2, end: 2},
+                        text: 'Замечание 67',
+                        state: 'ok',
+                        status: 'open',
+                        replies: [{id: 69, author: 'agent', text: 'Ответ 69', reply_to: 67}],
+                    },
+                ];
+                window.rebuild(next);
+            }"""
+            )
+            page.wait_for_selector(f'{app_sel} [data-thread-card]:has-text("Ответ 69")')
+
+            state = page.evaluate(
+                """() => {
+                const app = document.querySelector('[data-file-card][data-path="src/app.py"]');
+                const rows = [...app.querySelectorAll('[data-cmt-row][data-sent]:not([data-ghost])')];
+                const cards = rows.map(r => ({
+                    sameAs68: r === window.__row68,
+                    hasCard: !!r.querySelector('[data-thread-card]'),
+                    nums: [...r.querySelectorAll('[data-msg-num]')].map(n => n.textContent),
+                }));
+                const generalCards = [...document.querySelectorAll('#general [data-thread-card]')].map(c =>
+                    [...c.querySelectorAll('[data-msg-num]')].map(n => n.textContent)
+                );
+                return {cards, generalCards};
+            }"""
+            )
+            # Под строкой две отдельные карточки в порядке корней [#67, #68]; внутри #67 лежат #67 и #69,
+            # а DOM-строка нетронутого треда #68 не пересоздалась
+            self.assertEqual(
+                state["cards"],
+                [
+                    {"sameAs68": False, "hasCard": True, "nums": ["#67", "#69"]},
+                    {"sameAs68": True, "hasCard": True, "nums": ["#68"]},
+                ],
+            )
+            # В «Общих» карточки тоже идут по #N корня: #65 выше обновлённого summary #70
+            self.assertEqual(state["generalCards"], [["#65"], ["#70"]])
 
             page.close()
             self.assertEqual(errors, [])

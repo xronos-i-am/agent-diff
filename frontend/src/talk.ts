@@ -817,7 +817,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   // Страница рисует треды с ответами и состоянием, а не внутренние записи
   const threadsOf = (list: InternalDiscussion[]) =>
     list.map(disc => thread(disc.key)).filter((t): t is Thread => t !== null);
-  // Порядок тредов файла — по номеру корня: импортированные карточки без номера идут первыми,
+  // Порядок тредов в одном месте — по номеру корня: импортированные карточки без номера идут первыми,
   // ещё не отправленный тред — последним
   const threadOrder = (a: Thread, b: Thread): number => {
     const rank = (t: Thread) => (t.external !== undefined ? -1 : typeof t.id === 'number' ? 0 : 1);
@@ -826,14 +826,14 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   };
   const fileThreads = (file: number) =>
     threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) === file)).sort(threadOrder);
-  const outOfDiff = () => threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) < 0));
+  const outOfDiff = () => threadsOf(discs.filter(disc => disc.path !== null && fileFor(disc) < 0)).sort(threadOrder);
   // Описание группы — тред под заголовком группы, а не общий тред. Тред без группы — прежнее описание,
   // чья группа исчезла из снимка: он уходит в «Общие»
   const groupList = (index: number) =>
-    threadsOf(discs.filter(disc => disc.origin === 'annotation_group' && disc.group === index));
+    threadsOf(discs.filter(disc => disc.origin === 'annotation_group' && disc.group === index)).sort(threadOrder);
   const groupThreads = () =>
     threadsOf(discs.filter(disc => disc.origin === 'annotation_group' && disc.group !== null)).sort(
-      (a, b) => (a.group ?? 0) - (b.group ?? 0),
+      (a, b) => (a.group ?? 0) - (b.group ?? 0) || threadOrder(a, b),
     );
   const group = (index: number) => groupList(index)[0] ?? null;
   const groupAll = (index: number) => groupList(index);
@@ -844,7 +844,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
           (disc.path === null && disc.origin !== 'annotation_group') ||
           (disc.origin === 'annotation_group' && disc.group === null),
       ),
-    );
+    ).sort(threadOrder);
   const thinking = () =>
     discs.flatMap(disc => {
       const answered = answeredIn(disc);
@@ -937,7 +937,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       if (threads.length) groups.push({kind: 'file', file, threads: lineOrder(threads)});
     }
     const out = outOfDiff();
-    if (out.length) groups.push({kind: 'out', threads: lineOrder(out)});
+    if (out.length) groups.push({kind: 'out', threads: out});
     return groups;
   }
 

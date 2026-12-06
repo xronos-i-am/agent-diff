@@ -352,18 +352,18 @@ export function ThreadItemContent({
   );
 }
 
-function boxSliceClass(slice: ThreadSlice, isResolved: boolean, isSummary: boolean, view: boolean): string {
+function boxSliceClass(slice: ThreadSlice, isResolved: boolean, hasDivider: boolean, view: boolean): string {
   const isSent = slice.kind === 'sent';
   const tone = isSent ? 'bg-[var(--mine)] border-l-[var(--mine-edge)]' : 'bg-[var(--cmt)] border-l-[var(--cmt-edge)]';
-  const spacing = isSummary ? 'px-2.5 my-0' : 'px-2.5 my-1';
+  const divider = hasDivider ? ' border-t border-base-content/10' : '';
   const padAndText =
     slice.resolvedMessage !== undefined
-      ? 'pt-0 pb-0.5 text-sm text-base-content/60'
+      ? 'pt-0 pb-1 text-sm text-base-content/60'
       : isResolved
         ? 'py-1.5 opacity-60'
         : 'py-1.5';
   const cursor = !view && isResolved ? ' cursor-pointer' : '';
-  return `border-l-[3px] ${tone} ${spacing} ${padAndText}${cursor}`;
+  return `border-l-[3px] ${tone}${divider} px-2.5 ${padAndText}${cursor}`;
 }
 
 const EXTERNAL_BADGE_CLS = 'badge badge-sm badge-outline text-base-content/70 border-base-content/25';
@@ -414,7 +414,17 @@ function ExternalHeader({thread}: {thread: Thread}) {
 
 // Карточка импортированного треда: сверху ветка PR/MR, ниже — локальное обсуждение с агентом. Локальный
 // «решено» сворачивает её в строку, а статус в PR/MR показывается бейджем и карточку не убирает
-export function ExternalThreadCard({thread, view, actions}: {thread: Thread; view: boolean; actions: ThreadActions}) {
+export function ExternalThreadCard({
+  thread,
+  view,
+  actions,
+  inDiff = false,
+}: {
+  thread: Thread;
+  view: boolean;
+  actions: ThreadActions;
+  inDiff?: boolean;
+}) {
   const ext = thread.external;
   if (!ext) return null;
   const count = ext.messages.length + thread.items.length;
@@ -422,7 +432,7 @@ export function ExternalThreadCard({thread, view, actions}: {thread: Thread; vie
   if (!view && thread.resolved) {
     return (
       <div
-        data-sent-file={thread.key}
+        data-sent-file={inDiff ? undefined : thread.key}
         data-external-card="1"
         data-external-id={ext.id}
         class="border border-base-content/15 rounded-md my-1"
@@ -455,7 +465,7 @@ export function ExternalThreadCard({thread, view, actions}: {thread: Thread; vie
   const actionable = !view && !thread.resolved;
   return (
     <div
-      data-sent-file={thread.key}
+      data-sent-file={inDiff ? undefined : thread.key}
       data-external-card="1"
       data-external-id={ext.id}
       class="border border-base-content/15 rounded-md my-1"
@@ -480,22 +490,29 @@ export function ExternalThreadCard({thread, view, actions}: {thread: Thread; vie
         )}
       </div>
       {thread.items.length > 0 && (
-        <div class="mx-2.5 border-t border-dashed border-base-content/25 pt-1 text-xs text-base-content/60">
+        <div class="mx-2.5 border-t border-dashed border-base-content/25 py-1 text-xs text-base-content/60">
           Локальное обсуждение с агентом · не уходит в PR/MR
         </div>
       )}
       {slices.map((slice, idx) => {
-        const cls = boxSliceClass(slice, false, false, view);
+        const cls = boxSliceClass(slice, false, idx > 0, view);
         const agentId = sliceAgentId(slice);
         const msgId = sliceMessageId(slice);
         return (
-          <div key={idx} id={msgId !== undefined ? `m${msgId}` : undefined} class={cls} data-msg-id={agentId}>
+          <div
+            key={idx}
+            id={msgId !== undefined ? `m${msgId}` : undefined}
+            class={cls}
+            data-cmt-kind={slice.kind}
+            data-message-index={slice.index ?? undefined}
+            data-msg-id={agentId}
+          >
             <ThreadItemContent thread={thread} slice={slice} view={view} actions={actions} hideActions />
           </div>
         );
       })}
       {actionable && (
-        <div class="mx-2.5 mb-1.5 flex gap-1.5" data-external-footer="1">
+        <div class="mx-2.5 mt-1.5 mb-1.5 flex gap-1.5" data-external-footer="1">
           {thread.canReply && (
             <button
               type="button"
@@ -535,14 +552,29 @@ export function ExternalThreadCard({thread, view, actions}: {thread: Thread; vie
   );
 }
 
-export function ThreadBox({thread, view, actions}: {thread: Thread; view: boolean; actions: ThreadActions}) {
-  if (thread.external) return <ExternalThreadCard thread={thread} view={view} actions={actions} />;
+export function ThreadBox({
+  thread,
+  view,
+  actions,
+  inDiff = false,
+}: {
+  thread: Thread;
+  view: boolean;
+  actions: ThreadActions;
+  inDiff?: boolean;
+}) {
+  if (thread.external) return <ExternalThreadCard thread={thread} view={view} actions={actions} inDiff={inDiff} />;
   const slices = buildThreadSlices(thread);
-  const isSummary = thread.origin === 'annotation_summary';
-  const content = (
-    <div data-sent-file={thread.key}>
+  return (
+    <div
+      data-sent-file={inDiff ? undefined : thread.key}
+      data-thread-card="1"
+      data-resolved={thread.resolved ? '1' : undefined}
+      class="border border-base-content/15 rounded-md overflow-hidden my-1.5"
+    >
       {slices.map((slice, idx) => {
-        const cls = boxSliceClass(slice, thread.resolved, isSummary, view);
+        const hasDivider = idx > 0 && slice.resolvedMessage === undefined;
+        const cls = boxSliceClass(slice, thread.resolved, hasDivider, view);
         const agentId = sliceAgentId(slice);
         const msgId = sliceMessageId(slice);
         if (!view && thread.resolved) {
@@ -554,6 +586,9 @@ export function ThreadBox({thread, view, actions}: {thread: Thread; view: boolea
               class={cls}
               role="button"
               tabIndex={0}
+              data-cmt-kind={slice.kind}
+              data-resolved="1"
+              data-resolved-message={slice.resolvedMessage !== undefined ? '1' : undefined}
               data-msg-id={agentId}
               onClick={() => actions.onReopen(thread.key)}
               onKeyDown={e => {
@@ -572,6 +607,7 @@ export function ThreadBox({thread, view, actions}: {thread: Thread; view: boolea
             key={idx}
             id={msgId !== undefined ? `m${msgId}` : undefined}
             class={cls}
+            data-cmt-kind={slice.kind}
             data-message-index={slice.index ?? undefined}
             data-msg-id={agentId}
           >
@@ -581,5 +617,4 @@ export function ThreadBox({thread, view, actions}: {thread: Thread; view: boolea
       })}
     </div>
   );
-  return isSummary ? <div class="my-1">{content}</div> : content;
 }

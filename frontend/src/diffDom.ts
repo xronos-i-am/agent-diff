@@ -3,15 +3,7 @@ import {ColorSchemeType} from 'diff2html/lib-esm/types.js';
 import {Diff2HtmlUI} from 'diff2html/lib-esm/ui/js/diff2html-ui-base.js';
 import hljsCommon from 'highlight.js/lib/common';
 import {h, render} from 'preact';
-import {
-  buildThreadSlices,
-  sliceAgentId,
-  sliceMessageId,
-  type ThreadActions,
-  ThreadBox,
-  ThreadItemContent,
-  type ThreadSliceKind,
-} from './components/ThreadView.tsx';
+import {type ThreadActions, ThreadBox} from './components/ThreadView.tsx';
 import {isDoc, movedTitle, pairSide} from './format.ts';
 import {expand, expandable, gap, lineTargets, parsePatch} from './hunks.ts';
 import {esc, type HljsLike} from './markup.ts';
@@ -33,21 +25,9 @@ export function lineNum(tr: Element): number | null {
   return Number.isNaN(n) ? null : n;
 }
 
-// Последняя строка комментариев под строкой диффа: новый тред встаёт после аннотации и прежних тредов
-function below(tr: Element): Element {
-  const next = (r: Element) => r.nextElementSibling;
-  while (next(tr)?.hasAttribute('data-cmt-row') && !next(tr)?.hasAttribute('data-mv-link')) {
-    const n = next(tr);
-    if (!n) break;
-    tr = n;
-  }
-  return tr;
-}
-
 interface RowOptions {
-  kind: ThreadSliceKind | 'mv-link';
+  kind: 'thread' | 'mv-link';
   resolved?: boolean;
-  resolvedMessage?: boolean;
 }
 
 // Строка под строкой диффа; невидимая копия на другой стороне держит строки обеих таблиц на одной высоте
@@ -64,7 +44,6 @@ function addRow(
     r.dataset.cmtRow = '1';
     r.dataset.cmtKind = opts.kind;
     if (opts.resolved) r.dataset.resolved = '1';
-    if (opts.resolvedMessage) r.dataset.resolvedMessage = '1';
     if (isMvLink) r.dataset.mvLink = '1';
     if (ghost) r.dataset.ghost = '1';
     const td = document.createElement('td');
@@ -134,47 +113,17 @@ function drawThreadRows(
   other: Element,
   view: boolean,
   actions: ThreadActions,
-): Array<[HTMLTableRowElement, HTMLTableRowElement]> {
-  // Импортированный тред — одна карточка из двух секций, а не строка на сообщение
-  if (t.external) {
-    const [realRow, ghostRow] = addRow(tr, other, {kind: 'agent'});
-    realRow.dataset.sent = String(t.key);
-    realRow.dataset.external = '1';
-    ghostRow.dataset.sent = String(t.key);
-    ghostRow.setAttribute('aria-hidden', 'true');
-    ghostRow.inert = true;
-    const body = realRow.querySelector<HTMLElement>('[data-cmt-body]');
-    if (body) render(h(ThreadBox, {thread: t, view, actions}), body);
-    return [[realRow, ghostRow]];
-  }
-  const slices = buildThreadSlices(t);
-  const created: Array<[HTMLTableRowElement, HTMLTableRowElement]> = [];
-  for (let idx = slices.length - 1; idx >= 0; idx -= 1) {
-    const slice = slices[idx];
-    const [realRow, ghostRow] = addRow(tr, other, {
-      kind: slice.kind,
-      resolved: slice.resolved,
-      resolvedMessage: slice.resolvedMessage !== undefined,
-    });
-    realRow.dataset.sent = String(t.key);
-    // Место сообщения в треде: по нему панель ведёт экран к самому сообщению, а не к началу треда
-    if (slice.index !== null) realRow.dataset.messageIndex = String(slice.index);
-    // Сквозной номер сообщения: якорь #mN и отметка прочтения для сообщений агента
-    const msgId = sliceMessageId(slice);
-    if (msgId !== undefined) realRow.id = `m${msgId}`;
-    const agentId = sliceAgentId(slice);
-    if (agentId !== undefined) realRow.dataset.msgId = String(agentId);
-    ghostRow.dataset.sent = String(t.key);
-    ghostRow.setAttribute('aria-hidden', 'true');
-    ghostRow.inert = true;
-    const realBody = realRow.querySelector<HTMLElement>('[data-cmt-body]');
-    if (realBody) render(h(ThreadItemContent, {thread: t, slice, view, actions}), realBody);
-    if (!view && t.resolved) {
-      realRow.addEventListener('click', () => actions.onReopen(t.key));
-    }
-    created.push([realRow, ghostRow]);
-  }
-  return created;
+): [HTMLTableRowElement, HTMLTableRowElement] {
+  // Каждый тред — одна карточка <ThreadBox> в своей строке диффа, с пустой копией напротив
+  const [realRow, ghostRow] = addRow(tr, other, {kind: 'thread', resolved: t.resolved});
+  realRow.dataset.sent = String(t.key);
+  if (t.external) realRow.dataset.external = '1';
+  ghostRow.dataset.sent = String(t.key);
+  ghostRow.setAttribute('aria-hidden', 'true');
+  ghostRow.inert = true;
+  const body = realRow.querySelector<HTMLElement>('[data-cmt-body]');
+  if (body) render(h(ThreadBox, {thread: t, view, actions, inDiff: true}), body);
+  return [realRow, ghostRow];
 }
 
 function alignRowPairs(pairs: Array<[HTMLTableRowElement, HTMLTableRowElement]>) {
@@ -225,6 +174,9 @@ export function syncThreadsInDiff(
 
   const lost: LostThread[] = [];
   const toAlign: Array<[HTMLTableRowElement, HTMLTableRowElement]> = [];
+  // Курсор [lastL, lastR] на индекс строки диффа держит DOM-порядок тредов синхронным с threadOrder
+  // на обеих половинах таблицы, не пересоздавая нетронутые треды
+  const cursor = new Map<number, [Element, Element]>();
 
   for (const t of lineThreads) {
     const line = t.line as number;
@@ -232,7 +184,6 @@ export function syncThreadsInDiff(
     const sig = threadSignature(t, view);
     const oldMeta = prev.get(t.key);
     const rows = side === 'old' ? L : R;
-    const others = side === 'old' ? R : L;
     const idx = rows.findIndex(tr => lineNum(tr) === line);
 
     if (idx < 0) {
@@ -241,28 +192,28 @@ export function syncThreadsInDiff(
       continue;
     }
 
-    if (oldMeta && oldMeta.sig === sig && oldMeta.side === side && oldMeta.line === line) {
-      next.set(t.key, oldMeta);
-      continue;
-    }
+    const [lastL, lastR] = cursor.get(idx) ?? [L[idx], R[idx]];
+    const afterReal = side === 'old' ? lastL : lastR;
+    const afterGhost = side === 'old' ? lastR : lastL;
 
-    let anchorReal: Element | null = null;
-    let anchorGhost: Element | null = null;
-    if (oldMeta && oldMeta.side === side && oldMeta.line === line) {
-      const existing = [...el.querySelectorAll(`[data-cmt-row][data-sent="${t.key}"]`)];
-      const firstReal = existing.find(r => !r.hasAttribute('data-ghost'));
-      const firstGhost = existing.find(r => r.hasAttribute('data-ghost'));
-      if (firstReal?.previousElementSibling && firstGhost?.previousElementSibling) {
-        anchorReal = firstReal.previousElementSibling;
-        anchorGhost = firstGhost.previousElementSibling;
+    if (oldMeta && oldMeta.sig === sig && oldMeta.side === side && oldMeta.line === line) {
+      const existing = [...el.querySelectorAll<HTMLTableRowElement>(`[data-cmt-row][data-sent="${t.key}"]`)];
+      const realRow = existing.find(r => !r.hasAttribute('data-ghost'));
+      const ghostRow = existing.find(r => r.hasAttribute('data-ghost'));
+      if (realRow && ghostRow) {
+        if (afterReal.nextElementSibling !== realRow) afterReal.after(realRow);
+        if (afterGhost.nextElementSibling !== ghostRow) afterGhost.after(ghostRow);
+        cursor.set(idx, side === 'old' ? [realRow, ghostRow] : [ghostRow, realRow]);
+        next.set(t.key, oldMeta);
+        continue;
       }
     }
+
     if (oldMeta) removeThreadRows(el, t.key);
 
-    const targetReal = anchorReal ?? below(rows[idx]);
-    const targetGhost = anchorGhost ?? below(others[idx]);
-    const created = drawThreadRows(t, targetReal, targetGhost, view, actions);
-    toAlign.push(...created);
+    const pair = drawThreadRows(t, afterReal, afterGhost, view, actions);
+    toAlign.push(pair);
+    cursor.set(idx, side === 'old' ? pair : [pair[1], pair[0]]);
     next.set(t.key, {sig, side, line});
   }
 

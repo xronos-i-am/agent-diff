@@ -1277,3 +1277,76 @@ test('прежнее описание группы стоит рядом с но
     ['описание исчезнувшей группы'],
   );
 });
+
+test('единый порядок threadOrder в general, outOfDiff, groupAll и панели', () => {
+  const talk = createTalk({
+    files: FILES,
+    delivered: 20,
+    discussions: [
+      // Сервер группирует по origin: summary → agent_question → human_question; на странице порядок задаёт #N корня
+      summary(10, 'обновлённое summary'),
+      question(5, 'вопрос агента'),
+      human(3, null, null, null, 'общий вопрос человека'),
+      externalThread({
+        id: 'gh:PRRT_gen',
+        anchor: {path: null, side: null, start: null, end: null},
+        external: {
+          id: 'gh:PRRT_gen',
+          source: 'github',
+          outdated: false,
+          resolved_externally: false,
+          messages: [{id: 'c1', author: 'dev', body: 'в общих'}],
+        },
+      }),
+      // Вне диффа: аннотация #8 на строке 2 пришла раньше человека #4 на строке 10 — порядок задаёт #N корня
+      agent(8, 'gone.py', 2, 'аннотация вне диффа'),
+      human(4, 'gone.py', 10, 10, 'вопрос вне диффа'),
+      externalThread({
+        id: 'gh:PRRT_out',
+        anchor: {path: 'gone.py', side: 'new', start: 20, end: 20},
+        external: {
+          id: 'gh:PRRT_out',
+          source: 'github',
+          outdated: false,
+          resolved_externally: false,
+          messages: [{id: 'c2', author: 'dev', body: 'вне диффа'}],
+        },
+      }),
+      // Группа 0: более новый тред пришёл раньше в списке сервера
+      group(9, 0, 'новое описание'),
+      group(2, 0, 'старое описание', {deleted: true}),
+    ],
+  });
+  const pendingGeneral = talk.send({path: null, text: 'черновик в общих'});
+
+  assert.deepEqual(
+    talk.general().map(t => t.external?.id ?? t.id ?? 'draft'),
+    ['gh:PRRT_gen', 3, 5, 10, 'draft'],
+  );
+  assert.equal(talk.general().at(-1)?.key, pendingGeneral.rootKey);
+  assert.deepEqual(
+    talk.outOfDiff().map(t => t.external?.id ?? t.id),
+    ['gh:PRRT_out', 4, 8],
+  );
+  assert.deepEqual(
+    talk.groupAll(0).map(t => t.id),
+    [2, 9],
+  );
+
+  const sections = talk.listing([0]);
+  const gen = sections.find(s => s.kind === 'general');
+  const grp = sections.find(s => s.kind === 'group');
+  const out = sections.find(s => s.kind === 'out');
+  assert.deepEqual(
+    gen?.threads.map(t => t.external?.id ?? t.id ?? 'draft'),
+    ['gh:PRRT_gen', 3, 5, 10, 'draft'],
+  );
+  assert.deepEqual(
+    grp?.threads.map(t => t.id),
+    [2, 9],
+  );
+  assert.deepEqual(
+    out?.threads.map(t => t.external?.id ?? t.id),
+    ['gh:PRRT_out', 4, 8],
+  );
+});

@@ -12,3 +12,7 @@ apm_modules = '''
 [ -d {{ primary_worktree_path }}/apm_modules ] || { echo "в {{ primary_worktree_path }} нет apm_modules — запусти там make setup" >&2; exit 1; }
 ln -sfn {{ primary_worktree_path }}/apm_modules {{ worktree_path }}/apm_modules
 '''
+local = '''
+[ -x "{{ worktree_path }}/.config/wt-pre-start.sh" ] || exit 0
+"{{ worktree_path }}/.config/wt-pre-start.sh" "{{ primary_worktree_path }}" "{{ worktree_path }}"
+'''

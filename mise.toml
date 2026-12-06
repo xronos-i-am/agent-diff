@@ -4,6 +4,7 @@
 # pnpm — сборка фронтенда страницы,
 # ruff — линтер и форматтер Python, biome — TS, JS и CSS страницы в make lint и pre-commit
 [tools]
+shellcheck = "0.12"
 apm = "0.39"
 node = "24"
 pnpm = "12"

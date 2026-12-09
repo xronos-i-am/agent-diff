@@ -19,4 +19,5 @@ declare module 'node:test' {
     mock: {timers: MockTimers};
   }
   export function test(name: string, fn: (t: TestContext) => void | Promise<void>): void;
+  export function afterEach(fn: () => void | Promise<void>): void;
 }

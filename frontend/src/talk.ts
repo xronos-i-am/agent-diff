@@ -739,7 +739,15 @@ export function createTalk(initial?: TalkInitial): TalkApi {
           const id = item.id ?? 0;
           if (id > 0 && !knownAgentIds.has(id)) {
             knownAgentIds.add(id);
-            noteUnread(id);
+            // Первая пачка аннотации закрывает просьбу о разборе заново: её записи читаются с нуля, а тосты и счётчик
+            // человека не отвлекают. Ответ в треде — не запись аннотации, он уведомляет как обычное сообщение.
+            // Следующая пачка идёт обычным путём — признак снимается ниже в этом же place
+            const firstAnnotation =
+              reaskToastId !== null &&
+              id > reaskToastId &&
+              item.reply_to === undefined &&
+              ANNOTATION_ORIGINS.has(disc.origin);
+            if (!firstAnnotation) noteUnread(id);
           }
           const existing = disc.entries.find(old => old.author === 'agent' && old.id === id) as AgentEntry | undefined;
           if (existing) {

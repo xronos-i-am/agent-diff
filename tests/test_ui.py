@@ -1558,6 +1558,163 @@ class PageUiTest(unittest.TestCase):
             page.close()
             self.assertEqual(errors, [])
 
+    @staticmethod
+    def reanalysis_ops():
+        """Аннотация, которую агент пишет с нуля после «Заново»."""
+        return [
+            {"op": "summary", "text": "Новое резюме\n\n```python\nok = True\n```"},
+            {
+                "op": "groups",
+                "groups": [
+                    {
+                        "title": "Основное",
+                        "description": "Новая группа с `markdown`",
+                        "files": [
+                            {"path": "src/app.py", "role": "read"},
+                            {"path": "docs/guide.md", "role": "read"},
+                            {"path": "src/extra.py", "role": "same"},
+                        ],
+                    }
+                ],
+            },
+            {"op": "comment", "path": "src/app.py", "side": "new", "line": 2, "text": "Новый комментарий"},
+        ]
+
+    def test_reanalysis_batch_gives_no_unread_toasts(self):
+        """[RULE-2.1] Первая пачка аннотации после «Заново» оставляет один тост о готовности и не даёт тостов о записях."""
+        with self.serve() as url:
+            page = self._context.new_page()
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 4}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            page.evaluate(
+                "() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.body.append(pad); }"
+            )
+            page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+
+            # Given: просьба о повторном разборе отправлена с этой страницы разбора и принята сервером
+            with page.expect_response(
+                lambda r: (
+                    r.request.method == "POST"
+                    and r.url.rstrip("/").endswith("/message")
+                    and "reanalyze" in (r.request.post_data or "")
+                )
+            ) as accepted:
+                page.click('#barhost [data-a="reanalyze"]')
+                page.click('[data-a="reanalyze-confirm"] button.btn-error')
+            self.assertIsInstance(accepted.value.json().get("id"), int)
+            page.wait_for_selector("#thinking:not([hidden])")
+            page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+
+            # When: приходит первая пачка аннотации
+            client_mod.post_server(self.review, "annotate", {"ops": self.reanalysis_ops()})
+
+            # Then: человек видит один тост «Разбор обновлён» и не видит тостов о записях пачки
+            page.wait_for_function("() => document.querySelector('#toast')?.textContent?.includes('Разбор обновлён')")
+            page.wait_for_timeout(300)
+            self.assertEqual(page.locator("#toast [data-toast-unread]").count(), 0)
+            self.assertEqual(page.locator("#count-btn [data-unread]").get_attribute("data-unread"), "0")
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_reanalysis_batch_toast_waits_for_hidden_tab(self):
+        """[RULE-2.2] На скрытой вкладке тост ждёт возвращения, а записей пачки в тостах нет."""
+        with self.serve() as url:
+            page = self._context.new_page()
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 4}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            page.evaluate(
+                "() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.body.append(pad); }"
+            )
+            page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+
+            # Given: просьба принята сервером, вкладка страницы разбора скрыта
+            with page.expect_response(
+                lambda r: (
+                    r.request.method == "POST"
+                    and r.url.rstrip("/").endswith("/message")
+                    and "reanalyze" in (r.request.post_data or "")
+                )
+            ) as accepted:
+                page.click('#barhost [data-a="reanalyze"]')
+                page.click('[data-a="reanalyze-confirm"] button.btn-error')
+            self.assertIsInstance(accepted.value.json().get("id"), int)
+            page.wait_for_selector("#thinking:not([hidden])")
+            page.evaluate(
+                "() => { Object.defineProperty(document, 'visibilityState', {configurable: true,"
+                " get: () => 'hidden'}); document.dispatchEvent(new Event('visibilitychange')); }"
+            )
+
+            # When: приходит первая пачка аннотации
+            client_mod.post_server(self.review, "annotate", {"ops": self.reanalysis_ops()})
+            page.wait_for_function("() => document.querySelector('#root')?.textContent?.includes('Новое резюме')")
+            self.assertEqual(page.locator("#toast [data-toast-unread]").count(), 0)
+
+            # Then: при возвращении вкладки человек видит один тост «Разбор обновлён» и не видит тостов о записях
+            page.evaluate(
+                "() => { Object.defineProperty(document, 'visibilityState', {configurable: true,"
+                " get: () => 'visible'}); document.dispatchEvent(new Event('visibilitychange')); }"
+            )
+            page.wait_for_function("() => document.querySelector('#toast')?.textContent?.includes('Разбор обновлён')")
+            page.wait_for_timeout(300)
+            self.assertEqual(page.locator("#toast [data-toast-unread]").count(), 0)
+            self.assertEqual(page.locator("#count-btn [data-unread]").get_attribute("data-unread"), "0")
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_reanalysis_without_batch_has_no_done_toast(self):
+        """[MUT-WHEN-2.1] Без первой пачки аннотации тоста «Разбор обновлён» нет."""
+        with self.serve() as url:
+            page = self._context.new_page()
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 4}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+
+            # Given: просьба о повторном разборе принята сервером, вкладка видна
+            with page.expect_response(
+                lambda r: (
+                    r.request.method == "POST"
+                    and r.url.rstrip("/").endswith("/message")
+                    and "reanalyze" in (r.request.post_data or "")
+                )
+            ) as accepted:
+                page.click('#barhost [data-a="reanalyze"]')
+                page.click('[data-a="reanalyze-confirm"] button.btn-error')
+            self.assertIsInstance(accepted.value.json().get("id"), int)
+            page.wait_for_selector("#thinking:not([hidden])")
+
+            # When: первая пачка аннотации не приходит
+            page.wait_for_timeout(500)
+
+            # Then: тоста «Разбор обновлён» нет
+            toast = page.locator("#toast").text_content() or ""
+            self.assertNotIn("Разбор обновлён", toast)
+            self.assertEqual(page.locator("#toast [data-toast-unread]").count(), 0)
+            page.close()
+            self.assertEqual(errors, [])
+
     def test_doc_list_items_stand_opposite_their_source_lines(self):
         # Пункт списка — свой блок вычитки: каждый стоит напротив своей строки, а не напротив первого пункта (issue #127)
         doc = [

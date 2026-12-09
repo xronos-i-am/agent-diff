@@ -1,9 +1,42 @@
 // Логика Переписки страницы: состояния сообщений, сквозная нумерация #N, непрочитанное по id агента,
 // выход из диффа, переименование и гонка отправки со свежим снимком.
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
-import {createTalk, fragmentOf, pathOf, selectionOf} from '../frontend/src/talk.ts';
+import {afterEach, test} from 'node:test';
+import {createTalk, fragmentOf, pathOf, selectionOf, type TalkApi} from '../frontend/src/talk.ts';
 import type {ServerDiscussion} from '../frontend/src/types.ts';
+
+// Инварианты фичи «Не показывать тосты при повторном разборе»: хук после каждого теста читает
+// зарегистрированные модели и проверяет общее состояние непрочитанного, а не локальные переменные теста.
+interface Watched {
+  talk: TalkApi;
+  // Номера, которые обязаны остаться непрочитанными до просмотра
+  unread: number[];
+}
+
+const watched: Watched[] = [];
+
+const watchTalk = (talk: TalkApi): Watched => {
+  const entry: Watched = {talk, unread: []};
+  watched.push(entry);
+  return entry;
+};
+
+afterEach(() => {
+  // Реестр забирается целиком до проверок: упавшая проверка не оставляет записи следующему тесту
+  const entries = watched.splice(0, watched.length);
+  for (const entry of entries) {
+    const unread = entry.talk.unread();
+    const ids = unread.map(m => m.id);
+    // [INV-2] в непрочитанном нет скрытых записей: каждая живёт в существующем треде
+    for (const m of unread) assert.ok(entry.talk.thread(m.thread), `[INV-2] нет треда ${m.thread} для #${m.id}`);
+    // [INV-3] одна запись — не больше одного тоста
+    assert.equal(new Set(ids).size, ids.length, '[INV-3] сообщение объявлено непрочитанным дважды');
+    // [INV-3] записи вне первой пачки остаются непрочитанными до просмотра
+    for (const id of entry.unread) assert.ok(ids.includes(id), `[INV-3] #${id} обязан остаться непрочитанным`);
+    // [INV-1] тост «Разбор обновлён» отдаётся не больше одного раза на просьбу
+    assert.equal(entry.talk.takeReaskDone(), false, '[INV-1] тост «Разбор обновлён» показан повторно');
+  }
+});
 
 const FILES = [
   {old: 'old.py', new: 'a.py'},
@@ -1349,4 +1382,157 @@ test('единый порядок threadOrder в general, outOfDiff, groupAll и
     out?.threads.map(t => t.external?.id ?? t.id),
     ['gh:PRRT_out', 4, 8],
   );
+});
+
+test('[RULE-1.1] первая пачка аннотации после «Заново» приходит прочитанной', () => {
+  const talk = createTalk({files: FILES, analyzed: 'a1', delivered: 0, discussions: []});
+  watchTalk(talk);
+  // Given: просьба о повторном разборе отправлена с этой страницы разбора и принята
+  talk.reanalyzeStart('a1');
+  talk.reanalyzeSent({id: 4, delivered: true});
+
+  // When: на страницу приходит первая пачка аннотации
+  talk.place({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 4,
+    discussions: [
+      summary(5, 'свежее summary'),
+      group(6, 0, 'свежее описание'),
+      agent(7, 'a.py', 2, 'свежий комментарий'),
+    ],
+  });
+
+  // Then: записи пачки прочитаны — тостов нет, счётчик не растёт, в панели не отмечены
+  assert.equal(talk.takeReaskDone(), true);
+  assert.deepEqual(talk.unread(), []);
+});
+
+test('[RULE-3.1] записи следующей пачки аннотации непрочитаны, первая остаётся прочитанной', () => {
+  const talk = createTalk({files: FILES, analyzed: 'a1', discussions: []});
+  const entry = watchTalk(talk);
+  talk.reanalyzeStart('a1');
+  talk.reanalyzeSent({id: 4, delivered: true});
+
+  // Given: первая пачка аннотации пришла
+  talk.place({files: FILES, analyzed: 'a1', delivered: 4, discussions: [summary(5, 'первое summary')]});
+  assert.equal(talk.takeReaskDone(), true);
+
+  // When: приходит следующая пачка записей аннотации
+  talk.place({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 4,
+    discussions: [summary(5, 'первое summary'), agent(6, 'a.py', 2, 'дополнение')],
+  });
+
+  // Then: первая пачка осталась прочитанной, а записи следующей дали тосты и непрочитанность
+  entry.unread = [6];
+  assert.deepEqual(
+    talk.unread().map(m => m.id),
+    [6],
+  );
+});
+
+test('[RULE-6.1] вопрос и ответ агента в первой пачке дают тосты, записи аннотации прочитаны', () => {
+  const talk = createTalk({files: FILES, analyzed: 'a1', discussions: []});
+  const entry = watchTalk(talk);
+  talk.reanalyzeStart('a1');
+  talk.reanalyzeSent({id: 4, delivered: true});
+
+  // When: вместе с первой пачкой аннотации приходят вопрос агента и ответ в треде группы
+  talk.place({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 4,
+    discussions: [
+      summary(5, 'свежее summary'),
+      question(6, 'это намеренно?'),
+      group(7, 0, 'свежее описание', {
+        replies: [{id: 8, author: 'agent', text: 'ответ в треде', reply_to: 1}],
+      }),
+    ],
+  });
+
+  // Then: записи первой пачки прочитаны, а на вопрос и ответ есть тосты и непрочитанность
+  entry.unread = [6, 8];
+  assert.equal(talk.takeReaskDone(), true);
+  assert.deepEqual(
+    talk.unread().map(m => m.id),
+    [6, 8],
+  );
+});
+
+test('[MUT-WHEN-1.1] без первой пачки новых записей аннотации не появляется', () => {
+  const talk = createTalk({files: FILES, analyzed: 'a1', discussions: [summary(1, 'прежнее summary')]});
+  watchTalk(talk);
+  talk.reanalyzeStart('a1');
+  talk.reanalyzeSent({id: 4, delivered: true});
+
+  // When: первая пачка аннотации не приходит — приходит только очистка журнала
+  talk.place({files: FILES, analyzed: 'a1', delivered: 4, discussions: []});
+
+  // Then: новых записей нет, непрочитанное и счётчик не изменились
+  assert.deepEqual(talk.unread(), []);
+  assert.equal(talk.takeReaskDone(), false);
+});
+
+test('[MUT-WHEN-3.1] без следующей пачки новых тостов и непрочитанных записей нет', () => {
+  const talk = createTalk({files: FILES, analyzed: 'a1', discussions: []});
+  watchTalk(talk);
+  talk.reanalyzeStart('a1');
+  talk.reanalyzeSent({id: 4, delivered: true});
+  talk.place({files: FILES, analyzed: 'a1', delivered: 4, discussions: [summary(5, 'первое summary')]});
+  const before = talk.unread().map(m => m.id);
+
+  // When: следующая пачка не приходит — приходят те же данные
+  talk.place({files: FILES, analyzed: 'a1', delivered: 4, discussions: [summary(5, 'первое summary')]});
+
+  // Then: новых тостов и непрочитанных записей нет
+  assert.deepEqual(
+    talk.unread().map(m => m.id),
+    before,
+  );
+  talk.takeReaskDone();
+});
+
+test('[MUT-WHEN-4.1] без пачки аннотации тостов после перезагрузки нет', () => {
+  const talk = createTalk({files: FILES, analyzed: 'a1', discussions: [summary(1, 'старое summary')]});
+  watchTalk(talk);
+
+  // Given: страница открыта после перезагрузки посреди разбора и просьбу не помнит
+  // When: пачка аннотации не приходит — приходят те же данные
+  talk.place({files: FILES, analyzed: 'a1', discussions: [summary(1, 'старое summary')]});
+
+  // Then: новых тостов и непрочитанных записей нет
+  assert.deepEqual(talk.unread(), []);
+});
+
+test('[MUT-WHEN-5.1] без дополнения аннотации тостов в живом разборе нет', () => {
+  const talk = createTalk({files: FILES, analyzed: 'a1', discussions: [summary(1, 'summary')]});
+  watchTalk(talk);
+
+  // Given: идёт живой разбор, в рабочем дереве появились правки
+  // When: аннотация не дополняется записями для новых строк
+  talk.place({files: FILES, analyzed: 'a1', discussions: [summary(1, 'summary')]});
+
+  // Then: новых тостов и непрочитанных записей нет
+  assert.deepEqual(talk.unread(), []);
+});
+
+test('[MUT-WHEN-6.1] без вопроса агента в первой пачке тоста на него нет', () => {
+  const talk = createTalk({files: FILES, analyzed: 'a1', discussions: []});
+  watchTalk(talk);
+  talk.reanalyzeStart('a1');
+  talk.reanalyzeSent({id: 4, delivered: true});
+
+  // When: вместе с первой пачкой аннотации вопрос агента не приходит
+  talk.place({files: FILES, analyzed: 'a1', delivered: 4, discussions: [summary(5, 'свежее summary')]});
+
+  // Then: тоста на вопрос агента нет
+  assert.equal(
+    talk.unread().some(m => m.id === 6),
+    false,
+  );
+  talk.takeReaskDone();
 });

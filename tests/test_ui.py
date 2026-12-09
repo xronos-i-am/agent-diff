@@ -105,6 +105,8 @@ def split_ratio(page, card_sel):
 
 # 1×1 PNG: настоящая сигнатура, её проверяет сервер
 PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII="
+# Свёрнутые решённые треды в строке диффа: сюда смотрят проверки компактной строки
+RESOLVED_ROWS = '#app [data-cmt-row]:not([data-ghost])[data-resolved="1"]'
 
 
 class PageUiTest(unittest.TestCase):
@@ -1139,7 +1141,7 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual(errors, [])
 
     def test_paste_screenshot_preview_lightbox_edit_export_and_feedback(self):
-        # Решённый тред с картинкой в корне: его свёрнутая ветка проверяет клик по превью ниже
+        # Решённый тред с картинкой в корне: в свёрнутом виде превью скрыто, а раскрытие проверяется в конце
         resolved = self.journal.add_human_message(
             {
                 "path": "src/app.py",
@@ -1164,18 +1166,13 @@ class PageUiTest(unittest.TestCase):
             page.wait_for_selector("#root [data-file-card][data-drawn]")
             app_sel = '[data-file-card][data-path="src/app.py"]'
 
-            # В свёрнутом решённом треде клик по превью открывает картинку, а тред остаётся решённым
-            collapsed = page.locator(
-                '#app [data-cmt-row]:not([data-ghost])[data-resolved="1"]:has([data-thread-images] img)'
-            ).first
+            # В свёрнутом решённом треде нет ни цитаты фрагмента, ни миниатюр: карточка должна быть компактной
+            collapsed = page.locator(RESOLVED_ROWS).first
             collapsed.wait_for()
-            resolved_mark = '#app [data-cmt-row]:not([data-ghost])[data-resolved="1"]:has-text("✓ решено")'
+            resolved_mark = f'{RESOLVED_ROWS}:has-text("✓ решено")'
             self.assertEqual(page.locator(resolved_mark).count(), 1)
-            collapsed.locator("[data-thread-images] img").first.click()
-            page.wait_for_function("() => document.querySelector('dialog[data-image-lightbox]').open")
-            self.assertEqual(page.locator(resolved_mark).count(), 1)
-            page.keyboard.press("Escape")
-            page.wait_for_function("() => !document.querySelector('dialog[data-image-lightbox]').open")
+            self.assertEqual(collapsed.locator("[data-thread-images]").count(), 0)
+            self.assertEqual(collapsed.locator("[data-fragment-quote]").count(), 0)
 
             # Ответ в треде комментария агента: вставка двух картинок одной вставкой
             page.locator(f'{app_sel} [data-cmt-row]:not([data-ghost]) [data-a="reply"]').first.click()
@@ -1333,6 +1330,84 @@ class PageUiTest(unittest.TestCase):
             feedback.locator("[data-thread-images] img").wait_for()
             note = max(catalog.Journal(self.review).snapshot_messages().values(), key=lambda m: m["id"])
             self.assertEqual((note["kind"], len(note["images"])), ("feedback", 1))
+
+            # Свёрнутый тред раскрывается кликом: картинка снова видна и открывается в лайтбоксе
+            collapsed.click()
+            page.wait_for_function(
+                "() => document.querySelectorAll('#app [data-cmt-row]:not([data-ghost])[data-resolved=\"1\"]')"
+                ".length === 0"
+            )
+            reopened = page.locator("#app [data-thread-card]").filter(has=page.locator('[data-msg-num="4"]'))
+            reopened.locator("[data-thread-images] img").first.click()
+            page.wait_for_function("() => document.querySelector('dialog[data-image-lightbox]').open")
+            page.keyboard.press("Escape")
+            page.wait_for_function("() => !document.querySelector('dialog[data-image-lightbox]').open")
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_collapsed_resolved_thread_keeps_only_one_line(self):
+        # Решённые треды с длинным текстом человека и с вопросом агента, который начинается с таблицы:
+        # в свёрнутом виде оба занимают одну строку, полный текст — в подсказке, цитата ждёт раскрытия
+        human_text = "Первая строка вопроса тянется очень долго и не помещается в одну строку целиком\n\nВторая строка"
+        human = self.journal.add_human_message(
+            {
+                "path": "src/app.py",
+                "side": "new",
+                "start": 1,
+                "end": 2,
+                "fragment": "def f():\n    return 200",
+                "text": human_text,
+            }
+        )
+        catalog.set_status(self.review, human["id"], "resolved")
+        table_text = "| Поле | Значение |\n| --- | --- |\n| a | b |\n| c | d |"
+        question = self.journal.add_question(table_text, {"path": "src/app.py", "side": "new", "start": 2, "end": 2})
+        catalog.set_status(self.review, question["id"], "resolved")
+        with self.serve() as url:
+            page = self._context.new_page()
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+            human_row = page.locator(RESOLVED_ROWS).filter(has_text="Первая строка вопроса")
+            question_row = page.locator(RESOLVED_ROWS).filter(has_text="Поле")
+            human_row.wait_for()
+            self.assertEqual(human_row.count(), 1)
+            self.assertEqual(question_row.count(), 1)
+            self.assertEqual(human_row.locator("[data-fragment-quote]").count(), 0)
+            self.assertEqual(question_row.get_by_text("вопрос", exact=True).count(), 1)
+
+            def line_metrics(row):
+                return row.locator("[data-collapsed-line]").first.evaluate(
+                    """el => {
+                        const cs = getComputedStyle(el);
+                        const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5;
+                        return {
+                            height: el.getBoundingClientRect().height,
+                            lineHeight: lh,
+                            clamp: cs.webkitLineClamp,
+                            clipped: el.scrollHeight > el.clientHeight + 1,
+                        };
+                    }"""
+                )
+
+            # Оба сообщения — в одну строку, даже когда markdown начинается с таблицы, а остальное скрыто
+            for row, text, label in ((human_row, human_text, "текст"), (question_row, table_text, "таблица")):
+                self.assertEqual(row.locator("[data-collapsed-line]").first.get_attribute("title"), text)
+                metrics = line_metrics(row)
+                self.assertEqual(metrics["clamp"], "1")
+                self.assertTrue(metrics["clipped"], f"{label} не обрезан")
+                self.assertLessEqual(metrics["height"], metrics["lineHeight"] + 1.5)
+
+            # Клик раскрывает тред: цитата фрагмента и вторая строка сообщения возвращаются
+            human_row.click()
+            page.wait_for_function(
+                "() => document.querySelectorAll('#app [data-cmt-row]:not([data-ghost])[data-resolved=\"1\"]')"
+                ".length === 1"
+            )
+            card = page.locator("#app [data-thread-card]").filter(has_text="Первая строка вопроса")
+            card.locator("[data-fragment-quote]").wait_for()
+            self.assertIn("Вторая строка", card.inner_text())
             page.close()
             self.assertEqual(errors, [])
 

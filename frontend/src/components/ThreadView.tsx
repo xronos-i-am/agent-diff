@@ -19,6 +19,8 @@ export interface EntryStatusProps {
 const STATUS_MARK_CLS = 'inline-block w-4 text-center font-bold';
 const ICON_COL_CLS = 'inline-block w-6 text-center';
 const THREAD_BTN_CLS = 'btn btn-xs h-7 text-[15px]';
+const QUESTION_BADGE_CLS = 'badge badge-sm badge-outline text-base-content/70 border-base-content/20';
+const DELETED_BADGE_CLS = 'badge badge-sm badge-outline text-base-content/60 border-base-content/20';
 // Сколько строк выделения видно в треде: длинный фрагмент не должен закрывать страницу
 const FRAGMENT_THREAD_LINES = 12;
 
@@ -194,6 +196,35 @@ export function buildThreadSlices(t: Thread): ThreadSlice[] {
   }));
 }
 
+// Свёрнутый решённый тред: корневое сообщение в одну строку. Цитата фрагмента и миниатюры видны только
+// в раскрытом виде, а полный текст остаётся в подсказке
+function CollapsedMessageLine({thread, item}: {thread: Thread; item: Exclude<ThreadItem, {type: 'wait'}>}) {
+  const text = item.text ?? '';
+  const hasText = text.trim() !== '';
+  return (
+    <div class="flex items-center gap-1.5 min-w-0">
+      <span class={`flex-none ${ICON_COL_CLS}`}>
+        {item.type === 'sent' ? <StatusIcon state={item.state} err={item.err} view={false} /> : '🤖'}
+      </span>
+      {item.type === 'agent' && thread.origin === 'agent_question' && <span class={QUESTION_BADGE_CLS}>вопрос</span>}
+      {item.type === 'agent' && item.deleted && <span class={DELETED_BADGE_CLS}>удалено</span>}
+      {item.type === 'agent' && item.id > 0 && <MessageNumLink id={item.id} />}
+      {item.type === 'sent' && item.id !== undefined && <MessageNumLink id={item.id} />}
+      {hasText && <span class="flex-none text-base-content/60">·</span>}
+      {hasText &&
+        (item.type === 'agent' ? (
+          <div class="min-w-0 flex-1 line-clamp-1 max-h-[1lh] break-words" data-collapsed-line="1" title={text}>
+            <Markdown text={text} />
+          </div>
+        ) : (
+          <span class="min-w-0 flex-1 line-clamp-1 max-h-[1lh] break-words" data-collapsed-line="1" title={text}>
+            {text}
+          </span>
+        ))}
+    </div>
+  );
+}
+
 export function ThreadItemContent({
   thread,
   slice,
@@ -213,6 +244,11 @@ export function ThreadItemContent({
   }
   const item = slice.item;
   if (!item) return null;
+  // Свёрнутый решённый тред: корневое сообщение занимает одну строку, а цитата фрагмента и миниатюры
+  // возвращаются, когда тред снова раскрывают
+  if (!view && thread.resolved && slice.isFirst && item.type !== 'wait') {
+    return <CollapsedMessageLine thread={thread} item={item} />;
+  }
 
   const isQuestion = slice.isFirst && thread.origin === 'agent_question';
   const actionable = !hideActions && !view && slice.isLast && !thread.resolved;
@@ -255,17 +291,13 @@ export function ThreadItemContent({
             {isQuestion && (
               <>
                 {' '}
-                <span class="badge badge-sm badge-outline text-base-content/70 border-base-content/20 align-middle">
-                  вопрос
-                </span>
+                <span class={`${QUESTION_BADGE_CLS} align-middle`}>вопрос</span>
               </>
             )}
             {item.deleted && (
               <>
                 {' '}
-                <span class="badge badge-sm badge-outline text-base-content/60 border-base-content/20 align-middle">
-                  удалено
-                </span>
+                <span class={`${DELETED_BADGE_CLS} align-middle`}>удалено</span>
               </>
             )}
             <Markdown text={item.text} />

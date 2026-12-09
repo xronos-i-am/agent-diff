@@ -8,9 +8,9 @@ type: hybrid
 devDependencies:
   apm:
     - git: xronos-i-am/skill-kit
-      ref: v0.3.38
+      ref: v0.3.42
     - git: xronos-i-am/skill-kit
-      ref: v0.3.38
+      ref: v0.3.42
       path: dev-skills
       # с APM 0.37 пакет из подкаталога не ставится внутрь пакета того же репозитория
       alias: dev-skills

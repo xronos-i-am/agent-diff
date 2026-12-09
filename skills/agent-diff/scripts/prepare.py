@@ -31,11 +31,9 @@ def marks(f, pairs):
 
 
 def rules_mode(live):
-    """Вид правил подачи по параметрам живого режима: вычитка, ревью ветки или разбор правок."""
+    """Вид правил подачи по параметрам живого режима: вычитка или разбор правок."""
     if live and live.get("doc") is not None:
         return "reading"
-    if live and live.get("review"):
-        return "review"
     return "changes"
 
 

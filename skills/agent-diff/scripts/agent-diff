@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Механическая карта MR и страница разбора для человека.
 
-  agent-diff prepare [ЦЕЛЬ ...] [--doc | --review] [--dir DIR]
+  agent-diff prepare [ЦЕЛЬ ...] [--doc] [--dir DIR]
                                 цель — ссылка на issue (…/issues/19), MR, PR или коммит, номер, ветка, тег или хеш,
                                 либо диапазон A...B / A..B; без цели — рабочее дерево (на основной ветке —
                                 последний коммит HEAD). --dir — каталог разметки, без него временный.
                                 --doc — вычитка файлов целиком: цель — пути, каталоги и маски, без них —
-                                *.md из корня, docs/ и skills/. --review — ревью текущей ветки для
-                                agent-review-diff; цель не принимает и с --doc несовместим.
+                                *.md из корня, docs/ и skills/.
   agent-diff annotate DIR       записать операции аннотации (summary, groups, comment, delete) из stdin
                                 (JSONL или JSON-массив): валидирует пачку атомарно (при ошибке ничего не пишет,
                                 выводит нарушения в stderr и завершается с кодом 1) и печатает выданные #N
@@ -130,11 +129,6 @@ def main():
         action="store_true",
         help="вычитка файлов целиком: цель — пути, каталоги и маски, без них — *.md из корня, docs/ и skills/",
     )
-    prepare.add_argument(
-        "--review",
-        action="store_true",
-        help="ревью текущей ветки: отдельный каталог и правила подачи для agent-review-diff",
-    )
     prepare.add_argument("--dir", metavar="DIR", help="каталог разметки; без него — временный по цели")
 
     annotate_cmd = commands.add_parser("annotate", help="записать операции аннотации из stdin")
@@ -184,10 +178,6 @@ def main():
     args = p.parse_args()
 
     if args.command == "prepare":
-        if args.review and args.doc:
-            prepare.error("--review и --doc нельзя вместе")
-        if args.review and args.target:
-            prepare.error("--review проверяет только текущую ветку, без цели")
         if not args.doc and len(args.target) > 1:
             prepare.error(
                 f"лишние аргументы: {' '.join(args.target[1:])}; цель одна — а несколько путей только с --doc"
@@ -304,11 +294,7 @@ def default_prepare_dir(root, args):
     else:
         branch = out(root, "branch", "--show-current")
         slug = f"worktree-{branch}" if branch else "worktree"
-    parts = [
-        p
-        for p in (sanitize_part(os.path.basename(root), 40), "review" if args.review else "", sanitize_part(slug, 60))
-        if p
-    ]
+    parts = [sanitize_part(os.path.basename(root), 40), sanitize_part(slug, 60)]
     prefix = "-".join(parts) + "-" if parts else ""
     base = os.path.join(tempfile.gettempdir(), "agent-diff")
     os.makedirs(base, exist_ok=True)
@@ -326,15 +312,11 @@ def analysis(args):
     if args.doc:
         # Пути от корня: от них же сервер страницы заново выбирает файлы, а своего текущего каталога у него нет
         args.target = doc_specs(root, args.target)
-    target = resolve_doc(root, args.target) if args.doc else resolve(root, args.target, review_mode=args.review)
+    target = resolve_doc(root, args.target) if args.doc else resolve(root, args.target)
     result = Analysis(root, target, RENAMES, MIN_LINES)
     if not result.items:
-        if args.review and target.on_default:
-            message = "На основной ветке (или без ветки от основной) изменений для ревью нет"
-        else:
-            message = f"{target.title}: изменений нет"
         # Разбирать нечего, как и при ошибке: агент заканчивает по коду выхода, не читая вывод
-        emit({"span": target.span, "display": message})
+        emit({"span": target.span, "display": f"{target.title}: изменений нет"})
         sys.exit(NOTHING)
 
     path = args.dir
@@ -375,7 +357,6 @@ def analysis(args):
                 **({"doc": args.target} if args.doc else {}),
                 # Исходная цель: сервер пересчитывает её базу теми же аргументами, а голову берёт из снимка
                 **({"target": args.target} if args.target and not args.doc else {}),
-                **({"review": True} if args.review else {}),
             }
             if is_live
             else None

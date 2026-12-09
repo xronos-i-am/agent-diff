@@ -6,7 +6,7 @@ import os
 import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-SKILLS = ("agent-diff", "agent-read-doc", "agent-review-diff", "setup-agent-diff")
+SKILLS = ("agent-diff", "agent-read-doc", "setup-agent-diff")
 LEGACY_SKILL_NAMES = ("agent-diff-read", "agent-diff-review", "agent-diff-setup")
 
 
@@ -34,11 +34,11 @@ class ClaudeMarketplace(unittest.TestCase):
         for source in SKILLS:
             self.assertTrue(os.path.isfile(os.path.join(ROOT, "skills", source, "SKILL.md")))
 
-    def test_read_and_review_skills_have_only_skill_file_sample_and_sidecar(self):
-        # Скрипты, сервер и страница общие с agent-diff: свои у вычитки и ревью разошлись бы с ними
-        for source in ("agent-read-doc", "agent-review-diff"):
-            self.assertEqual(sorted(os.listdir(os.path.join(ROOT, "skills", source))), ["SKILL.md", "agents", "assets"])
-            self.assertEqual(os.listdir(os.path.join(ROOT, "skills", source, "assets")), ["rules.md"])
+    def test_read_skill_has_only_skill_file_sample_and_sidecar(self):
+        # Скрипты, сервер и страница общие с agent-diff: свои у вычитки разошлись бы с ними
+        source = os.path.join(ROOT, "skills", "agent-read-doc")
+        self.assertEqual(sorted(os.listdir(source)), ["SKILL.md", "agents", "assets"])
+        self.assertEqual(os.listdir(os.path.join(source, "assets")), ["rules.md"])
 
     def test_marketplace_declares_no_version_of_its_own(self):
         # Второй номер версии в маркетплейсе разошёлся бы с apm.yml, который поднимает make release;

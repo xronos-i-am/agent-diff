@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Копирует образец правил подачи аннотации и ревью из assets скиллов agent-diff, agent-read-doc и agent-review-diff.
+"""Копирует образец правил подачи аннотации из assets скиллов agent-diff и agent-read-doc.
 
-  setup-agent-diff copy-rules --from agent-diff|agent-read-doc|agent-review-diff --to project|personal [--replace]
+  setup-agent-diff copy-rules --from agent-diff|agent-read-doc --to project|personal [--replace]
   setup-agent-diff tools
 
 project — docs/agents/ репозитория, в котором запущена команда; personal — ${XDG_CONFIG_HOME:-~/.config}/.
@@ -22,7 +22,7 @@ except ImportError:
     sys.exit("setup-agent-diff: нет скилла agent-diff рядом: поставьте пакет agent-diff целиком")
 
 DIFFERS = 2
-SAMPLES = {k.skill: k for k in (rules.CHANGES, rules.READING, rules.REVIEW)}
+SAMPLES = {k.skill: k for k in (rules.CHANGES, rules.READING)}
 # Необязательные утилиты: что даёт каждая, когда она есть
 TOOLS = (
     ("difft", "difftastic: файлы, где поменялось только форматирование, не будут отображаться измененными"),

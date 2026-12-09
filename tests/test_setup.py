@@ -11,7 +11,6 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SETUP = os.path.join(ROOT, "skills", "setup-agent-diff", "scripts", "setup-agent-diff")
 SAMPLE = os.path.join(ROOT, "skills", "agent-diff", "assets", "rules.md")
 READ_SAMPLE = os.path.join(ROOT, "skills", "agent-read-doc", "assets", "rules.md")
-REVIEW_SAMPLE = os.path.join(ROOT, "skills", "agent-review-diff", "assets", "rules.md")
 
 
 class Setup(unittest.TestCase):
@@ -40,7 +39,6 @@ class Setup(unittest.TestCase):
         for skill, sample, dest in (
             ("agent-diff", SAMPLE, "docs/agents/agent-diff-rules.md"),
             ("agent-read-doc", READ_SAMPLE, "docs/agents/agent-read-doc-rules.md"),
-            ("agent-review-diff", REVIEW_SAMPLE, "docs/agents/agent-review-diff-rules.md"),
         ):
             out = self.run_setup("copy-rules", "--from", skill, "--to", "project")
             self.assertEqual(out.returncode, 0, out.stderr)
@@ -50,7 +48,6 @@ class Setup(unittest.TestCase):
         for skill, sample, dest in (
             ("agent-diff", SAMPLE, "agent-diff/agent-diff-rules.md"),
             ("agent-read-doc", READ_SAMPLE, "agent-diff/agent-read-doc-rules.md"),
-            ("agent-review-diff", REVIEW_SAMPLE, "agent-diff/agent-review-diff-rules.md"),
         ):
             out = self.run_setup("copy-rules", f"--from={skill}", "--to=personal")
             self.assertEqual(out.returncode, 0, out.stderr)

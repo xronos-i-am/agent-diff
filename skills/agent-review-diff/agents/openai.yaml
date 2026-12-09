@@ -1,4 +1,0 @@
-interface:
-  display_name: "agent-review-diff"
-  short_description: "Ревью текущей ветки со страницей находок agent-diff"
-  default_prompt: "Проверь текущую ветку по стандартам и спеке и покажи находки на странице."

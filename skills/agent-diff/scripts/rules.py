@@ -46,17 +46,10 @@ READING = Kind(
     sample_path("agent-read-doc"),
     "agent-read-doc",
 )
-# Ревью ветки: чем ревьюить и как подавать Находки, поэтому свои правила
-REVIEW = Kind(
-    "docs/agents/agent-review-diff-rules.md",
-    "agent-diff/agent-review-diff-rules.md",
-    sample_path("agent-review-diff"),
-    "agent-review-diff",
-)
 
 
 def kind(mode="changes"):
-    return {"changes": CHANGES, "reading": READING, "review": REVIEW}[mode]
+    return {"changes": CHANGES, "reading": READING}[mode]
 
 
 def config_dir():

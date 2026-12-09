@@ -11,7 +11,7 @@
       "description": "Открывает MR, PR, issue, коммит, ветку, тег или хеш в браузере side-by-side с механикой и комментариями агента к строкам",
       "source": "./",
       "strict": false,
-      "skills": ["./skills/agent-diff", "./skills/agent-read-doc", "./skills/agent-review-diff", "./skills/setup-agent-diff"]
+      "skills": ["./skills/agent-diff", "./skills/agent-read-doc", "./skills/setup-agent-diff"]
     }
   ]
 }

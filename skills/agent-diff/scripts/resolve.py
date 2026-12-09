@@ -456,17 +456,16 @@ def at_head(root, target, arg=None):
     return True
 
 
-def resolve_worktree(root, review_mode=False):
+def resolve_worktree(root):
     """Рабочее дерево без цели. На основной ветке (или в отсоединённом HEAD) — незакоммиченные правки
-    поверх HEAD, а когда их нет — последний коммит HEAD, чтобы разбор не был пустым; пустым он остаётся
-    только у ревью: на основной ветке ревьюить нечего. На отдельной ветке — все её коммиты от общего
-    предка с основной веткой и незакоммиченное. В worktree — коммиты от общего предка с веткой
-    основного чекаута."""
+    поверх HEAD, а когда их нет — последний коммит HEAD, чтобы разбор не был пустым. На отдельной ветке —
+    все её коммиты от общего предка с основной веткой и незакоммиченное. В worktree — коммиты от общего
+    предка с веткой основного чекаута."""
     wt = worktree_base(root)
     head = snapshot(root)
     if wt.in_worktree:
         return Target(wt.old, head, f"Worktree {wt.branch}", f"{wt.base_name}...{wt.branch} + незакоммиченное")
-    if wt.on_default and head == wt.old and not review_mode:
+    if wt.on_default and head == wt.old:
         return head_commit_target(root, head)
     if wt.on_default:
         return Target(wt.old, head, "Рабочее дерево", f"{wt.branch} + незакоммиченное", True)
@@ -565,7 +564,7 @@ def resolve_live(m):
         return resolve_doc(root, cfg["doc"])
     arg = cfg.get("target")
     if not arg:
-        target = resolve_worktree(root, review_mode=cfg.get("review", False))
+        target = resolve_worktree(root)
         # Разбор последнего коммита без незакоммиченного продолжается поверх него, как у цели-хеша:
         # правки рабочего дерева встают второй головой к его базе, а не заменяют разобранный коммит
         if (
@@ -594,10 +593,10 @@ def short_target(target):
     return f"{kind}-{ident[:10] if kind == 'commit' else ident}"
 
 
-def resolve(root, target, review_mode=False):
+def resolve(root, target):
     """Цель разбора из ссылки, диапазона, номера, ветки, тега, хеша или рабочего дерева."""
     if not target:
-        return resolve_worktree(root, review_mode)
+        return resolve_worktree(root)
     link = parse_link(target)
     if link and link[0] == "commit":
         return resolve_commit(root, *link[1:])

@@ -519,19 +519,11 @@ class SubcommandCliTest(unittest.TestCase):
         os.chmod(chrome, 0o755)
         return {**os.environ, "PATH": bin_dir + os.pathsep + os.environ["PATH"]}
 
-    def test_rule_2_1_prepare_incompatible_args_exit_2(self):
-        """[RULE-2.1] [RULE-2.2] [RULE-2.3] Отказ prepare при несовместимых аргументах с кодом 2."""
-        # Given / When / Then
-        cases = [
-            (["prepare", "--doc", "--review"], "RULE-2.1"),
-            (["prepare", "--review", "HEAD"], "RULE-2.2"),
-            (["prepare", "a.py", "b.py"], "RULE-2.3"),
-        ]
-        for args, tag in cases:
-            with self.subTest(tag=tag, args=args):
-                r = self.run_tool(*args)
-                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-                self.assertIn("usage: agent-diff prepare", r.stderr)
+    def test_rule_2_3_prepare_extra_args_exit_2(self):
+        """[RULE-2.3] Отказ prepare при лишних аргументах с кодом 2."""
+        r = self.run_tool("prepare", "a.py", "b.py")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("usage: agent-diff prepare", r.stderr)
 
     def test_rule_4_1_cli_serve_starts_server_touches_alive_and_waits(self):
         """[RULE-4.1] Сквозной serve DIR --wait поднимает сервер, ставит agent.alive до окна и ждёт."""

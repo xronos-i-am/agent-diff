@@ -250,22 +250,24 @@ export function ThreadItemContent({
           data-deleted={item.deleted ? '1' : undefined}
         >
           <span class={`flex-none ${ICON_COL_CLS}`}>🤖</span>{' '}
-          {isQuestion && (
-            <>
-              <span class="badge badge-sm badge-outline text-base-content/70 border-base-content/20 mr-1.5 self-center">
-                вопрос
-              </span>{' '}
-            </>
-          )}
-          {item.deleted && (
-            <>
-              <span class="badge badge-sm badge-outline text-base-content/60 border-base-content/20 mr-1.5 self-center">
-                удалено
-              </span>{' '}
-            </>
-          )}
           <div class="min-w-0 flex-1">
             {item.id > 0 && <MessageNumLink id={item.id} />}
+            {isQuestion && (
+              <>
+                {' '}
+                <span class="badge badge-sm badge-outline text-base-content/70 border-base-content/20 align-middle">
+                  вопрос
+                </span>
+              </>
+            )}
+            {item.deleted && (
+              <>
+                {' '}
+                <span class="badge badge-sm badge-outline text-base-content/60 border-base-content/20 align-middle">
+                  удалено
+                </span>
+              </>
+            )}
             <Markdown text={item.text} />
             <ImagePreviews images={item.images} onOpen={actions.onOpenImage} />
           </div>

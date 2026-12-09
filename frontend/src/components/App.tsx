@@ -1157,7 +1157,13 @@ export function App({initialData, categories}: AppProps) {
         }}
         onExpandAll={() => handleExpandAll(true)}
         onCollapseAll={() => handleExpandAll(false)}
-        onReanalyze={() => void session.reanalyze()}
+        onReanalyze={() => {
+          // «Заново» стирает аннотацию и пишет её с начала страницы: экран уходит к заголовку, чтобы новый
+          // summary и порядок чтения не остались вне вида. Прыжок до прихода данных — на нулевой прокрутке
+          // captureScrollAnchor не находит якорь и не возвращает прежнее место чтения
+          window.scrollTo(0, 0);
+          void session.reanalyze();
+        }}
         onRefreshThreads={() => void session.refreshThreads()}
         onSaveHtml={() => void handleSaveHtml()}
         onFeedback={handleFeedback}

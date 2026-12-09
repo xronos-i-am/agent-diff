@@ -4,7 +4,6 @@ import {useEffect, useRef} from 'preact/hooks';
 import type {PageMode} from '../format.ts';
 import type {ReaskState} from '../talk.ts';
 import type {PageData} from '../types.ts';
-import {StatusEntry} from './ThreadView.tsx';
 
 export function setBarHeight(el?: HTMLElement | null) {
   const bar = el ?? document.querySelector<HTMLElement>('[data-toolbar]');
@@ -222,9 +221,6 @@ export function Toolbar({
                 <button type="submit">закрыть</button>
               </form>
             </dialog>
-            <span id="re-state" class="text-sm shrink-0 whitespace-nowrap">
-              {reask ? <StatusEntry state={reask.state} text="" id={reask.id} err={reask.err} view={view} /> : null}
-            </span>
           </>
         )}
         {!view && (

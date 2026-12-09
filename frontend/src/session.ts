@@ -326,6 +326,7 @@ export function createSession(opts: SessionOptions): SessionApi {
       if (!res.delivered) scheduleHeartbeat(HEARTBEAT_FAST_MS);
     } catch (err) {
       talk.reanalyzeFail((err as Error).message);
+      onToast(`Повторный анализ не отправлен: ${(err as Error).message}`);
       notify();
     }
   }

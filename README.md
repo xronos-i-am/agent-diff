@@ -12,6 +12,12 @@ apm install xronos-i-am/agent-diff
 
 ![agent-diff demo: launch from the terminal, the diff page with reading order, and a live answer to a question on a line](docs/demo.gif)
 
+A regular diff in GitLab, GitHub or an IDE shows a long list of files, and it is hard to tell what actually changed: the real edit is mixed with noise — moved code, renamed files, formatting and indentation changes, mode changes, deleted files, the same tiny edit in a dozen places.
+
+`agent-diff` strips that noise first. Many technical edits are detected automatically with `git` and `difftastic` and set aside: you know there is nothing to read there. The agent arranges the rest by meaning in reading order — from the main point to the details: first the change the MR was made for, last the mechanical edits that do not change behavior. On top of that, the agent adds notes where behavior changes invisibly: a condition changed, a check disappeared, a default value changed.
+
+The result opens in the browser on a side-by-side diff page. If a line is unclear, select it and ask the agent — the answer appears right under your question.
+
 ## Contents
 
 - [Install](#install)

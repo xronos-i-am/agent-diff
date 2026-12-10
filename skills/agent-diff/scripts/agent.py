@@ -64,12 +64,12 @@ def annotate(path, ops, client=None):
 
 
 def delete_message(path, message_id, client=None):
-    """Помечает сообщение агента #message_id удалённым через сервер: тред и ответы остаются на странице."""
+    """Помечает сообщение агента #message_id удалённым через сервер: тред с живым ответом остаётся на странице."""
     client = client if client is not None else HttpClient()
     client.post(path, "delete", {"id": message_id}, wake=True)
     return {
         "deleted": message_id,
-        "display": f"сообщение #{message_id} помечено удалённым — тред и ответы остались на странице",
+        "display": f"сообщение #{message_id} помечено удалённым",
     }
 
 

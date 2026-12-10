@@ -152,8 +152,9 @@ class SoftDeletedDiscussions(unittest.TestCase):
         self.journal.add_human_message({"kind": "reanalyze"})
         self.assertEqual(page.page_data(self.tmp)["discussions"], [])
 
-    def test_soft_deleted_anchored_message_reaches_anchor_carrying(self):
+    def test_soft_deleted_anchored_message_with_reply_reaches_anchor_carrying(self):
         self.annotate([{"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "комментарий"}])
+        self.journal.add_human_message({"thread": 1, "text": "ответ"})
         self.journal.delete_message(1)
         carried = {}
 
@@ -175,6 +176,9 @@ class SoftDeletedDiscussions(unittest.TestCase):
                 },
             ]
         )
+        # У прежних summary и описания есть переписка: замена не прячет их вместе с ответами
+        self.journal.add_human_message({"thread": 1, "text": "про summary"})
+        self.journal.add_human_message({"thread": 2, "text": "про описание"})
         self.annotate(
             [
                 {"op": "summary", "text": "новое summary"},
@@ -187,12 +191,12 @@ class SoftDeletedDiscussions(unittest.TestCase):
 
         threads = {t["id"]: t for t in page.page_data(self.tmp)["discussions"]}
         self.assertEqual((threads[1]["origin"], threads[1]["deleted"]), ("annotation_summary", True))
-        self.assertEqual((threads[3]["origin"], threads[3].get("deleted", False)), ("annotation_summary", False))
+        self.assertEqual((threads[5]["origin"], threads[5].get("deleted", False)), ("annotation_summary", False))
         self.assertEqual(
             (threads[2]["origin"], threads[2]["deleted"], threads[2]["group"]), ("annotation_group", True, 0)
         )
         self.assertEqual(
-            (threads[4]["origin"], threads[4].get("deleted", False), threads[4]["group"]),
+            (threads[6]["origin"], threads[6].get("deleted", False), threads[6]["group"]),
             ("annotation_group", False, 0),
         )
 
@@ -200,11 +204,55 @@ class SoftDeletedDiscussions(unittest.TestCase):
         self.annotate(
             [{"op": "groups", "groups": [{"title": "G", "description": "описание", "files": [{"path": "a.py"}]}]}]
         )
+        # Живой ответ держит прежнее описание на странице после замены группы
+        self.journal.add_human_message({"thread": 1, "text": "про описание"})
         self.annotate([{"op": "groups", "groups": [{"title": "Другая", "files": [{"path": "a.py"}]}]}])
 
         [thread] = page.page_data(self.tmp)["discussions"]
         self.assertEqual((thread["id"], thread["deleted"]), (1, True))
         self.assertNotIn("group", thread)
+
+    def test_deleted_agent_roots_without_replies_are_hidden(self):
+        """Удалённые корни агента без ответов не попадают в discussions страницы."""
+        self.annotate(
+            [
+                {"op": "summary", "text": "старое summary"},
+                {
+                    "op": "groups",
+                    "groups": [{"title": "G", "description": "старое описание", "files": [{"path": "a.py"}]}],
+                },
+                {"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "комментарий"},
+            ]
+        )
+        self.journal.add_question("вопрос агента")
+        self.annotate(
+            [
+                {"op": "summary", "text": "новое summary"},
+                {
+                    "op": "groups",
+                    "groups": [{"title": "G", "description": "новое описание", "files": [{"path": "a.py"}]}],
+                },
+                {"op": "delete", "id": 3},
+            ]
+        )
+        self.journal.delete_message(4)
+
+        ids = [t["id"] for t in page.page_data(self.tmp)["discussions"]]
+        self.assertEqual(ids, [5, 6])
+
+    def test_deleted_root_without_replies_is_not_carried_in_live_mode(self):
+        """Удалённый тред агента без живых ответов не передаётся в перенос живого разбора."""
+        self.annotate([{"op": "comment", "path": "a.py", "side": "new", "line": 2, "text": "комментарий"}])
+        self.journal.delete_message(1)
+        carried = {}
+
+        def carry(messages, m, cur):
+            carried["ids"] = [msg["id"] for msg in messages]
+            return messages
+
+        with mock.patch.object(page.live, "carry_messages", carry):
+            page.page_data(self.tmp)
+        self.assertEqual(carried["ids"], [])
 
 
 class Categories(unittest.TestCase):

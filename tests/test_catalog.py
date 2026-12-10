@@ -286,6 +286,22 @@ class AnnotateAndDelete(CatalogCase):
         self.assertTrue(j.message(2)["hidden"])
         self.assertFalse(j.message(2)["deleted"])
 
+    def test_deleted_root_with_only_canceled_or_deleted_replies_is_hidden(self):
+        """Удалённый корень треда агента без живых ответов скрывается."""
+        j = catalog.Journal(self.dir)
+        # Тред 1: единственный ответ человека отменён
+        j.add_question("вопрос 1")
+        j.add_human_message({"text": "ответ человека", "thread": 1})
+        j.cancel_human_message(2)
+        j.delete_message(1)
+        # Тред 2: единственный ответ агента тоже удалён
+        j.add_question("вопрос 2")
+        j.add_reply(3, "ответ агента")
+        j.delete_message(4)
+        j.delete_message(3)
+
+        self.assertEqual(j.visible_messages(), [])
+
 
 class ClearOnReanalyze(CatalogCase):
     """Просьба о повторном анализе очищает страницу одной записью журнала, не трогая сквозную нумерацию."""

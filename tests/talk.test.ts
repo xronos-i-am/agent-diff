@@ -1536,3 +1536,85 @@ test('[MUT-WHEN-6.1] без вопроса агента в первой пачк
   );
   talk.takeReaskDone();
 });
+
+test('удалённый корень с живым ответом остаётся видимым и снимается с непрочитанных', () => {
+  const talk = createTalk({files: FILES, analyzed: 'a1', discussions: []});
+  talk.place({
+    files: FILES,
+    analyzed: 'a1',
+    discussions: [agent(1, 'a.py', 2, 'комментарий', {replies: [{id: 2, author: 'human', text: 'ответ'}]})],
+  });
+  assert.equal(
+    talk.unread().some(m => m.id === 1),
+    true,
+  );
+
+  talk.place({
+    files: FILES,
+    analyzed: 'a1',
+    discussions: [
+      agent(1, 'a.py', 2, 'комментарий', {deleted: true, replies: [{id: 2, author: 'human', text: 'ответ'}]}),
+      agent(3, 'a.py', 3, 'ещё', {deleted: true, replies: [{id: 4, author: 'human', text: 'ответ 2'}]}),
+    ],
+  });
+
+  const threads = talk.fileThreads(0);
+  assert.equal(threads.length, 2);
+  assert.equal(threads[0].deleted, true);
+  assert.equal(threads[0].items.length, 2);
+  assert.equal(
+    talk.unread().some(m => m.id === 1 || m.id === 3),
+    false,
+  );
+});
+
+test('удалённый ответ агента внутри треда остаётся видимым и снимается с непрочитанных', () => {
+  const talk = createTalk({files: FILES, analyzed: 'a1', discussions: []});
+  talk.place({
+    files: FILES,
+    analyzed: 'a1',
+    discussions: [
+      human(1, 'a.py', 2, 2, 'вопрос', {
+        replies: [{id: 2, author: 'agent', reply_to: 1, text: 'ответ агента'}],
+      }),
+    ],
+  });
+  assert.equal(
+    talk.unread().some(m => m.id === 2),
+    true,
+  );
+
+  talk.place({
+    files: FILES,
+    analyzed: 'a1',
+    discussions: [
+      human(1, 'a.py', 2, 2, 'вопрос', {
+        replies: [{id: 2, author: 'agent', reply_to: 1, text: 'ответ агента', deleted: true}],
+      }),
+    ],
+  });
+
+  const [thread] = talk.fileThreads(0);
+  const reply = thread.items.find(item => item.type === 'agent' && item.id === 2);
+  assert.ok(reply && reply.type === 'agent' && reply.deleted === true);
+  assert.equal(
+    talk.unread().some(m => m.id === 2),
+    false,
+  );
+});
+
+test('скрытый сервером тред без живых ответов пропадает из панели, счётчиков и снимка', () => {
+  const talk = createTalk({files: FILES, analyzed: 'a1', discussions: []});
+  talk.place({
+    files: FILES,
+    analyzed: 'a1',
+    discussions: [agent(1, 'a.py', 2, 'комментарий')],
+  });
+  assert.equal(talk.listing([]).length, 1);
+
+  talk.place({files: FILES, analyzed: 'a1', discussions: []});
+
+  assert.deepEqual(talk.listing([]), []);
+  assert.deepEqual(talk.counts(), {total: 0, waiting: 0});
+  assert.deepEqual(talk.snapshot(), []);
+});

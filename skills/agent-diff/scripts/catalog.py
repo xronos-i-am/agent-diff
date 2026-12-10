@@ -434,6 +434,11 @@ def read_image(path, name):
     return data, image_mime(name) or "application/octet-stream"
 
 
+def _is_live(msg):
+    """Живое сообщение: не мягко удалённое агентом, не скрытое и не отменённое человеком."""
+    return not (msg.get("deleted") or msg.get("hidden") or msg.get("canceled"))
+
+
 class Journal:
     """Состояние журнала в памяти, собранное воспроизведением append-only journal.jsonl.
 
@@ -541,7 +546,7 @@ class Journal:
         снова — иначе удаление комментария с ответами уносило бы всю переписку."""
         with _journal_lock:
             msg = self._messages.get(message_id)
-            if msg is None or msg.get("deleted") or msg.get("hidden") or msg.get("canceled"):
+            if msg is None or not _is_live(msg):
                 return True
             return self._root_unavailable(msg)
 
@@ -558,10 +563,39 @@ class Journal:
         with _journal_lock:
             return [self._messages[mid] for mid in self.order if not self.is_deleted(mid)]
 
+    def _deleted_roots_without_replies(self):
+        """Номера мягко удалённых корней тредов агента без единого живого ответа: такой тред страница не видит."""
+        live_roots = set()
+        for msg in self._messages.values():
+            thread = msg.get("thread")
+            if thread is not None and _is_live(msg):
+                live_roots.add(thread)
+        hidden = set()
+        for mid in self.order:
+            msg = self._messages[mid]
+            if (
+                msg.get("author") == "agent"
+                and msg.get("deleted")
+                and msg.get("thread") is None
+                and mid not in live_roots
+            ):
+                hidden.add(mid)
+        return hidden
+
     def visible_messages(self):
-        """Сообщения страницы по порядку создания: активные и мягко удалённые, но не скрытые и не отменённые."""
+        """Сообщения страницы по порядку создания: активные и мягко удалённые, но не скрытые и не отменённые.
+
+        Удалённый корень треда агента без живых ответов скрывает тред целиком: ни он, ни его неактивные
+        ответы не попадают на страницу, в панель тредов, в счётчики и в экспорт."""
         with _journal_lock:
-            return [self._messages[mid] for mid in self.order if not self.is_hidden(mid)]
+            deleted_roots = self._deleted_roots_without_replies()
+            return [
+                self._messages[mid]
+                for mid in self.order
+                if mid not in deleted_roots
+                and self._messages[mid].get("thread") not in deleted_roots
+                and not self.is_hidden(mid)
+            ]
 
     def human_messages(self):
         """Активные сообщения человека по порядку (для next и проверки unanswered)."""
@@ -716,7 +750,7 @@ class Journal:
             return {k: v for k, v in ev.items() if k != "type"}
 
     def delete_message(self, message_id):
-        """Помечает сообщение агента #message_id мягко удалённым: оно остаётся на странице серым, а тред живёт."""
+        """Помечает сообщение агента #message_id мягко удалённым: оно остаётся на странице серым, пока у треда есть живой ответ."""
         if not discussions.is_pos_int(message_id):
             raise ValueError(f"некорректный номер сообщения: {message_id!r}")
         with _journal_lock:

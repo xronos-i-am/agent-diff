@@ -78,12 +78,12 @@ export function threadSignature(t: Thread, view: boolean): string {
         .map(m => `${m.id}:${m.author}:${m.body}`)
         .join(',')}`
     : '';
-  return `${view ? 1 : 0}:${t.key}:${t.resolved}:${t.outdated}:${t.code ?? ''}:${t.canReply}:${t.id ?? ''}:${t.line}:${t.side}:${external}:${t.items
+  return `${view ? 1 : 0}:${t.key}:${t.resolved}:${t.outdated}:${t.deleted ? 1 : 0}:${t.code ?? ''}:${t.canReply}:${t.id ?? ''}:${t.line}:${t.side}:${external}:${t.items
     .map(x =>
       x.type === 'sent'
         ? `s:${x.state}:${x.id ?? ''}:${x.text}:${x.err ?? ''}:${images(x)}`
         : x.type === 'agent'
-          ? `a:${x.id}:${x.text}:${images(x)}`
+          ? `a:${x.id}:${x.text}:${x.deleted ? 1 : 0}:${images(x)}`
           : 'w',
     )
     .join('|')}`;

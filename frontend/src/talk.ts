@@ -151,7 +151,7 @@ export interface Thread {
   id: number | string | undefined;
   author: 'human' | 'agent';
   origin: string;
-  // Корень треда мягко удалён агентом: виден серым, ответы остаются обычными
+  // Корень треда мягко удалён агентом: серый в треде с живым ответом
   deleted: boolean;
   // Импортированный тред PR/MR: верхняя ветка сообщений и независимый локальный статус
   external: ExternalThread | undefined;
@@ -389,7 +389,8 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     return null;
   };
   const messageAt = (id: number): {thread: number; index: number; text: string} | null => {
-    const found = findItem(item => item.type === 'agent' && item.id === id);
+    // Мягко удалённое сообщение агента не считается непрочитанным
+    const found = findItem(item => item.type === 'agent' && item.id === id && !item.deleted);
     if (found?.item.type !== 'agent') return null;
     return {thread: found.thread, index: found.index, text: found.item.text};
   };
@@ -755,7 +756,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
               id > reaskToastId &&
               item.reply_to === undefined &&
               ANNOTATION_ORIGINS.has(disc.origin);
-            if (!firstAnnotation) noteUnread(id);
+            if (!firstAnnotation && !item.deleted) noteUnread(id);
           }
           const existing = disc.entries.find(old => old.author === 'agent' && old.id === id) as AgentEntry | undefined;
           if (existing) {

@@ -143,7 +143,7 @@ export interface ServerDiscussion {
   // Вид обращения человека: «feedback» — претензия или пожелание владельцу скилла
   kind?: DiscussionKind;
   images?: MessageImage[];
-  // Корень треда мягко удалён агентом: он виден серым, а ответы остаются обычными
+  // Корень треда мягко удалён агентом: серый в треде с живым ответом
   deleted?: boolean;
   replies?: DiscussionReply[];
 }

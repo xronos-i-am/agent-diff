@@ -1,119 +1,122 @@
 # agent-diff
 
-С агентной разработкой узкое место сместилось на **code review**. Агенты пишут код быстрее, чем люди успевают его читать: merge-реквесты стали крупнее, и их стало кратно больше.
+Agents write code faster than you can read the review.
 
-![Страница agent-diff: side-by-side дифф с пометками агента](docs/page.png)
-
-Обычный дифф в GitLab, GitHub или IDE показывает длинный список файлов, и трудно понять по нему, что на самом деле изменилось: настоящая правка перемешана с шумом — перенесённым кодом, переименованными файлами, правками форматирования и отступов, сменой прав, удалёнными файлами, одной и той же мелкой правкой в десятке мест.
-
-`agent-diff` сначала убирает этот шум. Многие технические правки определяются автоматически с помощью `git` и `difftastic` и откладываются в сторону: вы знаете, что смотреть там нечего. Остальное агент раскладывает по смыслу в порядке чтения — от главного к деталям: сначала правка, ради которой сделан MR, а последними — механические правки, которые сами поведения не меняют. Помимо этого агент проставляет свои пометки там, где поведение меняется незаметно: сменилось условие, пропала проверка, поменялось значение по умолчанию.
-
-Результат открывается в браузере на странице с side-by-side диффом. Если строка непонятна, выделите её и спросите агента — ответ появится прямо под вопросом.
-
-## Содержание
-
-- [Установка](#установка)
-- [`agent-diff` — side-by-side дифф](#agent-diff)
-- [`agent-read-doc` — вычитка документов](#agent-read-doc)
-- [`setup-agent-diff` — свои правила разбора](#setup-agent-diff)
-- [Основная ветка git-репозитория](#основная-ветка-git-репозитория)
-
-## Установка
-
-В пакете поставляется несколько скиллов: [`agent-diff`](#agent-diff), [`agent-read-doc`](#agent-read-doc) и [`setup-agent-diff`](#setup-agent-diff).
-
-**Через APM (рекомендуется)** — в корне проекта скиллы запишутся в его [`apm.yml`](https://github.com/microsoft/apm):
+`agent-diff` opens the change in your browser as a side-by-side diff: mechanical edits folded away, files in reading order, the agent's notes on the lines where behavior changes.
 
 ```bash
 apm install xronos-i-am/agent-diff
-apm install -g xronos-i-am/agent-diff   # сразу во все проекты
 ```
 
-**Плагином Claude Code** — Claude Code 2.1.275 или новее:
+Русская версия: [README.ru.md](README.ru.md)
+
+![agent-diff: a side-by-side diff with the agent's notes on the lines that matter](docs/diff.png)
+
+## Contents
+
+- [Install](#install)
+- [`agent-diff` — side-by-side diff](#agent-diff)
+- [`agent-read-doc` — read whole documents](#agent-read-doc)
+- [`setup-agent-diff` — your own annotation rules](#setup-agent-diff)
+- [Compared with hosted AI reviewers](#compared-with-hosted-ai-reviewers)
+- [Main branch of the repository](#main-branch-of-the-repository)
+
+## Install
+
+The package ships several skills: [`agent-diff`](#agent-diff), [`agent-read-doc`](#agent-read-doc) and [`setup-agent-diff`](#setup-agent-diff).
+
+**Through APM (recommended)** — run it in the project root and the skills land in its [`apm.yml`](https://github.com/microsoft/apm):
+
+```bash
+apm install xronos-i-am/agent-diff
+apm install -g xronos-i-am/agent-diff   # every project on the machine
+```
+
+**As a Claude Code plugin** — Claude Code 2.1.275 or newer:
 
 ```bash
 claude plugin marketplace add xronos-i-am/agent-diff
 claude plugin install agent-diff@agent-diff
 ```
 
-**Расширением Gemini CLI**:
+**As a Gemini CLI extension**:
 
 ```bash
 gemini extensions install https://github.com/xronos-i-am/agent-diff
 ```
 
-**Плагином Codex** — Codex CLI 0.142 или новее (раньше `.agents/plugins/marketplace.json` не принимал путь `./` к корню репозитория):
+**As a Codex plugin** — Codex CLI 0.142 or newer (earlier versions rejected the `./` path to the repository root in `.agents/plugins/marketplace.json`):
 
 ```bash
 codex plugin marketplace add xronos-i-am/agent-diff
 codex plugin add agent-diff@agent-diff
 ```
 
-**Через `npx skills`** — [skills.sh](https://skills.sh) находит `skills/*/SKILL.md` в репозитории:
+**Through `npx skills`** — [skills.sh](https://skills.sh) finds `skills/*/SKILL.md` in the repository:
 
 ```bash
 npx skills add xronos-i-am/agent-diff
 ```
 
-### Платформы
+### Platforms
 
-Linux и macOS. Windows не поддерживается.
+Linux and macOS. Windows is not supported.
 
-### Зависимости
+### Requirements
 
-Минимальные версии:
+Minimum versions:
 
-1. `git` ≥ 2.31 — нужен флаг `rev-parse --path-format=absolute`;
+1. `git` ≥ 2.31 — for `rev-parse --path-format=absolute`;
 2. `python3` ≥ 3.9.
 
-Необязательные — без них `agent-diff` работает, но умеет меньше:
+Optional — `agent-diff` works without them, but does less:
 
-| Инструмент | Что даёт |
+| Tool | What it adds |
 | --- | --- |
-| `difftastic` | находит файлы, где поменялось только форматирование, и откладывает их в сторону |
-| `gh` | ссылка на issue GitHub, импорт обсуждений PR и публикация в PR |
-| `glab` | ссылка на issue GitLab, импорт обсуждений MR и публикация в MR |
-| Chrome или Chromium | для просмотра диффа открывается браузер |
-| `xdg-open` (Linux), `open` (macOS) | чтобы агент сам запускал браузер со страницей |
+| `difftastic` | finds files where only formatting changed and sets them aside |
+| `gh` | links GitHub issues, imports PR discussions, posts to PRs |
+| `glab` | links GitLab issues, imports MR discussions, posts to MRs |
+| Chrome or Chromium | the browser that shows the diff page |
+| `xdg-open` (Linux), `open` (macOS) | lets the agent open the page itself |
 
 ## agent-diff
 
-Скилл `agent-diff` открывает дифф на side-by-side странице с пометками агента. Работает в двух режимах.
+The `agent-diff` skill opens a diff on a side-by-side page with the agent's notes. It works in two modes.
 
-### Текущие правки
+### Current changes
 
-Живой режим: страница следит за рабочим деревом, агент правит код по замечанию и сразу показывает эту правку.
+Live mode: the page follows the working tree, and when the agent fixes something from your note, the fix shows up immediately.
 
 ```
 /agent-diff
 ```
 
-Что попадёт в разбор:
+What ends up in the review:
 
-- **в worktree** — все коммиты worktree, начиная от общего предка с основной веткой основного чекаута, и незакоммиченные правки;
-- **на отдельной ветке** — все её коммиты и незакоммиченные правки;
-- **в основном чекауте на основной ветке** — незакоммиченные правки, а когда их нет — последний коммит.
+- **in a worktree** — every commit of the worktree since its common ancestor with the main branch of the main checkout, plus uncommitted changes;
+- **on a separate branch** — all of its commits and uncommitted changes;
+- **in the main checkout on the main branch** — uncommitted changes, or the last commit when there are none.
 
-### Посторонний код
+### Branches, MRs and PRs
 
-Ветку, MR, PR или коммит можно разобрать, не имея локального слепка кода и не выполняя правок. С настроенными `gh` или `glab` итог треда уходит комментарием в PR или MR.
+You can review a branch, MR, PR or commit without a local copy of the code, and without changing anything. With `gh` or `glab` configured, the result of a thread goes back to the PR or MR as a comment.
 
 ```
 /agent-diff https://gitlab.example.com/group/project/-/merge_requests/123
 /agent-diff main...feature
 ```
 
-Что разобрать, можно сказать и своими словами — агент сам подберёт цель: скилл понимает ссылку на MR, PR или issue, номер, ветку, тег, хеш и диапазон.
+You can also say what to review in your own words: the skill understands a link to an MR, PR or issue, a number, a branch, a tag, a hash and a range.
 
-Комментарии PR/MR при разборе подтягиваются на страницу.
+PR/MR discussions are pulled onto the page while you review.
 
-### Страница
+### The page
 
-Агент читает изменения, пишет их суть, раскладывает файлы по группам и комментирует неочевидные строки, а потом открывает дифф в браузере. Пока страница открыта, агент отвечает на вопросы, которые вы задаёте прямо в ней.
+The agent reads the changes, writes the summary, groups the files and comments the non-obvious lines, then opens the diff in the browser. While the page is open, the agent answers the questions you ask right on it.
 
 ## agent-read-doc
 
-Скилл `agent-read-doc` открывает md-документы на вычитку.
+The `agent-read-doc` skill opens Markdown documents for reading.
 
 ```
 /agent-read-doc
@@ -121,45 +124,68 @@ Linux и macOS. Windows не поддерживается.
 /agent-read-doc docs/*.md **/SKILL.md
 ```
 
-Что можно передать:
+What you can pass:
 
-- **без аргументов** — все `*.md` из корня и рекурсивно из `docs/` и `skills/`;
-- **путь к файлу** — один документ;
-- **каталог** — все `*.md` в нём, рекурсивно;
-- **маску** — например, `docs/*.md` или `**/SKILL.md`.
+- **nothing** — every `*.md` in the root and recursively in `docs/` and `skills/`;
+- **a file path** — a single document;
+- **a directory** — every `*.md` in it, recursively;
+- **a glob** — for example `docs/*.md` or `**/SKILL.md`.
 
 ## setup-agent-diff
 
-Для каждого скилла — [`agent-diff`](#agent-diff) и [`agent-read-doc`](#agent-read-doc) — можно доопределить правила, по которым он работает: порядок групп, форму сути, описаний и комментариев. Скилл оставляет за собой минимум, с которым разбор самодостаточен, а остальное лежит в образце, который можно скопировать и поправить.
+Both skills — [`agent-diff`](#agent-diff) and [`agent-read-doc`](#agent-read-doc) — let you define the rules they follow: the order of groups, the shape of the summary, descriptions and comments. The skill keeps a minimum that makes a review self-sufficient, and leaves the rest in a sample you can copy and edit.
 
-Хотите переопределить правила — вызовите скилл `setup-agent-diff`: он положит образец в `docs/agents/` проекта или в личный каталог, и копию можно править.
+To override the rules, run the `setup-agent-diff` skill: it drops the sample into the project's `docs/agents/` or into your personal directory, and you edit the copy.
 
-Правила берутся из первого найденного места — по убыванию приоритета:
+Rules come from the first place found, in descending priority:
 
-1. файл проекта `docs/agents/agent-diff-rules.md` (для вычитки — `docs/agents/agent-read-doc-rules.md`);
-2. личный файл `~/.config/agent-diff/agent-diff-rules.md` (для вычитки — `agent-read-doc-rules.md`);
-3. по умолчанию — образец в самом скилле: [для разбора](skills/agent-diff/assets/rules.md), [для вычитки](skills/agent-read-doc/assets/rules.md).
+1. the project file `docs/agents/agent-diff-rules.md` (for reading — `docs/agents/agent-read-doc-rules.md`);
+2. the personal file `~/.config/agent-diff/agent-diff-rules.md` (for reading — `agent-read-doc-rules.md`);
+3. by default, the sample inside the skill itself: [for reviews](skills/agent-diff/assets/rules.md), [for reading](skills/agent-read-doc/assets/rules.md).
 
-## Основная ветка git-репозитория
+## Compared with hosted AI reviewers
 
-`agent-diff` учитывает изменения, отталкиваясь от основной ветки репозитория — `main` или `master`. Если ветка задачи создана не от основной, в разбор попадут и правки той ветки, хотя вы их уже видели.
+Hosted reviewers put a bot on your pull requests. `agent-diff` is not a bot: it prepares a change for you to read, on your machine, and lets you ask about any line while you read it.
 
-Пример: `feature-2` создана от `feature-1`, а `feature-1` — от `main`. Разбор `feature-2` покажет правки обеих веток.
+| | agent-diff | CodeRabbit | Greptile | Claude Code Review |
+| --- | --- | --- | --- | --- |
+| Where it runs | your machine, in your browser | vendor cloud | vendor cloud | Anthropic's infrastructure |
+| What it does | prepares a diff for a human to read: noise folded, reading order, notes on the lines | autonomous review bot posting PR comments | autonomous review over an indexed codebase | autonomous multi-agent review of pull requests |
+| When you see it | when you ask for it | on every pull request | on every pull request | on every pull request |
+| Where your code goes | nowhere new: the page is served from your machine, and only the model your agent already runs sees the diff | the vendor's cloud and its model providers | the vendor's cloud and its model providers | Anthropic's infrastructure |
+| Git hosts | any repository you can clone; MR/PR through `gh` or `glab` | GitHub, GitLab, Bitbucket, Azure DevOps | GitHub, GitLab | GitHub only |
+| Price | free, MIT | free for public repositories, paid plans from about $24 per developer per month | from about $30 per seat, review credits on top | Team and Enterprise plans, billed per review |
 
-В таком случае скажите git, что основная ветка — `feature-1`:
+"Local" here means there is no review service in the middle: `agent-diff` runs on your machine and talks to no vendor of its own. Your agent's model still reads the diff — the same model that already read the file when it wrote the change. If the code must not reach a model at all, no AI reviewer will do, including this one.
+
+Figures checked in December 2026; vendors change plans often, so confirm on their pages.
+
+They are complementary. A bot reviews the pull request; `agent-diff` reads anything a bot cannot reach — uncommitted work, a branch on your machine, a PR from another repository, a diff the reviewer already commented on.
+
+## Main branch of the repository
+
+`agent-diff` measures changes against the repository's main branch — `main` or `master`. If your task branch was created from another branch, the review includes that branch's changes too, even though you have already seen them.
+
+Example: `feature-2` was created from `feature-1`, and `feature-1` from `main`. A review of `feature-2` shows the changes of both branches.
+
+In that case, tell git which branch is the main one:
 
 ```bash
 git remote set-head origin feature-1
 ```
 
-Теперь `agent-diff` считает изменения от `feature-1`.
+Now `agent-diff` measures changes from `feature-1`.
 
-Вернуть можно так:
+To switch back:
 
 ```bash
-git remote set-head origin --auto   # спросит у сервера, какая ветка основная
-# или явно
+git remote set-head origin --auto   # ask the server which branch is the default
+# or explicitly
 git remote set-head origin main
 ```
 
-MR и PR тоже считаются от основной ветки: целевую ветку у `gh` и `glab` `agent-diff` не спрашивает. Основная ветка — `<remote>/HEAD` того remote, где лежит цель: у MR — где он найден, иначе `origin`.
+MRs and PRs are also measured from the main branch: `agent-diff` does not ask `gh` or `glab` for the target branch. The main branch is `<remote>/HEAD` of the remote that holds the target — for an MR, the remote where it was found, otherwise `origin`.
+
+## License
+
+[MIT](LICENSE)

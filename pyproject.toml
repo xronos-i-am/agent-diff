@@ -9,6 +9,8 @@ name = "agent-diff"
 dynamic = ["version"]
 description = "Механическая карта MR и side-by-side страница диффа"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 
 requires-python = ">=3.9"
 

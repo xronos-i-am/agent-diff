@@ -58,8 +58,8 @@ const GITHUB_FOCUS_CLS = 'focus-visible:outline focus-visible:outline-2 focus-vi
 const MODE_BADGE_CLS = 'badge badge-sm shrink-0 whitespace-nowrap font-semibold';
 // Тем же зелёным GitHub красится бейдж режима: рядом с New issue они обозначают «работает» и «действие»
 const MODE_BADGE_ON_CLS = `${MODE_BADGE_CLS} border-transparent bg-[var(--gh-green)] text-white`;
-// Потеря канала видна словом «не слушает», а не только красным цветом
-const MODE_BADGE_OFF_CLS = `${MODE_BADGE_CLS} badge-error`;
+// Потеря канала видна словом «не ждёт», а не только жёлтым цветом: сообщения при этом не теряются
+const MODE_BADGE_OFF_CLS = `${MODE_BADGE_CLS} badge-warning`;
 const FEEDBACK_BTN_CLS =
   'h-8 shrink-0 inline-flex items-center rounded-md border border-[rgba(31,35,40,0.15)] bg-[var(--gh-green)] px-4 text-sm font-medium text-white whitespace-nowrap cursor-pointer hover:bg-[var(--gh-green-hover)] dark:border-[rgba(240,246,252,0.1)]';
 const REPO_BTN_CLS =
@@ -128,15 +128,15 @@ export function Toolbar({
 
   const reasking = Boolean(reask && reask.state === 'ok');
   const hasThinking = thinkingIds.length > 0;
-  const showThinking = !view && agentOff === null && (hasThinking || reasking);
+  const showThinking = !view && (hasThinking || reasking);
   const counterText = view ? `💬 ${counts.total}` : `💬 ${counts.total} · ⏳ ${counts.waiting}`;
   const counterTitle = view
     ? `Тредов: ${counts.total}`
     : `Тредов: ${counts.total}; ждут ответа: ${counts.waiting}; непрочитанных сообщений агента: ${unreadCount}`;
-  // Слово показывает режим разбора, а «не слушает» — потерю канала; цвет только повторяет состояние
+  // Слово показывает режим разбора, а «не ждёт» — состояние слушателя; цвет только повторяет состояние
   const modeTitle = agentOff ?? MODE_TITLES[mode];
   const modeBadge = agentOff
-    ? {cls: MODE_BADGE_OFF_CLS, text: `${mode} · не слушает`}
+    ? {cls: MODE_BADGE_OFF_CLS, text: `${mode} · не ждёт`}
     : {cls: MODE_BADGE_ON_CLS, text: mode};
 
   return (
@@ -198,7 +198,6 @@ export function Toolbar({
               type="button"
               class={ACTION_BTN_CLS}
               data-a="reanalyze"
-              hidden={Boolean(agentOff)}
               title="Разобрать текущее рабочее дерево заново"
               onClick={() => confirmRef.current?.showModal()}
             >

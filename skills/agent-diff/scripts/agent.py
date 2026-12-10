@@ -34,16 +34,13 @@ def done(display, page_closed=False):
 MESSAGE_CODE_LINES = 40
 # Ответ в треде напоминает агенту его последний ответ в нём: начала хватает, чтобы узнать разговор
 REPLY_LINES = 5
-# Сколько next ждёт сообщений без --wait, прежде чем выйти пустым: обычный вызов шелла у Codex ограничен
-# 5 минутами, а висящую дольше команду харнесс убил бы, не дав ей сказать, что делать дальше.
-# Фоновой команде SKILL.md велит --wait 540: каждый её выход будит агента, а фон у Kimi Code по умолчанию
-# живёт 10 минут, у Claude Code — 30
-NEXT_WAIT = 240
 
 
 def wait_arg(wait):
-    """Ключ --wait для команд, которые next и reply печатают агенту: цикл ждёт так же долго, как начатый."""
-    return "" if wait is None else f" --wait {wait:g}"
+    """Ключ --wait для команд, которые next и reply печатают агенту: цикл ждёт так же долго, как начатый.
+
+    Без ограничения (`None` или `0`) подсказка ключа не несёт: следующее ожидание тоже не прерывается по времени."""
+    return "" if wait is None or wait == 0 else f" --wait {wait:g}"
 
 
 def annotate(path, ops, client=None):
@@ -320,79 +317,101 @@ def _mark_delivered(path, last_id, client):
 
 
 def wait_page_reload(path, timings):
-    """Даёт странице перезагрузиться: маркер закрытия, не снятый за page_close_wait, — настоящее закрытие."""
-    deadline = time.time() + timings.page_close_wait
-    while catalog.page_closed(path) and time.time() < deadline:
+    """Даёт странице перезагрузиться: маркер закрытия, не снятый за page_close_wait, — настоящее закрытие.
+
+    Срок считается по монотонным часам: подмена time.time в тестах не задерживает паузу навсегда."""
+    deadline = time.monotonic() + timings.page_close_wait
+    while catalog.page_closed(path) and time.monotonic() < deadline:
         time.sleep(max(0.01, timings.listen_poll))
 
 
 def next_messages(path, wait=None, client=None, timings=None):
-    """Ждёт сообщения человека, которые агент ещё не получил (id > delivered), и возвращает ответ `next`."""
+    """Ждёт сообщения человека, которые агент ещё не получил (id > delivered), и возвращает ответ `next`.
+
+    Без ограничения времени (`wait is None` или `0`) ожидание прерывается только сообщениями, закрытием
+    страницы, остановкой сервера или новым ожиданием: подсказка следующей команды ключа --wait не несёт."""
     client = client if client is not None else HttpClient()
     timings = timings if timings is not None else Timings()
     me = catalog.take_wait(path)
-    deadline = time.time() + (NEXT_WAIT if wait is None else wait)
+    deadline = None if wait is None or wait == 0 else time.time() + wait
     page_grace = False
-    while True:
-        catalog.touch_alive(path)
-        # Страница закрылась: короткая пауза на перезагрузку, иначе сообщения идут агенту с page_closed.
-        # Перезагрузка сняла маркер — пауза снова заряжена для следующего закрытия в этом же ожидании
-        if catalog.page_closed(path):
-            if not page_grace:
-                page_grace = True
-                wait_page_reload(path, timings)
-        else:
-            page_grace = False
-        # Под замком: прежний вызов, ещё не заметивший нового, не напечатает то же сообщение второй раз
-        with catalog.next_lock(path):
-            if not catalog.owns_wait(path, me):
-                return {
-                    "state": STATE_SUPERSEDED,
-                    "messages": [],
-                    "display": "ожидание перешло к новому вызову next или reply: этот вышел, звать заново не нужно",
-                    "next_cmd": None,
-                }
-            journal = catalog.load_journal(path)
-            seen = journal.delivered
-            fresh = [r for r in journal.human_messages() if r["id"] > seen]
-            closed = catalog.page_closed(path)
-            if fresh:
-                # Внешние треды читаются один раз на пачку, а не на каждое сообщение
-                threads = external.index_threads(catalog.read_threads(path))
-                blocks = [message_block(path, r, journal, wait, threads, closed) for r in fresh]
-                if closed:
-                    blocks.append("страница закрыта: ответьте в чате — окно не откроется")
+    checked_at = 0.0
+    catalog.touch_alive(path)
+    try:
+        # [BR-5] Пока цикл идёт, замок слушателя удерживается: сервер видит ожидание без отметки agent.alive
+        with catalog.listener_lock(path):
+            while True:
+                catalog.touch_alive(path)
+                # Страница закрылась: короткая пауза на перезагрузку, иначе сообщения идут агенту с page_closed.
+                # Перезагрузка сняла маркер — пауза снова заряжена для следующего закрытия в этом же ожидании
+                if catalog.page_closed(path):
+                    if not page_grace:
+                        page_grace = True
+                        wait_page_reload(path, timings)
                 else:
-                    blocks.append(
-                        "ждать следующих: ответ на последнее сообщение ждёт сам, а без строки «ответ — текст в stdin» — "
-                        f"{next_cmd(path, wait)}"
-                    )
-                _mark_delivered(path, fresh[-1]["id"], client)
-                payload = {
-                    "state": STATE_MESSAGES,
-                    "messages": [message(path, r, journal, wait, threads, closed) for r in fresh],
-                    "display": "\n".join(blocks),
-                    "next_cmd": None if closed else next_cmd(path, wait),
-                }
+                    page_grace = False
+                # Под замком: прежний вызов, ещё не заметивший нового, не напечатает то же сообщение второй раз
+                with catalog.next_lock(path):
+                    if not catalog.owns_wait(path, me):
+                        return {
+                            "state": STATE_SUPERSEDED,
+                            "messages": [],
+                            "display": "ожидание перешло к новому вызову next или reply: этот вышел, звать заново не нужно",
+                            "next_cmd": None,
+                        }
+                    journal = catalog.load_journal(path)
+                    seen = journal.delivered
+                    fresh = [r for r in journal.human_messages() if r["id"] > seen]
+                    closed = catalog.page_closed(path)
+                    if fresh:
+                        # Внешние треды читаются один раз на пачку, а не на каждое сообщение
+                        threads = external.index_threads(catalog.read_threads(path))
+                        blocks = [message_block(path, r, journal, wait, threads, closed) for r in fresh]
+                        if closed:
+                            blocks.append("страница закрыта: ответьте в чате — окно не откроется")
+                        else:
+                            blocks.append(
+                                "ждать следующих: ответ на последнее сообщение ждёт сам, а без строки «ответ — текст в stdin» — "
+                                f"{next_cmd(path, wait)}"
+                            )
+                        _mark_delivered(path, fresh[-1]["id"], client)
+                        payload = {
+                            "state": STATE_MESSAGES,
+                            "messages": [message(path, r, journal, wait, threads, closed) for r in fresh],
+                            "display": "\n".join(blocks),
+                            "next_cmd": None if closed else next_cmd(path, wait),
+                        }
+                        if closed:
+                            payload["page_closed"] = True
+                        return payload
+                # Страница закрыта, а сообщений нет: разбор окончен, окно само не возвращается
                 if closed:
-                    payload["page_closed"] = True
-                return payload
-        # Страница закрыта, а сообщений нет: разбор окончен, окно само не возвращается
-        if closed:
-            return done("разбор окончен: страница закрыта", page_closed=True)
-        # Сообщения уже напечатаны: последний комментарий перед закрытием страницы не теряется
-        if not client.has_server(path):
-            return done("разбор окончен: страница закрыта")
-        if time.time() >= deadline:
-            if client.is_gone(path):
-                return done(f"разбор окончен: {SERVER_GONE}")
-            return {
-                "state": STATE_EMPTY,
-                "messages": [],
-                "display": f"сообщений нет — ждать дальше: {next_cmd(path, wait)}",
-                "next_cmd": next_cmd(path, wait),
-            }
-        time.sleep(timings.listen_poll)
+                    return done("разбор окончен: страница закрыта", page_closed=True)
+                # Сообщения уже напечатаны: последний комментарий перед закрытием страницы не теряется
+                if not client.has_server(path):
+                    return done("разбор окончен: страница закрыта")
+                now = time.time()
+                if deadline is not None and now >= deadline:
+                    if client.is_gone(path):
+                        return done(f"разбор окончен: {SERVER_GONE}")
+                    return {
+                        "state": STATE_EMPTY,
+                        "messages": [],
+                        "display": f"сообщений нет — ждать дальше: {next_cmd(path, wait)}",
+                        "next_cmd": next_cmd(path, wait),
+                    }
+                # Периодическая проверка падения сервера: при SIGKILL он сам не удаляет server.url
+                if now - checked_at >= timings.server_check:
+                    checked_at = now
+                    if client.is_gone(path):
+                        return done(f"разбор окончен: {SERVER_GONE}")
+                time.sleep(timings.listen_poll)
+    finally:
+        # Свежая отметка на выходе сглаживает паузу до следующего next в синхронном режиме
+        try:
+            catalog.touch_alive(path)
+        except OSError:
+            pass
 
 
 def send_reply(path, message_id, text, wait=None, client=None, timings=None):
@@ -452,7 +471,7 @@ def serve_page(path, reopen=False, wait=None, *, open_fn=None, client=None, timi
             f"страница закрыта — окно не открывается без --reopen; открыть заново: {TOOL} serve {path} --reopen",
             page_closed=True,
         )
-    # [INV-1] Слушатель включается до открытия вкладки: страница не успевает показать «Агент не слушает»
+    # [INV-1] Слушатель включается до открытия вкладки: страница не успевает показать «не ждёт»
     catalog.touch_alive(path)
     opener = open_fn if open_fn is not None else open_page
     code, opened = opener(path, auto=not reopen)

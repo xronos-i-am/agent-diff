@@ -12,9 +12,9 @@
                                 выводит нарушения в stderr и завершается с кодом 1) и печатает выданные #N
   agent-diff serve DIR [--reopen] [--wait S]
                                 поднять сервер страницы, открыть окно и сразу ждать сообщений; agent.alive
-                                свежий до открытия вкладки, поэтому страница не пишет «Агент не слушает».
+                                свежий до открытия вкладки, поэтому страница не пишет «не ждёт».
                                 --reopen — переоткрыть закрытую страницу или поднять погасший сервер.
-                                --wait — сколько секунд ждать (по умолчанию 240)
+                                --wait — сколько секунд ждать (по умолчанию без ограничения; 0 — тоже)
   agent-diff next DIR [--wait S]
                                 ждать сообщения со страницы, которые агент ещё не получил, и вывести их
                                 одной пачкой; без них выходит по таймауту или вслед за сервером
@@ -102,14 +102,16 @@ def parse_pos_int(raw, label):
     return int(raw)
 
 
-def positive_wait(raw):
-    """Срок ожидания serve/next/reply: конечное положительное число секунд; иначе ошибка аргументов."""
+def parse_wait(raw):
+    """Срок ожидания serve/next/reply: неотрицательное конечное число секунд; 0 — без ограничения времени.
+
+    Отрицательное, нечисловое или бесконечное значение — ошибка аргументов CLI (код 2)."""
     try:
         value = float(raw)
     except ValueError:
-        raise argparse.ArgumentTypeError("--wait — положительное число секунд") from None
-    if not math.isfinite(value) or value <= 0:
-        raise argparse.ArgumentTypeError("--wait — положительное число секунд")
+        raise argparse.ArgumentTypeError("--wait — неотрицательное число секунд") from None
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError("--wait — неотрицательное число секунд")
     return value
 
 
@@ -136,16 +138,16 @@ def main():
     serve_cmd = commands.add_parser("serve", help="поднять сервер, открыть страницу и ждать сообщений")
     serve_cmd.add_argument("dir", metavar="DIR", help="каталог разметки")
     serve_cmd.add_argument("--reopen", action="store_true", help="переоткрыть закрытую страницу или погасший сервер")
-    serve_cmd.add_argument("--wait", type=positive_wait, metavar="S", help="сколько секунд ждать сообщений")
+    serve_cmd.add_argument("--wait", type=parse_wait, metavar="S", help="сколько секунд ждать сообщений")
 
     next_cmd_parser = commands.add_parser("next", help="ждать и напечатать неполученные сообщения")
     next_cmd_parser.add_argument("dir", metavar="DIR", help="каталог разметки")
-    next_cmd_parser.add_argument("--wait", type=positive_wait, metavar="S", help="сколько секунд ждать сообщений")
+    next_cmd_parser.add_argument("--wait", type=parse_wait, metavar="S", help="сколько секунд ждать сообщений")
 
     reply = commands.add_parser("reply", help="ответить из stdin на сообщение и дальше ждать")
     reply.add_argument("dir", metavar="DIR", help="каталог разметки")
     reply.add_argument("n", metavar="N", help="номер сообщения, на которое отвечает агент")
-    reply.add_argument("--wait", type=positive_wait, metavar="S", help="сколько секунд ждать следующих сообщений")
+    reply.add_argument("--wait", type=parse_wait, metavar="S", help="сколько секунд ждать следующих сообщений")
 
     ask = commands.add_parser("ask", help="задать вопрос человеку на странице")
     ask.add_argument("dir", metavar="DIR", help="каталог разметки")

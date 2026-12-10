@@ -51,11 +51,11 @@ class ListeningTest(unittest.TestCase):
     def test_no_agent_alive(self):
         self.assertFalse(listening(NOW, None, self.timings))
 
-    def test_agent_answering_within_ttl_still_listens(self):
-        self.assertTrue(listening(NOW, NOW - self.timings.listen_ttl + 1, self.timings))
+    def test_agent_answering_within_grace_still_listens(self):
+        self.assertTrue(listening(NOW, NOW - self.timings.listen_grace + 1, self.timings))
 
     def test_stale_agent_alive(self):
-        self.assertFalse(listening(NOW, NOW - self.timings.listen_ttl - 1, self.timings))
+        self.assertFalse(listening(NOW, NOW - self.timings.listen_grace - 1, self.timings))
 
 
 class ShouldStopTest(unittest.TestCase):
@@ -415,6 +415,40 @@ class SessionTest(unittest.TestCase):
         msg = session.journal.add_human_message({"text": "поправь"})
         session.reply({"id": msg["id"], "text": "готово"})
         self.assertEqual(calls, [True])
+
+    def test_active_listener_lock_keeps_listening_past_ten_minutes(self):
+        """При удержании listener_lock состояние агента остаётся слушает дольше 10 минут."""
+        now = [1000.0]
+        session = self.make_session(timings=Timings(), clock=lambda: now[0])
+        with catalog.listener_lock(self.dir):
+            now[0] += 1000.0
+            res = session.alive({"tab": "t1"})
+        self.assertTrue(res["listening"])
+
+    def test_unanswered_delivered_message_keeps_listening_past_ten_minutes(self):
+        """Доставленное неотвеченное сообщение держит агента в работе дольше 10 минут, а недоставленное — нет."""
+        now = [1000.0]
+        session = self.make_session(timings=Timings(), clock=lambda: now[0])
+        msg = session.journal.add_human_message({"text": "посмотри"})
+        now[0] += 1000.0
+        # Пока агент не получил сообщение, статус остаётся «не ждёт»
+        self.assertFalse(session.alive({"tab": "t1"})["listening"])
+        # После доставки агент считается «в работе» до ответа
+        session.journal.mark_delivered(msg["id"])
+        self.assertTrue(session.alive({"tab": "t1"})["listening"])
+
+    def test_restart_grace_boundary_30_seconds(self):
+        """Пауза перезапуска ровно 30 с — ещё слушает; 31 с без замка и неотвеченных — не ждёт."""
+        now = [1000.0]
+        timings = Timings()
+        session = self.make_session(timings=timings, clock=lambda: now[0])
+        catalog.touch_alive(self.dir)
+        os.utime(catalog.alive_file(self.dir), (now[0], now[0]))
+
+        now[0] = 1030.0
+        self.assertTrue(session.alive({"tab": "t1"})["listening"])
+        now[0] = 1031.0
+        self.assertFalse(session.alive({"tab": "t1"})["listening"])
 
 
 if __name__ == "__main__":

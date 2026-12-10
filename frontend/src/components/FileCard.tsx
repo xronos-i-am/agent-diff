@@ -20,7 +20,6 @@ export interface FileCardProps {
   view: boolean;
   threads: Thread[];
   actions: ThreadActions;
-  agentOff: string | null;
   onToggleOpen: (open: boolean) => void;
   onCopyPath: (path: string) => Promise<boolean>;
   // Комментарий к файлу целиком: поповер встаёт у нажатой кнопки
@@ -40,7 +39,6 @@ export function FileCard({
   view,
   threads,
   actions,
-  agentOff,
   onToggleOpen,
   onCopyPath,
   onCommentFile,
@@ -109,11 +107,10 @@ export function FileCard({
         {!view && (
           <button
             type="button"
-            class="flex-none px-1 border-0 bg-transparent text-base-content hover:text-primary cursor-pointer leading-none disabled:opacity-40 disabled:cursor-not-allowed"
+            class="flex-none px-1 border-0 bg-transparent text-base-content hover:text-primary cursor-pointer leading-none"
             data-a="comment-file"
-            title={agentOff ?? 'комментировать файл'}
+            title="комментировать файл"
             aria-label="комментировать файл"
-            disabled={Boolean(agentOff)}
             onClick={handleComment}
           >
             💬

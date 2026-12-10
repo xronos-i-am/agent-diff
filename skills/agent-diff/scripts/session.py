@@ -56,9 +56,9 @@ class Timings:
 
     # Вкладка шлёт alive раз в минуту: молчит три — закрыта, даже если bye не дошёл
     tab_ttl: float = 180
-    # next трогает agent.alive всё время, пока ждёт сообщений, сколько бы ни шёл его --wait, а между вызовами
-    # агент отвечает на прошлую пачку: файл старше пяти минут — агент не слушает, а не занят ответом
-    listen_ttl: float = 5 * 60
+    # next трогает agent.alive всё время, пока ждёт сообщений, и ещё раз на выходе: замок agent.lock держится
+    # всё ожидание, а пауза перезапуска 30 с сглаживает промежуток между вызовами next в синхронном режиме
+    listen_grace: float = 30.0
     # Сколько POST message ждёт, пока next напечатает сообщение агенту: агент, который ждёт, получает его сразу,
     # а занятый ответом — следующим вызовом, и страница ставит сообщение в очередь
     deliver_wait: float = 10 if POLL_SCALE else 0.3
@@ -81,6 +81,8 @@ class Timings:
     window_launch_wait: float = 1.0 if POLL_SCALE else 0.2
     # next трогает agent.alive раз в 0,5 с: чаще проверять незачем
     listen_poll: float = 0.5 * POLL_SCALE
+    # Без --wait у next нет срока, когда проверить смерть сервера: is_gone спрашивают раз в столько секунд
+    server_check: float = 5.0 * POLL_SCALE
     # Как часто сервер снимает рабочее дерево, пока страница ждёт событий: снимок стоит сотые доли секунды,
     # а правка агента появляется на странице с такой задержкой
     refresh_every: float = 1.5
@@ -109,12 +111,15 @@ def pending_events(path, version, keys=(), journal=None):
     return {}
 
 
-def listening(now, alive_mtime, timings):
-    """Агент слушает, пока next трогал agent.alive не раньше listen_ttl назад.
+def listening(now, alive_mtime, timings, *, active=False, has_unanswered=False):
+    """Слушает ли агент: держит замок ожидания, ещё не ответил на сообщение или отметился не раньше паузы.
 
-    Сообщение, которое ждёт доставки, ещё не значит, что агент не слушает: он отвечает на прошлую пачку,
-    а сообщение уйдёт со следующим вызовом."""
-    return alive_mtime is not None and now - alive_mtime <= timings.listen_ttl
+    `active` — запущено ожидание next/serve: оно не протухает по времени. `has_unanswered` — в переписке
+    есть неотвеченное сообщение: агент «в работе», пока не ответит. Иначе действует пауза перезапуска
+    listen_grace: короткий промежуток между вызовами next в синхронном режиме не делает агента «не ждёт»."""
+    if active or has_unanswered:
+        return True
+    return alive_mtime is not None and now - alive_mtime <= timings.listen_grace
 
 
 def should_stop(now, started, tabs, bye_at, agent, idle_limit, timings, window_closed=False, page_closed_at=0.0):
@@ -208,7 +213,13 @@ class ReviewSession:
         # agent.alive от прошлого разбора в том же каталоге не значит, что этого сервера кто-то ждёт
         if mtime is not None and mtime < self.started:
             mtime = None
-        return listening(self.clock(), mtime, self.timings)
+        return listening(
+            self.clock(),
+            mtime,
+            self.timings,
+            active=catalog.listener_active(self.path),
+            has_unanswered=self.journal.has_unanswered(),
+        )
 
     def _page_state_locked(self, now):
         if any(now - t <= self.timings.tab_ttl for t in self.tabs.values()):

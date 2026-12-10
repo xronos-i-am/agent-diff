@@ -129,7 +129,7 @@ test('heartbeat: 5 с, пока агент не слушает, 60 с, когд�
   session.scheduleHeartbeat();
   await flush();
   assert.equal(aliveCount(calls), 1);
-  assert.match(session.agentOff ?? '', /не слушает/);
+  assert.match(session.agentOff ?? '', /не ждёт/);
 
   t.mock.timers.tick(5000);
   await flush();
@@ -148,13 +148,13 @@ test('heartbeat: 5 с, пока агент не слушает, 60 с, когд�
   await flush();
   assert.equal(aliveCount(calls), 4);
 
-  // Сервер страницы молчит: сообщение об ошибке и быстрый heartbeat
+  // Сервер страницы молчит: состояние канала не меняется, а быстрый heartbeat повторяет запрос
   broken = true;
   const before = aliveCount(calls);
   t.mock.timers.tick(60000);
   await flush();
   assert.equal(aliveCount(calls), before + 1);
-  assert.match(session.agentOff ?? '', /Сервер страницы не отвечает/);
+  assert.equal(session.agentOff, null);
   t.mock.timers.tick(5000);
   await flush();
   assert.equal(aliveCount(calls), before + 2);
@@ -171,12 +171,12 @@ test('индикатор: первый ответ молчит, а тост — 
     },
   });
 
-  // Загрузка без слушателя: красное состояние есть, тоста нет
+  // Загрузка без слушателя: мягкое состояние есть, тоста нет
   assert.equal(session.agentKnown, false);
   session.scheduleHeartbeat();
   await flush();
   assert.equal(session.agentKnown, true);
-  assert.match(session.agentOff ?? '', /не слушает/);
+  assert.match(session.agentOff ?? '', /не ждёт/);
   assert.deepEqual(toasts, []);
 
   // Агент начал слушать: индикатор зеленеет без тоста
@@ -186,24 +186,24 @@ test('индикатор: первый ответ молчит, а тост — 
   assert.equal(session.agentOff, null);
   assert.deepEqual(toasts, []);
 
-  // Слушал и перестал: один тост, повторный красный его не дублирует
+  // Слушал и перестал: один мягкий тост, повторный жёлтый его не дублирует
   listening = false;
   session.scheduleHeartbeat();
   await flush();
-  assert.deepEqual(toasts, ['Агент не слушает: комментарии не дойдут']);
+  assert.deepEqual(toasts, ['Агент сейчас не ждёт сообщений: написанное сохранится и дойдёт, когда он вернётся']);
   session.scheduleHeartbeat();
   await flush();
   assert.equal(toasts.length, 1);
 
-  // Сервер пропал из зелёного: другой текст, тоже один тост
+  // Сервер пропал из зелёного: отдельного SERVER_OFF больше нет — состояние и тосты не меняются
   listening = true;
   session.scheduleHeartbeat();
   await flush();
   broken = true;
   session.scheduleHeartbeat();
   await flush();
-  assert.match(session.agentOff ?? '', /Сервер страницы не отвечает/);
-  assert.deepEqual(toasts.slice(1), ['Сервер страницы не отвечает: комментарии не дойдут']);
+  assert.equal(session.agentOff, null);
+  assert.deepEqual(toasts.slice(1), []);
   session.dispose();
 });
 
@@ -527,8 +527,8 @@ test('фидбек уходит без слушающего агента: action
   assert.equal((draftCall.body as {action?: string}).action, 'write_draft');
 
   assert.deepEqual(toasts, [
-    'Агент не слушает — https://github.com/o/r/issues/new',
-    'Агент не слушает — https://github.com/o/r/issues/new',
+    'Агент сейчас не ждёт — https://github.com/o/r/issues/new',
+    'Агент сейчас не ждёт — https://github.com/o/r/issues/new',
   ]);
   assert.deepEqual(
     session.talk.general().map(t => t.text),
@@ -537,21 +537,21 @@ test('фидбек уходит без слушающего агента: action
   session.dispose();
 });
 
-test('toReview и toIssue: фиксированные просьбы в подходящий тред, отказ при молчащем агенте', async () => {
+test('toReview и toIssue: фиксированные просьбы в подходящий тред, в том числе пока агент не ждёт', async () => {
   const {session, calls, toasts} = setup(
     page({review: {kind: 'pr', number: 1}, delivered: 2, discussions: [feedback()]}),
     {
       alive: () => ({listening: false, delivered: 2}),
-      message: () => ({id: 10, delivered: true}),
+      message: () => ({id: 10, delivered: false}),
     },
   );
-  // Пока агент не слушает, просьба не уходит: тост вместо зависшего сообщения
+  // Агент не ждёт — просьба всё равно уходит: сообщение сохраняется и дождётся его возвращения
   session.scheduleHeartbeat();
   await flush();
   const [reviewThread] = session.talk.general();
   await session.toIssue(reviewThread.key);
-  assert.equal(calls.filter(call => call.action === 'message').length, 0);
-  assert.match(toasts[0], /не слушает/);
+  assert.equal(calls.filter(call => call.action === 'message').length, 1);
+  assert.deepEqual(toasts, []);
 
   // Агент слушает: «Создать issue» отвечает в корень фидбека мягкой просьбой и действием create_issue
   const listening = setup(
@@ -630,13 +630,16 @@ test('reanalyze: просьба, отказ от второй, очистка ч
   await broken.session.reanalyze();
   assert.deepEqual(broken.session.reask, {state: 'fail', analyzed: 'a1', err: 'нет сервера'});
 
-  // Молчащий агент: просьба не уходит вовсе
-  const off = setup(page(), {alive: () => ({listening: false, delivered: 0})});
+  // Агент не ждёт: просьба всё равно уходит и ждёт возвращения агента в состоянии late
+  const off = setup(page(), {
+    alive: () => ({listening: false, delivered: 0}),
+    message: () => ({id: 8, delivered: false}),
+  });
   off.session.scheduleHeartbeat();
   await flush();
   await off.session.reanalyze();
-  assert.equal(off.session.reask, null);
-  assert.equal(off.calls.filter(call => call.action === 'message').length, 0);
+  assert.equal(off.session.reask?.state, 'late');
+  assert.equal(off.calls.filter(call => call.action === 'message').length, 1);
   session.dispose();
   broken.session.dispose();
   off.session.dispose();
@@ -751,5 +754,34 @@ test('bye шлёт keepalive и глотает ошибку, resume возвра
   session.resume();
   await flush();
   assert.equal(aliveCount(calls), 1);
+  session.dispose();
+});
+
+test('в состоянии «не ждёт» отправка сообщений и действий не блокируется', async () => {
+  const {session, calls} = setup(
+    page({
+      review: {kind: 'pr', number: 1},
+      feedback: 'https://github.com/o/r/issues/new',
+      delivered: 2,
+      discussions: [agent(), feedback()],
+    }),
+    {
+      alive: () => ({listening: false, delivered: 2}),
+      message: () => ({id: 99, delivered: false}),
+    },
+  );
+
+  session.scheduleHeartbeat();
+  await flush();
+  assert.ok(session.agentOff);
+
+  const picked = session.talk.select({path: 'a.py', side: 'new', start: 1, end: 1, code: 'x'});
+  await session.sendMessage(picked, 'сообщение при не ждёт', []);
+  await session.toReview(session.talk.fileThreads(0)[0].key);
+  await session.toIssue(session.talk.general()[0].key);
+  await session.reanalyze();
+
+  const sent = calls.filter(c => c.action === 'message');
+  assert.equal(sent.length, 4);
   session.dispose();
 });

@@ -793,18 +793,14 @@ export function App({initialData, categories}: AppProps) {
     };
   }, [view, session]);
 
-  // Общий вход в поповер: без слушающего агента — тост, а открытый черновик не теряется
+  // Общий вход в поповер: открытый черновик не теряется
   const guardAsk = useCallback((): boolean => {
-    if (session.agentOff) {
-      showToast(session.agentOff);
-      return false;
-    }
     if (askRef.current.open && askPopoverRef.current?.hasDraft()) {
       askPopoverRef.current?.bringIntoView();
       return false;
     }
     return true;
-  }, [session, showToast]);
+  }, []);
 
   const handleReply = useCallback(
     (threadKey: number, anchorEl: HTMLElement) => {
@@ -890,7 +886,7 @@ export function App({initialData, categories}: AppProps) {
         return;
       }
       const p = cur.picked;
-      if (!p || session.agentOff) return;
+      if (!p) return;
       closeAsk();
       await session.sendMessage(p, text, images);
     },
@@ -1181,7 +1177,6 @@ export function App({initialData, categories}: AppProps) {
         view={view}
         threads={talk.fileThreads(fileIndex)}
         actions={threadActions}
-        agentOff={session.agentOff}
         onToggleOpen={nextOpen => setFileOpen(fileIndex, nextOpen)}
         onCopyPath={handleCopyPath}
         onCommentFile={anchorEl => handleCommentFile(fileIndex, anchorEl)}
@@ -1368,7 +1363,6 @@ export function App({initialData, categories}: AppProps) {
           title={ask.title}
           code={ask.code}
           reference={ask.reference}
-          agentOff={ask.edit || ask.feedback ? null : session.agentOff}
           canRequestDelete={Boolean(ask.picked?.rows.length)}
           edit={ask.edit}
           feedback={ask.feedback}

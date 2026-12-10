@@ -271,7 +271,6 @@ export interface AskPopoverProps {
   title: string;
   code: string;
   reference: ReferenceElement | null;
-  agentOff: string | null;
   // Есть выделение, к которому относится просьба: у нового сообщения это строки, у ответа и правки — нет
   canRequestDelete?: boolean;
   // Правка уже отправленного сообщения: прежний текст в поле, кнопка «Сохранить» и подпись правки
@@ -295,7 +294,6 @@ export function AskPopover({
   title,
   code,
   reference,
-  agentOff,
   canRequestDelete = false,
   edit = null,
   feedback = false,
@@ -349,7 +347,7 @@ export function AskPopover({
   const submit = (action?: DiscussionAction) => {
     const trimmed = taRef.current?.value.trim() || '';
     const images = edit ? edit.images : pendingRef.current;
-    if ((!trimmed && !images.length) || agentOff) return;
+    if (!trimmed && !images.length) return;
     onSend(trimmed, {action, images});
   };
 
@@ -466,7 +464,6 @@ export function AskPopover({
         id="ask-btn"
         class="btn btn-sm btn-primary text-base shadow-md absolute z-30"
         ref={btnRef}
-        disabled={Boolean(agentOff)}
         style={{display: buttonVisible && !askOpen ? 'inline-flex' : 'none'}}
         onClick={onOpenFromButton}
       >
@@ -577,20 +574,13 @@ export function AskPopover({
             class={SEND_BTN_CLS}
             data-a="send"
             aria-keyshortcuts={submitHotkey.aria}
-            disabled={Boolean(agentOff)}
             onClick={() => submit(primaryAction)}
           >
             {feedback ? 'Создать issue' : edit ? 'Сохранить' : 'Отправить агенту'}
             <KeyHint hotkey={submitHotkey} />
           </button>
           {feedback && (
-            <button
-              type="button"
-              class="btn btn-sm text-base"
-              data-a="draft"
-              disabled={Boolean(agentOff)}
-              onClick={() => submit('write_draft')}
-            >
+            <button type="button" class="btn btn-sm text-base" data-a="draft" onClick={() => submit('write_draft')}>
               Показать черновик
             </button>
           )}

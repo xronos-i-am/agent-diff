@@ -732,5 +732,105 @@ class ServePageTest(unittest.TestCase):
         self.assertEqual(self.open_calls, [])
 
 
+class WaitWithoutTimeoutTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        with open(os.path.join(self.dir, "map.json"), "w") as f:
+            json.dump({"title": "t", "head": "h", "files": []}, f)
+        self.timings = Timings(listen_poll=0.01, page_close_wait=0.01)
+        self.session = ReviewSession(self.dir, timings=self.timings)
+        self.client = InProcessClient(self.session)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def test_wait_none_does_not_timeout_and_returns_messages(self):
+        """Ожидание без ограничения времени не прерывается по сроку и возвращает next_cmd без --wait."""
+        now = [1000.0]
+        calls = [0]
+
+        def fake_time():
+            calls[0] += 1
+            if calls[0] == 2:
+                now[0] += 300.0
+            if calls[0] == 4:
+                self.session.journal.add_human_message(MESSAGE)
+            return now[0]
+
+        with mock.patch("agent.time.time", side_effect=fake_time):
+            payload = next_messages(self.dir, None, client=self.client, timings=self.timings)
+
+        self.assertEqual(payload["state"], "messages")
+        self.assertEqual(payload["next_cmd"], f"{TOOL} next {self.dir}")
+        self.assertNotIn("--wait", payload["messages"][0]["reply_cmd"])
+
+    def test_wait_none_exits_done_on_page_closed_after_long_pause(self):
+        """Ожидание без ограничения времени завершается итогом done при закрытии страницы после долгой паузы."""
+        now = [1000.0]
+        calls = [0]
+
+        def fake_time():
+            calls[0] += 1
+            if calls[0] == 2:
+                now[0] += 300.0
+            if calls[0] == 4:
+                catalog.mark_page_closed(self.dir)
+            return now[0]
+
+        with mock.patch("agent.time.time", side_effect=fake_time):
+            payload = next_messages(self.dir, None, client=self.client, timings=self.timings)
+
+        self.assertEqual(payload["state"], "done")
+        self.assertTrue(payload.get("page_closed"))
+
+    def test_wait_none_exits_superseded_after_long_pause(self):
+        """Ожидание без ограничения времени завершается superseded при перехвате новым ожиданием."""
+        now = [1000.0]
+        calls = [0]
+
+        def fake_time():
+            calls[0] += 1
+            if calls[0] == 2:
+                now[0] += 300.0
+            if calls[0] == 4:
+                catalog.take_wait(self.dir)
+            return now[0]
+
+        with mock.patch("agent.time.time", side_effect=fake_time):
+            payload = next_messages(self.dir, None, client=self.client, timings=self.timings)
+
+        self.assertEqual(payload["state"], "superseded")
+        self.assertIsNone(payload["next_cmd"])
+
+    def test_wait_none_detects_crashed_server_via_is_gone(self):
+        """Ожидание без ограничения времени обнаруживает падение сервера через is_gone и возвращает done."""
+        gone = [False]
+
+        class CrashingClient(InProcessClient):
+            def has_server(self, path):
+                return True
+
+            def is_gone(self, path):
+                return gone[0]
+
+        client = CrashingClient(self.session)
+        result = {}
+
+        def runner():
+            result["payload"] = next_messages(self.dir, None, client=client, timings=self.timings)
+
+        thread = threading.Thread(target=runner)
+        thread.start()
+        time.sleep(0.05)
+        gone[0] = True
+        thread.join(0.5)
+        alive = thread.is_alive()
+        if alive:
+            catalog.mark_page_closed(self.dir)
+            thread.join(1.0)
+        self.assertFalse(alive, "next_messages не обнаружил падение сервера через is_gone")
+        self.assertEqual(result["payload"]["state"], "done")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1042,16 +1042,16 @@ class PageUiTest(unittest.TestCase):
             for route in held:
                 route.fulfill(status=200, content_type="application/json", body='{"listening": false, "delivered": 0}')
 
-            # Слово остаётся режимом, а «не слушает» появляется в бейдже: цвет — не единственная подсказка
+            # Слово остаётся режимом, а «не ждёт» появляется в мягком предупреждающем бейдже
             page.wait_for_selector('#barhost [data-mode-indicator="local"][data-listening="0"]')
             indicator = page.locator('#barhost [data-mode-indicator="local"]')
-            self.assertIn("badge-error", indicator.get_attribute("class"))
-            self.assertIn("Агент не слушает", indicator.get_attribute("title"))
-            self.assertEqual(indicator.inner_text().strip(), "local · не слушает")
-            # Кнопка комментария к файлу, как плавающая «💬 агенту», без слушателя неактивна и объясняет почему
+            self.assertIn("badge-warning", indicator.get_attribute("class"))
+            self.assertIn("не ждёт", indicator.get_attribute("title"))
+            self.assertEqual(indicator.inner_text().strip(), "local · не ждёт")
+            # Ввод не блокируется: кнопка комментария к файлу доступна, пока сервер разбора работает
             comment = page.locator('[data-a="comment-file"]').first
-            self.assertTrue(comment.is_disabled())
-            self.assertEqual(comment.get_attribute("title"), "Агент не слушает: комментарии не дойдут")
+            self.assertFalse(comment.is_disabled())
+            self.assertEqual(comment.get_attribute("title"), "комментировать файл")
             # Первая загрузка без слушателя — без тоста; длинной строки в тулбаре больше нет
             self.assertEqual(page.locator("#toast").inner_text().strip(), "")
             self.assertEqual(page.locator("#agent-state").count(), 0)

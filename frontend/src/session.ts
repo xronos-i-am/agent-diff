@@ -13,14 +13,13 @@ import {
 import {filePath} from './toc.ts';
 import type {DiscussionAction, DiscussionKind, DiscussionStatus, MessageImage, PageData} from './types.ts';
 
-const AGENT_OFF = 'Агент не слушает: комментарии не дойдут';
-const SERVER_OFF = 'Сервер страницы не отвечает: комментарии не дойдут';
+const AGENT_OFF = 'Агент сейчас не ждёт сообщений: написанное сохранится и дойдёт, когда он вернётся';
 // Текст сообщения кнопки «В PR/MR»: действие несёт поле action, а текст остаётся сообщением для человека
 const TO_REVIEW_TEXT = 'Отправить итог треда в PR/MR.';
 // Текст сообщения кнопки «Создать issue» в треде фидбека: действие тоже в action
 const TO_ISSUE_TEXT = 'Создать issue из черновика.';
 
-// Живой режим: пока агент не слушает или есть недоставленное — чаще, иначе раз в минуту
+// Живой режим: пока агент не ждёт или есть недоставленное — чаще, иначе раз в минуту
 const HEARTBEAT_FAST_MS = 5000;
 const HEARTBEAT_SLOW_MS = 60000;
 const RETRY_MS = 5000;
@@ -176,6 +175,7 @@ export function createSession(opts: SessionOptions): SessionApi {
   async function runHeartbeat(gen: number) {
     clearTimeout(heartbeatTimer);
     let nextAgentOff: string | null = null;
+    let failed = false;
     try {
       const st = (await post('alive', {tab: tabId})) as {listening: boolean; delivered: number};
       if (gen !== generation || disposed) return;
@@ -183,13 +183,14 @@ export function createSession(opts: SessionOptions): SessionApi {
       const delivered = talk.deliver(st.delivered);
       if (delivered.threads.length || delivered.reask) notify();
     } catch {
-      nextAgentOff = SERVER_OFF;
+      // Сбой сети не меняет состояние канала: отдельного SERVER_OFF больше нет, таймер просто повторит запрос
+      failed = true;
     }
     if (gen !== generation || disposed) return;
-    setAgentOff(nextAgentOff);
+    if (!failed) setAgentOff(nextAgentOff);
     heartbeatTimer = setTimeout(
       () => void runHeartbeat(gen),
-      nextAgentOff || talk.hasLate() ? HEARTBEAT_FAST_MS : HEARTBEAT_SLOW_MS,
+      agentOff || failed || talk.hasLate() ? HEARTBEAT_FAST_MS : HEARTBEAT_SLOW_MS,
     );
   }
 
@@ -236,7 +237,7 @@ export function createSession(opts: SessionOptions): SessionApi {
   }
 
   async function sendMessage(picked: MessageDraft, text: string, images: MessageImage[]) {
-    if ((!text && !images.length) || agentOff) return;
+    if (!text && !images.length) return;
     await sendChecked(picked, text, images);
   }
 
@@ -254,7 +255,7 @@ export function createSession(opts: SessionOptions): SessionApi {
     const picked = talk.select({path: null});
     try {
       const {rootKey, res} = await postMessage(picked, text, 'feedback', images, action);
-      if (!res.delivered) onToast(`Агент не слушает — ${data.feedback ?? AGENT_OFF}`);
+      if (!res.delivered) onToast(`Агент сейчас не ждёт — ${data.feedback ?? AGENT_OFF}`);
       return rootKey;
     } catch (err) {
       onToast(`Фидбек не отправлен: ${(err as Error).message}`);
@@ -296,10 +297,6 @@ export function createSession(opts: SessionOptions): SessionApi {
 
   // Фиксированная просьба в тред: что просят, называет action, а подходит ли тред — проверка страницы
   async function sendFixed(key: number, text: string, action: DiscussionAction, fits: (t: Thread) => boolean) {
-    if (agentOff) {
-      onToast(agentOff);
-      return;
-    }
     const t = talk.thread(key);
     if (!t || !fits(t)) return;
     const picked = talk.replySelection(key);
@@ -312,7 +309,6 @@ export function createSession(opts: SessionOptions): SessionApi {
   const toIssue = (key: number) => sendFixed(key, TO_ISSUE_TEXT, 'create_issue', t => t.canToIssue);
 
   async function reanalyze() {
-    if (agentOff) return;
     if (talk.reask()?.state === 'sending') {
       onToast('Повторный анализ уже отправлен');
       return;

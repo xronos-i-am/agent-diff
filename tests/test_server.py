@@ -590,15 +590,15 @@ class SubcommandCliTest(unittest.TestCase):
         self.assertTrue(catalog.has_url(self.dir))
         self.assertFalse(catalog.page_closed(self.dir))
 
-    def test_rule_9_1_non_positive_wait_exit_2(self):
-        """[RULE-9.1] [EDGE-9.1] Отказ при --wait <= 0 в serve, next и reply с кодом 2."""
+    def test_rule_9_1_invalid_wait_exit_2(self):
+        """[RULE-9.1] [EDGE-9.1] Отказ при отрицательном, бесконечном или нечисловом --wait с кодом 2."""
         # Given / When / Then
         cases = [
             (["serve", self.dir, "--wait", "-5"], "RULE-9.1-serve"),
-            (["serve", self.dir, "--wait", "0"], "EDGE-9.1-serve"),
             (["serve", self.dir, "--wait", "nan"], "EDGE-9.1-serve-nan"),
             (["serve", self.dir, "--wait", "inf"], "EDGE-9.1-serve-inf"),
-            (["next", self.dir, "--wait", "0"], "EDGE-9.1-next"),
+            (["next", self.dir, "--wait", "-1"], "EDGE-9.1-next"),
+            (["next", self.dir, "--wait", "abc"], "EDGE-9.1-next-abc"),
             (["reply", self.dir, "1", "--wait", "-1"], "RULE-9.1-reply"),
         ]
         for args, tag in cases:
@@ -663,6 +663,29 @@ class SubcommandCliTest(unittest.TestCase):
         r = self.run_tool("HEAD")
         # Then
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+
+    def test_wait_zero_waits_for_message_without_timeout(self):
+        """--wait 0 в CLI ждёт без таймаута и возвращает next_cmd без --wait."""
+        catalog.write_analysis(self.dir, {"title": "t", "head": "h", "files": []}, "", "")
+        env = self.make_chrome()
+        r_serve = self.run_tool("serve", self.dir, "--wait", "0.05", env=env)
+        self.assertEqual(r_serve.returncode, 0, r_serve.stdout + r_serve.stderr)
+
+        def send_later():
+            time.sleep(0.1)
+            catalog.Journal(self.dir).add_human_message({"text": "привет"})
+
+        sender = threading.Thread(target=send_later)
+        sender.start()
+        try:
+            r = self.run_tool("next", self.dir, "--wait", "0", env=env)
+        finally:
+            sender.join(5)
+            self.run_tool("stop", self.dir, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        payload = json.loads(r.stdout)
+        self.assertEqual(payload["state"], "messages")
+        self.assertEqual(payload["next_cmd"], f"{TOOL} next {self.dir}")
 
 
 if __name__ == "__main__":

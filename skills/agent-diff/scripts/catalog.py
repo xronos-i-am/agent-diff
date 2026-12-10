@@ -33,6 +33,10 @@ _RESOLVED_LOCK = "resolved.lock"
 _THREADS_LOCK = "threads.lock"
 _LOCK = "next.lock"
 _OWNER = "next.owner"
+# Разделяемый замок ожидающего next/serve: ядро снимает его само при SIGKILL, поэтому сервер видит живого слушателя
+_LISTENER_LOCK = "agent.lock"
+# Внутри процесса сервера probe LOCK_EX|LOCK_NB сериализуется, чтобы параллельные /alive и idle не ловили друг друга
+_LISTENER_PROBE_LOCK = threading.Lock()
 _ALIVE = "agent.alive"
 _URL = "server.url"
 _LOG = "server.log"
@@ -601,6 +605,40 @@ class Journal:
         """Активные сообщения человека по порядку (для next и проверки unanswered)."""
         return [m for m in self.active_messages() if m.get("author") == "human"]
 
+    def has_unanswered(self):
+        """Есть ли доставленные агенту сообщения человека, на которые агент ещё не ответил.
+
+        Недоставленное сообщение (id > delivered) агент ещё не получил — его отправка при статусе «не ждёт»
+        не должна переводить индикатор в «в работе». Если агент ответил на более позднее сообщение в том же
+        треде, более ранние сообщения этого треда тоже считаются отвеченными."""
+        with _journal_lock:
+            active = self.active_messages()
+            delivered = self.delivered
+        answered_ids = set()
+        latest_agent_reply_by_thread = {}
+        for m in active:
+            if m.get("author") == "agent" and m.get("origin") == "agent_reply":
+                reply_to = m.get("reply_to")
+                if reply_to is not None:
+                    answered_ids.add(reply_to)
+                root = m.get("thread")
+                if root is not None and m["id"] > latest_agent_reply_by_thread.get(root, 0):
+                    latest_agent_reply_by_thread[root] = m["id"]
+        for m in active:
+            if m.get("author") != "human":
+                continue
+            if m["id"] > delivered or m.get("kind") == discussions.REANALYZE:
+                continue
+            if m.get("text") is None and not m.get("images"):
+                continue
+            if m["id"] in answered_ids:
+                continue
+            root = m.get("thread") if m.get("thread") is not None else m["id"]
+            if latest_agent_reply_by_thread.get(root, 0) > m["id"]:
+                continue
+            return True
+        return False
+
     def active_summary(self):
         """Текущее активное summary-сообщение или None."""
         for mid in reversed(self.order):
@@ -807,6 +845,31 @@ def next_lock(path):
     with open(_file(path, _LOCK), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
+
+
+@contextlib.contextmanager
+def listener_lock(path):
+    """Разделяемый замок ожидающего next/serve: живого слушателя сервер узнаёт по нему даже после SIGKILL.
+
+    LOCK_SH, а не LOCK_EX: второй next не блокируется на замке, а штатно забирает ожидание через take_wait."""
+    with open(_file(path, _LISTENER_LOCK), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        yield
+
+
+def listener_active(path):
+    """Ждёт ли сейчас сообщений next/serve: замок agent.lock удерживается, а пробный LOCK_EX занят."""
+    with _LISTENER_PROBE_LOCK:
+        try:
+            with open(_file(path, _LISTENER_LOCK), "a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return True
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                return False
+        except OSError:
+            return False
 
 
 def take_wait(path):

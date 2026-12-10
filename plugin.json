@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "agent-diff",
-  "version": "0.30.2",
+  "version": "0.30.3",
   "description": "Открывает MR в браузере side-by-side с механикой (переименования, переносы, форматирование) и комментариями агента к строкам",
   "author": "Sergei Malykh",
   "homepage": "https://github.com/xronos-i-am/agent-diff",

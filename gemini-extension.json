@@ -1,5 +1,5 @@
 {
   "name": "agent-diff",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "MR, PR и коммиты в браузере side-by-side с механикой и комментариями агента к строкам"
 }

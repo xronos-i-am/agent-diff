@@ -1,5 +1,5 @@
 name: agent-diff
-version: 1.0.1
+version: 1.0.2
 description: Открывает MR в браузере side-by-side с механикой (переименования, переносы, форматирование) и комментариями агента к строкам
 author: Sergei Malykh
 type: hybrid

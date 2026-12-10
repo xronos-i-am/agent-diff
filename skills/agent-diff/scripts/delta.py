@@ -22,11 +22,10 @@ def remap(hunks, n):
 
 
 def locate(hunks, n):
-    """Позиция строки n и признак устаревания (new_line, outdated) по ханкам -U0.
+    """Позиция строки n и признак удаления (new_line, outdated) по ханкам -U0.
 
-    Строка, которую правка только сдвинула, остаётся актуальной; изменённая встаёт на своё место
-    в переписанном куске, а удалённая — на границу удаления: тред о ней остаётся в диффе и помечается
-    устаревшим, а не уезжает в шапку файла."""
+    Сдвинутая и переписанная на месте строки остаются актуальными; удалённая встаёт на границу удаления
+    с outdated=True, чтобы тред остался в диффе с пометкой «удалено» и цитатой прежних строк."""
     shift = 0
     for os_, ol, ns, nl in hunks:
         # У ханка без строк с одной стороны git пишет номер строки перед ним
@@ -36,9 +35,38 @@ def locate(hunks, n):
         if n < o + ol:
             if not nl:
                 return max(1, s - 1), True
-            return s + min(n - o, nl - 1), True
+            return s + min(n - o, nl - 1), False
         shift = s + nl - o - ol
     return n + shift, False
+
+
+def locate_range(hunks, start, end):
+    """Позиция диапазона [start, end] и признак удаления (new_start, new_end, outdated) по ханкам -U0.
+
+    Диапазон считается удалённым только если пропали все его строки; при частичном удалении якорь
+    сужается до оставшихся строк без пометки."""
+    first = start
+    for os_, ol, _ns, nl in hunks:
+        if not ol:
+            continue
+        if os_ > first:
+            break
+        if not nl and os_ <= first < os_ + ol:
+            first = os_ + ol
+            if first > end:
+                pos, _ = locate(hunks, end)
+                return pos, pos, True
+    last = end
+    for os_, ol, _ns, nl in reversed(hunks):
+        if not ol:
+            continue
+        if os_ + ol - 1 < last:
+            break
+        if not nl and os_ <= last < os_ + ol:
+            last = os_ - 1
+    new_start, _ = locate(hunks, first)
+    new_end, _ = locate(hunks, last)
+    return new_start, new_end, False
 
 
 class Delta:
@@ -61,13 +89,21 @@ class Delta:
         return remap(self._hunks.get(path, []), n)
 
     def locate(self, path, n):
-        """Позиция строки n файла path в новом снимке и признак устаревания; файла нет — (None, True)."""
+        """Позиция строки n файла path в новом снимке и признак удаления; файла нет — (None, True)."""
         if self.missing:
             # Снимка нет в репозитории: о правках ничего не известно, строка остаётся как есть
             return n, False
         if self.path(path) is None:
             return None, True
         return locate(self._hunks.get(path, []), n)
+
+    def locate_range(self, path, start, end):
+        """Позиция диапазона [start, end] файла path в новом снимке и признак удаления; файла нет — (None, None, True)."""
+        if self.missing:
+            return start, end, False
+        if self.path(path) is None:
+            return None, None, True
+        return locate_range(self._hunks.get(path, []), start, end)
 
 
 # Дифф пары снимков не меняется, а нужен на каждый запрос страницы: пар за разбор столько, сколько

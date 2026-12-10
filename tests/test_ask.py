@@ -152,7 +152,7 @@ class Vanished(AskCase):
             "",
             "",
         )
-        gone = mock.Mock(path=lambda p: p, locate=lambda p, n: (None, True))
+        gone = mock.Mock(path=lambda p: p, locate_range=lambda p, s, e: (None, None, True))
         questions = [msg for msg in j.active_messages() if msg.get("origin") == "agent_question"]
         with mock.patch.object(live, "delta", return_value=gone):
             (q,) = live.carry_messages(questions, catalog.read_analysis(self.dir), None)

@@ -47,19 +47,33 @@ class RemapTest(unittest.TestCase):
 
 
 class LocateTest(unittest.TestCase):
-    """locate — та же таблица ханков, что у remap, но с признаком устаревания строки."""
+    """locate и locate_range — та же таблица ханков, что у remap, но с признаком удаления строки/диапазона."""
 
     def test_shift_keeps_line_actual(self):
         self.assertEqual(delta.locate([(5, 0, 6, 2)], 4), (4, False))
 
-    def test_rewritten_line_is_outdated(self):
-        self.assertEqual(delta.locate([(5, 2, 5, 3)], 6), (6, True))
+    def test_rewritten_line_stays_actual(self):
+        self.assertEqual(delta.locate([(5, 2, 5, 3)], 6), (6, False))
 
     def test_deleted_line_stays_on_removal_boundary(self):
         self.assertEqual(delta.locate([(5, 2, 4, 0)], 6), (4, True))
 
     def test_shifts_add_up(self):
         self.assertEqual(delta.locate([(2, 0, 3, 1), (8, 1, 9, 3)], 20), (23, False))
+
+    def test_range_partially_deleted_shrinks_without_outdated(self):
+        # Удалили начало диапазона [10, 15]
+        self.assertEqual(delta.locate_range([(10, 1, 9, 0)], 10, 15), (10, 14, False))
+        # Удалили конец диапазона [10, 15]
+        self.assertEqual(delta.locate_range([(15, 1, 14, 0)], 10, 15), (10, 14, False))
+        # Удалили середину диапазона [10, 15]
+        self.assertEqual(delta.locate_range([(12, 1, 11, 0)], 10, 15), (10, 14, False))
+
+    def test_range_fully_deleted_is_outdated(self):
+        self.assertEqual(delta.locate_range([(10, 6, 9, 0)], 10, 15), (9, 9, True))
+
+    def test_range_rewritten_to_shorter_block_stays_actual(self):
+        self.assertEqual(delta.locate_range([(10, 6, 10, 2)], 10, 15), (10, 11, False))
 
 
 class DeltaTest(unittest.TestCase):

@@ -132,12 +132,10 @@ def _extend(f, threads, path):
 
 
 def _pairs(threads, patch_text):
-    """Строки новой стороны для контекста и пары (старая строка, новая) для старой; помечает устаревшие.
+    """Строки новой стороны для контекста и пары (старая строка, новая) для старой.
 
-    Тред, чьей строки нет в патче, устаревает: участок диффа вокруг него правка стёрла, и страница
-    раскрывает контекст заново. Новая сторона дополнительно едет по Дельте: её устаревание посчитал
-    onto.message. Строка старой стороны между Снимками не меняется, но если удаление вокруг неё откатили,
-    она тоже пропала из патча."""
+    Если участок диффа вокруг треда правка откатила к базе, страница раскрывает контекст неизменённых
+    строк заново, но сам тред не помечается удалённым — его строка осталась в файле."""
     ranges = patch.side_lines(patch_text)
     hunks = patch.hunk_ranges(patch_text)
     new_lines, old_pairs = [], []
@@ -149,7 +147,6 @@ def _pairs(threads, patch_text):
             # Страница ставит Тред после последней строки диапазона: она тоже должна быть в патче
             missing = [line for line in lines if line not in ranges["new"]]
             if missing:
-                n["outdated"] = True
                 new_lines += missing
             continue
         end = n.get("end") or n.get("start")
@@ -158,7 +155,6 @@ def _pairs(threads, patch_text):
         new = remap(hunks, end)
         if new is None:
             continue
-        n["outdated"] = True
         old_pairs.append((end, new))
     return new_lines, old_pairs
 
@@ -173,8 +169,7 @@ def _card(path, threads, head, root, was):
     there = _in_snapshot(root, head, path)
     lines = [] if binary or not there else _snapshot_lines(root, head, path)
     if lines:
-        # Файл откачен к базе: номера старой и новой версии совпадают, обе стороны стоят на месте,
-        # а все Треды файла устарели — их участков диффа больше нет
+        # Файл откачен к базе: номера старой и новой версии совпадают, обе стороны стоят на месте
         pairs = [(x, x) for n in threads for x in (n.get("start"), n.get("end")) if x]
         patch_text = patch.context_hunks("", lines, pairs, path) if pairs else ""
     else:
@@ -182,9 +177,9 @@ def _card(path, threads, head, root, was):
         for n in threads:
             if n.get("side") == "old":
                 n.update(start=None, end=None, lost=False)
+            if not there:
+                n["outdated"] = True
         patch_text = ""
-    for n in threads:
-        n["outdated"] = True
     card = {
         "status": "M" if there else "D",
         "old": path,

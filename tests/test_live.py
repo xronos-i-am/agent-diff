@@ -548,8 +548,8 @@ class LiveStableThreadsTest(unittest.TestCase):
             self.assertFalse(anchor.get("lost"), f"тред #{d.get('id')} помечен lost=True")
             self.assertIn(anchor.get("path"), file_paths, f"тред #{d.get('id')} ушёл в «Вне диффа»")
 
-    def test_changed_lines_mark_all_thread_types_outdated_with_code(self):
-        """Тред человека, Аннотации и вопрос агента на изменённой строке сразу устаревают с цитатой."""
+    def test_changed_lines_keep_all_thread_types_actual(self):
+        """Тред человека, Аннотации и вопрос агента на переписанной строке переезжают без outdated."""
         lines = [f"line{n}\n" for n in range(1, 31)]
         lines[4] = "edited5\n"
         lines[5] = "edited6\n"
@@ -595,12 +595,12 @@ class LiveStableThreadsTest(unittest.TestCase):
             ("human_question", "edited7"),
         ):
             t = threads[origin]
-            self.assertTrue(t["anchor"].get("outdated"), f"{origin} должен быть outdated")
+            self.assertFalse(t["anchor"].get("outdated"), f"{origin} не должен быть outdated при правке на месте")
             self.assertIsNotNone(t["anchor"].get("start"), f"{origin} должен остаться на строке")
             self.assertIn(expected_code, t.get("code") or "", f"{origin} должен сохранить исходный код")
 
-    def test_doc_mode_changed_line_marks_thread_outdated_with_code(self):
-        """Тред на изменённой строке в Вычитке получает outdated и цитату прежних строк."""
+    def test_doc_mode_changed_line_keeps_thread_actual(self):
+        """Тред на изменённой строке в Вычитке переезжает на новую строку без outdated."""
         m = self.prepare("--doc", "doc.md")
         j = catalog.load_journal(self.dir)
         apply_annotate(
@@ -613,7 +613,7 @@ class LiveStableThreadsTest(unittest.TestCase):
         self.assertTrue(live.refresh(self.dir))
         data = page_data(self.dir)
         t = self._discussions(data, "doc.md")[0]
-        self.assertTrue(t["anchor"].get("outdated"))
+        self.assertFalse(t["anchor"].get("outdated"))
         self.assertEqual(t["anchor"].get("start"), 3)
         self.assertIn("строка 3", t.get("code") or "")
 
@@ -706,7 +706,7 @@ class LiveStableThreadsTest(unittest.TestCase):
         self.assertIn(" line25", f["patch"])
         t = self._discussions(data, "a.py")[0]
         self.assertEqual(t["anchor"].get("start"), 25)
-        self.assertTrue(t["anchor"].get("outdated"))
+        self.assertFalse(t["anchor"].get("outdated"))
 
     def test_reverted_file_stays_on_page_with_context_for_threads(self):
         """Откаченный целиком файл с Тредами остаётся карточкой на странице без строк правок."""
@@ -742,7 +742,7 @@ class LiveStableThreadsTest(unittest.TestCase):
         self.assertEqual(f.get("del", 0), 0)
         self.assertIn(" line10", f["patch"])
         t = self._discussions(data, "a.py")[0]
-        self.assertTrue(t["anchor"].get("outdated"))
+        self.assertFalse(t["anchor"].get("outdated"))
 
     def test_deleted_file_with_threads_stays_on_page(self):
         """Удалённый с диска файл с Тредами остаётся карточкой на странице со своими Тредами."""
@@ -866,7 +866,7 @@ class LiveStableThreadsTest(unittest.TestCase):
         self.assertIn(" line10", f["patch"])
         t = self._discussions(data, "a.py")[0]
         self.assertEqual((t["anchor"]["side"], t["anchor"]["start"]), ("old", 10))
-        self.assertTrue(t["anchor"]["outdated"])
+        self.assertFalse(t["anchor"]["outdated"])
 
     def test_old_side_thread_line_is_revealed_by_its_new_position(self):
         """Строка старой стороны раскрывается по новому номеру, когда выше добавили строки."""
@@ -898,7 +898,7 @@ class LiveStableThreadsTest(unittest.TestCase):
         self.assertIn(" line25", f["patch"])
         t = self._discussions(data, "a.py")[0]
         self.assertEqual((t["anchor"]["side"], t["anchor"]["start"]), ("old", 25))
-        self.assertTrue(t["anchor"]["outdated"])
+        self.assertFalse(t["anchor"]["outdated"])
 
     def test_long_thread_reveals_its_last_line(self):
         """Многстрочный Тред стоит после последней строки диапазона: она тоже попадает в контекст."""
@@ -926,8 +926,8 @@ class LiveStableThreadsTest(unittest.TestCase):
         f = self._file(page_data(self.dir), "a.py")
         self.assertIn(" line25", f["patch"])
 
-    def test_reverted_file_marks_context_line_thread_outdated(self):
-        """Откат всего файла помечает устаревшим и Тред на неизменённой строке вокруг правки."""
+    def test_reverted_file_keeps_context_line_thread_actual(self):
+        """Откат всего файла не помечает удалённым Тред на неизменённой строке вокруг правки."""
         lines = [f"line{n}\n" for n in range(1, 31)]
         lines[9] = "temp_change\n"
         self.write("a.py", "".join(lines))
@@ -953,10 +953,10 @@ class LiveStableThreadsTest(unittest.TestCase):
         f = self._file(data, "a.py")
         self.assertIn(" line11", f["patch"])
         t = self._discussions(data, "a.py")[0]
-        self.assertTrue(t["anchor"]["outdated"])
+        self.assertFalse(t["anchor"]["outdated"])
 
-    def test_reverted_hunk_marks_context_line_thread_outdated(self):
-        """Исчезнувший участок диффа помечает устаревшим и Тред на неизменённой строке рядом."""
+    def test_reverted_hunk_keeps_context_line_thread_actual(self):
+        """Исчезнувший участок диффа не помечает удалённым Тред на неизменённой строке рядом."""
         lines = [f"line{n}\n" for n in range(1, 31)]
         lines[1] = "top_edit\n"
         lines[24] = "reverted_edit\n"
@@ -982,6 +982,61 @@ class LiveStableThreadsTest(unittest.TestCase):
         f = self._file(data, "a.py")
         self.assertIn(" line24", f["patch"])
         t = self._discussions(data, "a.py")[0]
+        self.assertFalse(t["anchor"]["outdated"])
+
+    def test_restoring_deleted_line_clears_outdated(self):
+        """Возврат удалённой строки снимает признак outdated."""
+        m = self.prepare("--doc", "doc.md")
+        j = catalog.load_journal(self.dir)
+        j.add_human_message(
+            {
+                "path": "doc.md",
+                "side": "new",
+                "start": 4,
+                "end": 4,
+                "code": "строка 4",
+                "text": "удали",
+                "snapshot": m["head"],
+            }
+        )
+        self.write("doc.md", "# Заголовок\n\nстрока 3\nстрока 5\n")
+        self.assertTrue(live.refresh(self.dir))
+        t = self._discussions(page_data(self.dir), "doc.md")[0]
+        self.assertTrue(t["anchor"]["outdated"])
+
+        # Возвращаем строку 4 обратно
+        self.write("doc.md", "# Заголовок\n\nстрока 3\nстрока 4\nстрока 5\n")
+        self.assertTrue(live.refresh(self.dir))
+        t = self._discussions(page_data(self.dir), "doc.md")[0]
+        self.assertFalse(t["anchor"]["outdated"])
+        self.assertEqual(t["anchor"]["start"], 4)
+
+    def test_partially_deleted_range_stays_actual(self):
+        """Частичное удаление диапазона сужает якорь без outdated; полное удаление ставит outdated."""
+        m = self.prepare("--doc", "doc.md")
+        j = catalog.load_journal(self.dir)
+        j.add_human_message(
+            {
+                "path": "doc.md",
+                "side": "new",
+                "start": 3,
+                "end": 4,
+                "code": "строка 3\nстрока 4",
+                "text": "проверь",
+                "snapshot": m["head"],
+            }
+        )
+        # Удалили только строку 4 — строка 3 осталась
+        self.write("doc.md", "# Заголовок\n\nстрока 3\nстрока 5\n")
+        self.assertTrue(live.refresh(self.dir))
+        t = self._discussions(page_data(self.dir), "doc.md")[0]
+        self.assertFalse(t["anchor"]["outdated"])
+        self.assertEqual((t["anchor"]["start"], t["anchor"]["end"]), (3, 3))
+
+        # Удалили и строку 3 — весь диапазон пропал
+        self.write("doc.md", "# Заголовок\n\nстрока 5\n")
+        self.assertTrue(live.refresh(self.dir))
+        t = self._discussions(page_data(self.dir), "doc.md")[0]
         self.assertTrue(t["anchor"]["outdated"])
 
     def test_reverted_file_card_keeps_its_place(self):

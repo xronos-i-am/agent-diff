@@ -95,7 +95,7 @@ function PanelThreadItem({
     thread.external ? (thread.external.source === 'github' ? 'GitHub' : 'GitLab') : '',
     thread.external?.outdated ? 'устарело' : '',
     thread.external?.resolved_externally ? 'Решён в PR/MR' : '',
-    thread.outdated ? 'устарело' : '',
+    thread.outdated && !thread.deleted ? 'удалено' : '',
   ]
     .filter(Boolean)
     .join(' · ');

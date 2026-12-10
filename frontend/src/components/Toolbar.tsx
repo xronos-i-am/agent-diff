@@ -30,6 +30,8 @@ export interface ToolbarProps {
   feedback?: string;
   // Репозиторий скилла: рядом с фидбеком стоит кнопка-ссылка на него
   repo?: string;
+  // Запущенная версия agent-diff: показывается рядом с иконкой репозитория
+  appVersion?: string;
   onTogglePanel: () => void;
   onExpandAll: () => void;
   onCollapseAll: () => void;
@@ -95,6 +97,7 @@ export function Toolbar({
   refreshingThreads,
   feedback,
   repo,
+  appVersion,
   onTogglePanel,
   onExpandAll,
   onCollapseAll,
@@ -242,7 +245,7 @@ export function Toolbar({
             </span>
           )}
         </span>
-        {(Boolean(feedback) || Boolean(repo) || !view) && (
+        {(Boolean(feedback) || Boolean(repo) || Boolean(appVersion) || !view) && (
           <div class="ml-auto flex items-center gap-2 flex-nowrap justify-end min-w-0 shrink">
             {!view && (
               <span
@@ -322,6 +325,15 @@ export function Toolbar({
               >
                 <GitHubIcon />
               </a>
+            )}
+            {appVersion && (
+              <span
+                data-app-version={appVersion}
+                class="text-xs font-mono text-base-content/60 shrink-0 whitespace-nowrap select-text"
+                title={`Запущенная версия agent-diff: v${appVersion}`}
+              >
+                {`v${appVersion}`}
+              </span>
             )}
           </div>
         )}

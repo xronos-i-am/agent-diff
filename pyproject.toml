@@ -36,6 +36,7 @@ bypass-selection = true
 "cli/agent_diff.py" = "agent_diff/__init__.py"
 "skills/agent-diff/scripts" = "agent_diff/scripts"
 "skills/agent-diff/assets" = "agent_diff/assets"
+"skills/agent-diff/VERSION" = "agent_diff/VERSION"
 
 # make lint и pre-commit: ruff check и ruff format. Длинные строки — русские комментарии, их не переносят:
 # формат держит код в 120 знаках, а E501 вне набора правил по умолчанию

@@ -16,7 +16,9 @@ import live
 from analysis import file_key
 from patch import trim
 
-PAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "assets", "page.html")
+SKILL_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..")
+PAGE = os.path.join(SKILL_DIR, "assets", "page.html")
+VERSION_FILE = os.path.join(SKILL_DIR, "VERSION")
 # Карта CDN собирается из frontend/ и встаёт в шаблон: импорты — в import map, стили — в <link>
 CDN_MAP = os.path.join(os.path.dirname(PAGE), "importmap.json")
 # Код страницы собирается из frontend/ и встаёт в шаблон вместо заглушки
@@ -58,6 +60,18 @@ CHROME_FLAGS = [
 # Патч файла категории generated — lock-файл на сто тысяч строк — страница не рисует целиком: сверх предела
 # ханки уходят, а строки файла для раскрытия контекста не отдаются. Замер: make bench
 GENERATED_PATCH_LINES = 2000
+
+
+def _read_app_version(path=VERSION_FILE):
+    """Читает версию скилла один раз при старте процесса, чтобы сервер не подхватывал обновление с диска."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
+APP_VERSION = _read_app_version()
 
 
 def limit_generated(data):
@@ -116,6 +130,8 @@ def page_data(path, journal=None):
     # Адреса формы фидбека и репозитория отдаёт сервер: во фронтенде своей копии репозитория и шаблона нет
     data["feedback"] = feedback.template_url()
     data["feedback_repo"] = feedback.repo_url()
+    if APP_VERSION:
+        data["app_version"] = APP_VERSION
     data["version"] = version
     data["discussions"] = discussions.collect(
         j, carried_groups, catalog.read_resolved(path), carried, catalog.read_threads(path)

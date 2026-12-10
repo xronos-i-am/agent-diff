@@ -298,6 +298,34 @@ class SectionTitles(unittest.TestCase):
         self.assertEqual(data["feedback_repo"], "https://github.com/xronos-i-am/agent-diff")
 
 
+class AppVersion(unittest.TestCase):
+    """Запущенная версия agent-diff читается один раз при старте процесса и передаётся на страницу."""
+
+    def test_page_data_includes_running_app_version(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        catalog.write_analysis(d, {"title": "t", "files": []}, "", "")
+        with open(os.path.join(SKILL, "VERSION"), encoding="utf-8") as f:
+            expected = f.read().strip()
+        self.assertEqual(page.APP_VERSION, expected)
+        self.assertEqual(page.page_data(d)["app_version"], expected)
+
+        with mock.patch.object(page, "APP_VERSION", None):
+            self.assertNotIn("app_version", page.page_data(d))
+
+    def test_read_app_version_handles_valid_empty_and_missing_file(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, "VERSION")
+        self.assertIsNone(page._read_app_version(path))
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("  \n")
+        self.assertIsNone(page._read_app_version(path))
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("1.2.3\n")
+        self.assertEqual(page._read_app_version(path), "1.2.3")
+
+
 class WindowCmd(unittest.TestCase):
     """Окно страницы на каждой платформе: sys.platform и shutil.which подменены, и тест идёт на любой машине."""
 

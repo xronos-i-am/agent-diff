@@ -1208,6 +1208,7 @@ export function App({initialData, categories}: AppProps) {
         refreshingThreads={session.refreshingThreads}
         feedback={data.feedback}
         repo={data.feedback_repo}
+        appVersion={data.app_version}
         onTogglePanel={() => {
           if (!panelOpen) setPanelTab('talk');
           setPanelOpen(cur => !cur);

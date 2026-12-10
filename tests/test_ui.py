@@ -228,6 +228,9 @@ class PageUiTest(unittest.TestCase):
         self.assertEqual(repo_link.get_attribute("target"), "_blank")
         self.assertEqual(repo_link.get_attribute("aria-label"), "Репозиторий agent-diff на GitHub")
         self.assertEqual(repo_link.locator("svg").count(), 1)
+        version = page.locator("#barhost [data-app-version]")
+        self.assertEqual(version.evaluate("el => el.tagName"), "SPAN")
+        self.assertEqual(version.text_content().strip(), f"v{page_mod.APP_VERSION}")
         return button
 
     @contextlib.contextmanager

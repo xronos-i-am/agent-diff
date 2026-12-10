@@ -101,10 +101,12 @@ class Sources(unittest.TestCase):
 
     def test_manifest_versions_match_apm(self):
         # release.sh из skill-kit поднимает version в apm.yml и в манифестах прямой поставки;
-        # здесь проверяется, что манифесты не разъехались до релиза
+        # здесь проверяется, что манифесты и файл версии скилла не разъехались до релиза
         version = apm_version()
         self.assertEqual(load("gemini-extension.json")["version"], version)
         self.assertEqual(load(".codex-plugin", "plugin.json")["version"], version)
+        with open(os.path.join(ROOT, "skills", "agent-diff", "VERSION"), encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), version)
 
 
 if __name__ == "__main__":

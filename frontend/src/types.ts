@@ -164,6 +164,8 @@ export interface PageData {
   feedback?: string;
   // Репозиторий самого скилла, а не разбираемый: рядом с фидбеком стоит ссылка на него
   feedback_repo?: string;
+  // Запущенная версия agent-diff: сервер читает её один раз при старте процесса
+  app_version?: string;
   version: string;
   exported?: boolean;
   live?: {doc?: unknown} | null;

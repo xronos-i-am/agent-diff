@@ -14,7 +14,9 @@ import {
   flash,
   hljs,
   jumpToMoveRows,
+  lineNum,
   queueFindCopies,
+  rowCodeText,
   showMatch,
 } from '../diffDom.ts';
 import {
@@ -570,7 +572,7 @@ export function App({initialData, categories}: AppProps) {
   }, [session, announceUnread, readVisibleUnread]);
 
   // Подсветка выделенных строк для активного поповера
-  useEffect(() => {
+  useLayoutEffect(() => {
     const rows = ask.open ? ask.picked?.rows || [] : [];
     for (const tr of rows) tr.dataset.picked = '1';
     return () => {
@@ -586,7 +588,8 @@ export function App({initialData, categories}: AppProps) {
       const tgt = e.target as Node | null;
       const askEl = document.getElementById('ask');
       const btnEl = document.getElementById('ask-btn');
-      if (askEl?.contains(tgt) || tgt === btnEl) return;
+      const tgtEl = tgt?.nodeType === 1 ? (tgt as Element) : tgt?.parentElement;
+      if (askEl?.contains(tgt) || tgt === btnEl || tgtEl?.closest('[data-line-ask]')) return;
       setTimeout(() => {
         const p = pickSelection(talk);
         if (!p) {
@@ -978,6 +981,36 @@ export function App({initialData, categories}: AppProps) {
     [talk, guardAsk],
   );
 
+  // «💬» у номера строки: форма сразу открывается на всю строку целиком без промежуточной кнопки #ask-btn
+  const handleCommentLine = useCallback(
+    (fileIndex: number, row: HTMLTableRowElement, side: Side) => {
+      if (view || !guardAsk()) return;
+      const line = lineNum(row);
+      if (line === null) return;
+      const picked: PickedSelection = {
+        ...talk.select({
+          file: fileIndex,
+          side,
+          start: line,
+          end: line,
+          code: rowCodeText(row),
+        }),
+        rows: [row],
+      };
+      window.getSelection()?.removeAllRanges();
+      setAsk({
+        buttonVisible: false,
+        open: true,
+        title: where(picked),
+        code: picked.code || '',
+        picked,
+        reference: selectionReference(picked),
+        edit: null,
+      });
+    },
+    [view, talk, guardAsk],
+  );
+
   const handleJump = useCallback(
     (pairIndex: number, side: Side) => {
       const pair = dataRef.current.pairs[pairIndex];
@@ -1180,6 +1213,7 @@ export function App({initialData, categories}: AppProps) {
         onToggleOpen={nextOpen => setFileOpen(fileIndex, nextOpen)}
         onCopyPath={handleCopyPath}
         onCommentFile={anchorEl => handleCommentFile(fileIndex, anchorEl)}
+        onCommentLine={(row, side) => handleCommentLine(fileIndex, row, side)}
         onBeforeExpand={closeAsk}
         onJump={handleJump}
         onRegister={registerHandle}

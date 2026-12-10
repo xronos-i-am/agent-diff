@@ -24,6 +24,7 @@ export interface FileCardProps {
   onCopyPath: (path: string) => Promise<boolean>;
   // Комментарий к файлу целиком: поповер встаёт у нажатой кнопки
   onCommentFile: (anchorEl: HTMLElement) => void;
+  onCommentLine: (row: HTMLTableRowElement, side: Side) => void;
   onBeforeExpand: () => void;
   onJump: (pairIndex: number, side: Side) => void;
   onRegister: (index: number, handle: DiffHandle | null) => void;
@@ -42,6 +43,7 @@ export function FileCard({
   onToggleOpen,
   onCopyPath,
   onCommentFile,
+  onCommentLine,
   onBeforeExpand,
   onJump,
   onRegister,
@@ -160,6 +162,7 @@ export function FileCard({
         threads={threads}
         actions={actions}
         detailsRef={detailsRef}
+        onCommentLine={onCommentLine}
         onBeforeExpand={onBeforeExpand}
         onJump={onJump}
         onRegister={onRegister}

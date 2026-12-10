@@ -4,7 +4,7 @@ import {Diff2HtmlUI} from 'diff2html/lib-esm/ui/js/diff2html-ui-base.js';
 import hljsCommon from 'highlight.js/lib/common';
 import {h, render} from 'preact';
 import {type ThreadActions, ThreadBox} from './components/ThreadView.tsx';
-import {isDoc, movedTitle, pairSide} from './format.ts';
+import {docMode, isDoc, movedTitle, pairSide} from './format.ts';
 import {expand, expandable, gap, lineTargets, parsePatch} from './hunks.ts';
 import {esc, type HljsLike} from './markup.ts';
 import {markup} from './markupInstance.ts';
@@ -438,6 +438,39 @@ function tagDiffStructure(el: Element) {
   });
 }
 
+// Кнопка «💬» в колонке номеров для нумерованных строк кода; в вычитке левая колонка — рендер, не исходник
+function attachLineAskButtons(el: Element, docView: boolean) {
+  for (const pane of el.querySelectorAll<HTMLElement>('[data-diff-pane]')) {
+    const side = pane.dataset.diffPane;
+    if (docView && side === 'old') continue;
+    for (const row of pane.querySelectorAll<HTMLElement>('[data-diff-row]')) {
+      const n = lineNum(row);
+      if (n === null) continue;
+      row.dataset.lineRow = '1';
+      const td = row.querySelector('.d2h-code-side-linenumber');
+      if (!td) continue;
+      // Значок рисует CSS ::before, чтобы textContent ячейки оставался чистым номером строки
+      // и кнопка не попадала в выделение или копирование текста
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = '__ad-line-ask';
+      btn.dataset.lineAsk = '1';
+      btn.title = 'Сообщение к строке';
+      btn.setAttribute('aria-label', `Сообщение к строке ${n}`);
+      td.appendChild(btn);
+    }
+  }
+}
+
+export function lineAskTarget(target: Element | null): {row: HTMLTableRowElement; side: Side} | null {
+  const btn = target?.closest?.('[data-line-ask]');
+  if (!btn) return null;
+  const row = btn.closest('[data-diff-row]') as HTMLTableRowElement | null;
+  const side = row?.closest<HTMLElement>('[data-diff-pane]')?.dataset.diffPane;
+  if (!row || (side !== 'old' && side !== 'new')) return null;
+  return {row, side};
+}
+
 // Каждый блок markdown встаёт в левую колонку напротив первой строки своего исходника и занимает все строки
 // диапазона: ячейка тянется через них rowspan, а высота блока делится на его строки в alignRows
 function renderDoc(f: AnalysisFile, el: HTMLElement, onRendered: () => void) {
@@ -627,6 +660,7 @@ export function drawDiff(
   ui.draw();
   ui.highlightCode();
   tagDiffStructure(staging);
+  if (!view) attachLineAskButtons(staging, docMode(data));
   if (isDoc(file, data)) renderDoc(file, staging, () => alignRows(el));
   decorateMoves(file, data.pairs, staging, onJump);
   expandControls(file, staging, onBeforeExpand, onRedraw);

@@ -2496,6 +2496,129 @@ class PageUiTest(unittest.TestCase):
             page.close()
             self.assertEqual(errors, [])
 
+    def test_line_comment_button(self):
+        """Кнопка 💬 у номера строки открывает форму к строке целиком в разборе и вычитке, но не в экспорте."""
+
+        def row_of(p, card, side, n):
+            return p.locator(
+                f"{card} [data-diff-pane='{side}'] tr[data-diff-row]:has(> td.d2h-code-side-linenumber:text-is('{n}'))"
+            )
+
+        with self.serve() as url:
+            page = self._context.new_page()
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 0}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            app_sel = '[data-file-card][data-path="src/app.py"]'
+            page.wait_for_selector(f"{app_sel} [data-diff-pane='new'] [data-diff-row]")
+
+            # На строке заголовка ханка кнопки нет, а текст ячейки номера на строке кода остаётся чистым числом
+            info_btns = page.locator(f"{app_sel} tr:has(> td.d2h-info) [data-line-ask]").count()
+            self.assertEqual(info_btns, 0)
+
+            new_row2 = row_of(page, app_sel, "new", 2)
+            num_cell = new_row2.locator("td.d2h-code-side-linenumber")
+            self.assertEqual((num_cell.text_content() or "").strip(), "2")
+
+            width_before = num_cell.bounding_box()["width"]
+            btn = new_row2.locator("[data-line-ask]")
+            self.assertEqual(btn.count(), 1)
+            # До наведения кнопка скрыта и не перехватывает клики
+            before_style = btn.evaluate(
+                "el => ({op: getComputedStyle(el).opacity, pe: getComputedStyle(el).pointerEvents})"
+            )
+            self.assertEqual(before_style["op"], "0")
+            self.assertEqual(before_style["pe"], "none")
+
+            # При наведении на строку кнопка появляется, ширина колонки номера не меняется
+            new_row2.hover()
+            after_style = btn.evaluate(
+                "el => ({op: getComputedStyle(el).opacity, pe: getComputedStyle(el).pointerEvents})"
+            )
+            self.assertGreater(float(after_style["op"]), 0.5)
+            self.assertEqual(after_style["pe"], "auto")
+            self.assertAlmostEqual(num_cell.bounding_box()["width"], width_before, delta=0.5)
+
+            # Клик по цифре номера (правый край ячейки, мимо кнопки) не открывает форму
+            box = num_cell.bounding_box()
+            page.mouse.click(box["x"] + box["width"] - 4, box["y"] + box["height"] / 2)
+            self.assertFalse(page.locator("#ask").is_visible())
+
+            # Клик по самой кнопке сразу открывает форму без промежуточной кнопки #ask-btn и подсвечивает строку
+            new_row2.hover()
+            btn.click()
+            self.assertTrue(page.locator("#ask").is_visible())
+            self.assertFalse(page.locator("#ask-btn").is_visible())
+            self.assertEqual(new_row2.get_attribute("data-picked"), "1")
+            self.assertEqual(page.locator("#ask [data-ask-where]").text_content(), "src/app.py new:2")
+            self.assertIn("return 200", page.locator("#ask pre").text_content() or "")
+            self.assertTrue(page.locator('#ask [data-a="delete-selection"]').is_visible())
+
+            # Пустая форма переключается по клику на другую строку (левая сторона old:1)
+            old_row1 = row_of(page, app_sel, "old", 1)
+            old_row1.hover()
+            old_row1.locator("[data-line-ask]").click()
+            self.assertEqual(page.locator("#ask [data-ask-where]").text_content(), "src/app.py old:1")
+            self.assertIsNone(new_row2.get_attribute("data-picked"))
+            self.assertEqual(old_row1.get_attribute("data-picked"), "1")
+
+            # С набранным черновиком клик по другой строке не теряет текст и не переключает якорь
+            page.locator("#ask [data-ask-input]").fill("Черновик к old:1")
+            new_row2.hover()
+            btn.click()
+            self.assertEqual(page.locator("#ask [data-ask-where]").text_content(), "src/app.py old:1")
+            self.assertEqual(page.locator("#ask [data-ask-input]").input_value(), "Черновик к old:1")
+
+            # Отправка сообщения создаёт тред на всю строку без start_col/end_col
+            page.locator("#ask [data-a='send']").click()
+            page.wait_for_selector(f'{app_sel} [data-thread-card]:has-text("Черновик к old:1")')
+            items = catalog.Journal(self.review).human_messages()
+            sent = [d for d in items if d.get("text") == "Черновик к old:1"]
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(sent[0]["side"], "old")
+            self.assertEqual(sent[0]["start"], 1)
+            self.assertEqual(sent[0]["end"], 1)
+            self.assertNotIn("start_col", sent[0])
+            self.assertNotIn("end_col", sent[0])
+
+            # На строке-заполнителе без номера (в docs/guide.md слева) кнопок нет
+            doc_sel = '[data-file-card][data-path="docs/guide.md"]'
+            empty_btns = page.locator(f"{doc_sel} td.d2h-code-side-emptyplaceholder [data-line-ask]").count()
+            self.assertEqual(empty_btns, 0)
+
+            page.close()
+            self.assertEqual(errors, [])
+
+        # В вычитке: справа (исходник) кнопка работает, слева (рендер) кнопок нет
+        doc_data = page_mod.page_data(self.review)
+        doc_data["live"] = {"doc": True}
+        page, errors = self.open_static_page(doc_data, "doc_line_ask.html")
+        doc_sel = '[data-file-card][data-path="docs/guide.md"]'
+        page.wait_for_selector(f"{doc_sel} [data-doc-row] [data-doc-cell]")
+        self.assertEqual(page.locator(f"{doc_sel} [data-diff-pane='old'] [data-line-ask]").count(), 0)
+        doc_row1 = row_of(page, doc_sel, "new", 1)
+        doc_row1.hover()
+        doc_row1.locator("[data-line-ask]").click()
+        self.assertTrue(page.locator("#ask").is_visible())
+        self.assertEqual(page.locator("#ask [data-ask-where]").text_content(), "docs/guide.md new:1")
+        page.close()
+        self.assertEqual(errors, [])
+
+        # В экспортированной странице кнопок нет
+        exp_data = page_mod.page_data(self.review)
+        exp_data["exported"] = True
+        page, errors = self.open_static_page(exp_data, "exp_line_ask.html")
+        page.wait_for_selector(f"{app_sel} [data-diff-pane='new'] [data-diff-row]")
+        self.assertEqual(page.locator("[data-line-ask]").count(), 0)
+        page.close()
+        self.assertEqual(errors, [])
+
 
 if __name__ == "__main__":
     unittest.main()

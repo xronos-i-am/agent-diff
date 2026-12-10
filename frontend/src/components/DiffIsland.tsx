@@ -6,6 +6,7 @@ import {
   cleanupCommentRows,
   drawDiff,
   type LostThread,
+  lineAskTarget,
   syncThreadsInDiff,
   threadSignature,
 } from '../diffDom.ts';
@@ -46,6 +47,7 @@ export interface DiffIslandProps {
   threads: Thread[];
   actions: ThreadActions;
   detailsRef: RefObject<HTMLDetailsElement | null>;
+  onCommentLine: (row: HTMLTableRowElement, side: Side) => void;
   onBeforeExpand: () => void;
   onJump: (pairIndex: number, side: Side) => void;
   onRegister: (index: number, handle: DiffHandle | null) => void;
@@ -80,6 +82,7 @@ export function DiffIsland({
   threads,
   actions,
   detailsRef,
+  onCommentLine,
   onBeforeExpand,
   onJump,
   onRegister,
@@ -215,7 +218,13 @@ export function DiffIsland({
         data-diff-view="1"
         ref={diffRef}
         onClick={e => {
-          const host = (e.target as Element | null)?.closest?.('[data-mermaid]');
+          const target = e.target as Element | null;
+          const lineTarget = lineAskTarget(target);
+          if (lineTarget) {
+            onCommentLine(lineTarget.row, lineTarget.side);
+            return;
+          }
+          const host = target?.closest?.('[data-mermaid]');
           const svg = host?.querySelector('svg');
           if (!(svg instanceof SVGSVGElement)) return;
           // Кликабельно само превью схемы, а не пустая полоса обёртки во всю ширину колонки

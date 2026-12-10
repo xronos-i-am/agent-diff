@@ -74,7 +74,7 @@ class Discussions(unittest.TestCase):
                     "id": 1,
                     "author": "agent",
                     "origin": "annotation",
-                    "anchor": {"path": "a.py", "side": "new", "start": 2, "end": 2, "lost": False},
+                    "anchor": {"path": "a.py", "side": "new", "start": 2, "end": 2, "lost": False, "outdated": False},
                     "text": "сменилось значение",
                     "replies": [],
                     "status": "open",
@@ -83,7 +83,7 @@ class Discussions(unittest.TestCase):
                     "id": 2,
                     "author": "human",
                     "origin": "human_question",
-                    "anchor": {"path": "a.py", "side": "new", "start": 2, "end": 3, "lost": False},
+                    "anchor": {"path": "a.py", "side": "new", "start": 2, "end": 3, "lost": False, "outdated": False},
                     "text": "зачем?",
                     "code": "B\nC",
                     "replies": [
@@ -143,8 +143,14 @@ class Discussions(unittest.TestCase):
             "h",
         )
         found = self.discussions()
-        self.assertEqual(found[0]["anchor"], {"path": "a.py", "side": "new", "start": None, "end": None, "lost": False})
-        self.assertEqual(found[1]["anchor"], {"path": "gone.py", "side": "old", "start": 1, "end": 1, "lost": False})
+        self.assertEqual(
+            found[0]["anchor"],
+            {"path": "a.py", "side": "new", "start": None, "end": None, "lost": False, "outdated": False},
+        )
+        self.assertEqual(
+            found[1]["anchor"],
+            {"path": "gone.py", "side": "old", "start": 1, "end": 1, "lost": False, "outdated": False},
+        )
 
     def test_reanalyze_is_not_a_discussion_and_feedback_keeps_kind(self):
         self.j.add_human_message({"kind": "reanalyze"})
@@ -259,7 +265,9 @@ class Discussions(unittest.TestCase):
         self.assertEqual(found["local_id"], root["id"])
         self.assertEqual(found["text"], "обсудим")
         self.assertEqual([r["text"] for r in found["replies"]], ["обсудили"])
-        self.assertEqual(found["anchor"], {"path": "a.py", "side": "new", "start": 2, "end": 2, "lost": False})
+        self.assertEqual(
+            found["anchor"], {"path": "a.py", "side": "new", "start": 2, "end": 2, "lost": False, "outdated": False}
+        )
         self.assertEqual(found["external"]["messages"][0]["body"], "так и надо?")
         self.assertTrue(found["external"]["resolved_externally"])
         # Внешний корень не превращается во второй локальный тред «Общих»

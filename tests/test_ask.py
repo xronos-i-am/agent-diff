@@ -67,11 +67,11 @@ class AskJournal(AskCase):
         self.assertEqual(
             [d["anchor"] for d in found],
             [
-                {"path": None, "side": None, "start": None, "end": None, "lost": False},
-                {"path": "a.py", "side": "new", "start": None, "end": None, "lost": False},
-                {"path": "a.py", "side": "new", "start": 3, "end": 3, "lost": False},
-                {"path": "a.py", "side": "old", "start": 2, "end": 2, "lost": False},
-                {"path": "gone.py", "side": "old", "start": 1, "end": 1, "lost": False},
+                {"path": None, "side": None, "start": None, "end": None, "lost": False, "outdated": False},
+                {"path": "a.py", "side": "new", "start": None, "end": None, "lost": False, "outdated": False},
+                {"path": "a.py", "side": "new", "start": 3, "end": 3, "lost": False, "outdated": False},
+                {"path": "a.py", "side": "old", "start": 2, "end": 2, "lost": False, "outdated": False},
+                {"path": "gone.py", "side": "old", "start": 1, "end": 1, "lost": False, "outdated": False},
             ],
         )
 
@@ -141,8 +141,8 @@ class Command(AskCase):
         self.assertEqual(self.tool("withdraw", self.dir, "q:1").returncode, 2)
 
 
-class Lost(AskCase):
-    def test_question_whose_line_vanished_after_live_edit_is_lost(self):
+class Vanished(AskCase):
+    def test_question_whose_line_vanished_stays_on_file_with_outdated(self):
         m = catalog.read_analysis(self.dir)
         j = catalog.Journal(self.dir)
         j.add_question("строка?", self.anchor(m, "a.py", None, 3))
@@ -152,11 +152,11 @@ class Lost(AskCase):
             "",
             "",
         )
-        gone = mock.Mock(path=lambda p: p, line=lambda p, n: None)
+        gone = mock.Mock(path=lambda p: p, locate=lambda p, n: (None, True))
         questions = [msg for msg in j.active_messages() if msg.get("origin") == "agent_question"]
         with mock.patch.object(live, "delta", return_value=gone):
             (q,) = live.carry_messages(questions, catalog.read_analysis(self.dir), None)
-        self.assertEqual((q["start"], q["lost"]), (None, True))
+        self.assertEqual((q["start"], q["lost"], q["outdated"]), (None, False, True))
 
 
 if __name__ == "__main__":

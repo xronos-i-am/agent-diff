@@ -174,3 +174,107 @@ def trim(patch, limit, anchors):
             dropped += 1
             dropped_lines += len(body)
     return "\n".join(kept), dropped, dropped_lines
+
+
+def ensure_context(patch_text, file_lines, target_lines, path=None, context=3):
+    """Дополняет патч контекстными ханками из file_lines вокруг target_lines.
+
+    Ханк — только строки `' '` текущего снимка, поэтому таблица диффа по-прежнему показывает фактические
+    строки файла: вокруг Треда, чьи строки правка сдвинула или стёрла из патча, раскрывается обычный
+    контекст диффа. Пустой патч (все правки файла откачены) получает заголовок файла и контекстные ханки."""
+    hunks = hunk_ranges(patch_text)
+    targets = [(old_of_new(hunks, n), n) for n in target_lines]
+    return context_hunks(patch_text, file_lines, [(old, new) for old, new in targets if old], path, context)
+
+
+def old_of_new(hunks, n):
+    """Номер строки n новой версии в старой по ханкам патча; добавлена или переписана — None."""
+    shift = 0
+    for _, old_count, new_start, new_count in hunks:
+        start = new_start if new_count else new_start + 1
+        if n < start:
+            break
+        if n < start + new_count:
+            return None
+        shift += new_count - old_count
+    return n - shift
+
+
+def context_hunks(patch_text, file_lines, targets, path=None, context=3):
+    """Патч с контекстными ханками вокруг строк targets — пар (строка старой версии, строка новой).
+
+    Место ханка задаёт новая строка пары, а начало нумерации старой стороны — их разница: у Треда
+    старой стороны она равна сдвигу правок выше. Ханки не пересекают существующие и идут по возрастанию."""
+    count = len(file_lines)
+    if not count or not targets:
+        return patch_text
+    shown = side_lines(patch_text)["new"]
+    taken = [(ns, ns + nl - 1) for _, _, ns, nl in hunk_ranges(patch_text) if nl]
+    ranges = []
+    for old, new in targets:
+        if not new or new < 1 or new > count or new in shown:
+            continue
+        start, end = _clip(max(1, new - context), min(count, new + context), new, taken)
+        if start > end:
+            continue
+        shift = new - old
+        # Соседние диапазоны одного сдвига сливаются: между ними нет пропущенных строк
+        if ranges and start <= ranges[-1][1] + 1 and shift == ranges[-1][2]:
+            ranges[-1] = (ranges[-1][0], max(ranges[-1][1], end), shift)
+        else:
+            ranges.append((start, end, shift))
+    if not ranges:
+        return patch_text
+    hunks = [_context_hunk(file_lines, start, end, start - shift) for start, end, shift in ranges]
+    if patch_text:
+        return _insert_hunks(patch_text, hunks)
+    head = [f"diff --git a/{path} b/{path}", f"--- a/{path}", f"+++ b/{path}"] if path else []
+    return "\n".join([*head, *hunks])
+
+
+def _clip(start, end, line, taken):
+    """Диапазон контекста без строк существующих ханков: они уже нарисованы со своими номерами."""
+    for first, last in taken:
+        if last < start or first > end:
+            continue
+        if line > last:
+            start = last + 1
+        else:
+            end = first - 1
+    return start, end
+
+
+def _context_hunk(file_lines, start, end, old_start):
+    """Контекстный ханк @@ -old_start,count +start,count @@ без добавленных и удалённых строк."""
+    count = end - start + 1
+    body = [f" {file_lines[n - 1]}" for n in range(start, end + 1)]
+    return "\n".join([f"@@ -{old_start},{count} +{start},{count} @@", *body])
+
+
+def _insert_hunks(patch_text, hunks):
+    """Ханки встают в патч по возрастанию старого номера строки, заголовок файла остаётся первым.
+
+    При равном старом номере (вставка перед контекстом) порядок задаёт новый: таблица диффа идёт
+    по строкам файла."""
+    lines = patch_text.split("\n")
+    starts = [i for i, line in enumerate(lines) if HUNK.match(line)]
+    head = lines[: starts[0]] if starts else lines
+    blocks = []
+    for k, start in enumerate(starts):
+        end = starts[k + 1] if k + 1 < len(starts) else len(lines)
+        blocks.append((_start(lines[start]), "\n".join(lines[start:end])))
+    for hunk in hunks:
+        blocks.append((_start(hunk.split("\n")[0]), hunk))
+    blocks.sort(key=lambda item: item[0])
+    return "\n".join([*head, *(block for _, block in blocks)])
+
+
+def _start(header):
+    """Номера начала ханка в старой и новой версиях — ключ порядка ханков."""
+    m = HUNK.match(header)
+    return int(m[1]), int(m[3])
+
+
+def hunk_ranges(patch):
+    """Ханки патча четвёрками (старая строка, старых строк, новая строка, новых строк)."""
+    return [(h.old_start, h.old_count, h.new_start, h.new_count) for f in parse_diff(patch) for h in f.hunks]

@@ -170,6 +170,8 @@ export interface Thread {
   end_col?: number | null;
   fragment?: string;
   lost: boolean;
+  // Строки якоря изменились или удалены в новом снимке: бейдж «устарело» и цитата прежних строк
+  outdated: boolean;
   line: number | null | undefined;
   canReply: boolean;
   // Пока ход у агента — «думает…» или сообщение в очереди, — тред не решают: последнее слово не за человеком
@@ -294,6 +296,8 @@ interface InternalDiscussion {
   start: number | null;
   end: number | null;
   lost: boolean;
+  // Строки якоря изменились или удалены в новом снимке: карточка показывает бейдж «устарело» и цитату
+  outdated: boolean;
   code: string | undefined;
   start_col: number | null;
   end_col: number | null;
@@ -451,6 +455,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
       file,
       ...selectionOf(disc),
       lost: disc.lost,
+      outdated: disc.outdated,
       line: disc.end,
       canReply,
       awaitingAgent,
@@ -550,6 +555,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         fragment: message.fragment,
         status: 'open',
         lost: false,
+        outdated: false,
         entries: [],
       };
       discs.push(disc);
@@ -686,6 +692,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         start: null,
         end: null,
         lost: false,
+        outdated: false,
         code: undefined,
         start_col: null,
         end_col: null,
@@ -708,6 +715,7 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         start: orNull(anchor?.start),
         end: orNull(anchor?.end),
         lost: Boolean(anchor?.lost),
+        outdated: Boolean(anchor?.outdated),
       });
       if (inc.code !== undefined) disc.code = inc.code;
       if (inc.start_col !== undefined) disc.start_col = inc.start_col;
@@ -983,7 +991,14 @@ export function createTalk(initial?: TalkInitial): TalkApi {
         author: disc.author,
         origin: disc.origin,
         group: disc.group ?? undefined,
-        anchor: {path: disc.path, side: disc.side, start: disc.start, end: disc.end, lost: Boolean(disc.lost)},
+        anchor: {
+          path: disc.path,
+          side: disc.side,
+          start: disc.start,
+          end: disc.end,
+          lost: Boolean(disc.lost),
+          outdated: Boolean(disc.outdated),
+        },
         code: disc.code,
         text: first?.text || '',
         client_id: first?.author === 'human' ? first.client_id : undefined,

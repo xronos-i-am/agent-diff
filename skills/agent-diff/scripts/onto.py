@@ -5,25 +5,29 @@ import annotate
 
 def message(n, d, index=None):
     """Сообщение n (человека, вопрос или комментарий агента) на снимке, к которому ведёт дельта d от снимка сообщения.
-    Файл удалён — прежний путь и строки None."""
+
+    Строки, которые правка сдвинула, переезжают без пометки; изменённые и удалённые остаются на своём новом
+    месте с признаком устаревания, чтобы тред не уехал в шапку файла или «Вне диффа». Файл удалён — прежний
+    путь и строки None: карточка файла с тредом остаётся на странице. index — файлы нового снимка: контекст
+    вокруг строки треда по ним раскрывает страница."""
     if n.get("side") != "new":
-        return n
+        # Строки старой стороны живут на базе разбора и между снимками не едут; копия — чтобы страница
+        # могла пометить тред устаревшим, не трогая журнал
+        return {**n}
     was = n.get("path")
     if was is None:
-        return n
+        return {**n}
     path = d.path(was)
     moved = {**n, "path": path if path is not None else was}
+    if path is None:
+        # Файл удалён с диска: строк больше нет, но карточка файла с тредом остаётся на странице
+        return {**moved, "start": None, "end": None, "outdated": True, "lost": False}
     if n.get("start") is None:
         return moved
-    start, end = d.line(was, n["start"]), d.line(was, n["end"])
+    start, outdated = d.locate(was, n["start"])
+    end, end_outdated = d.locate(was, n["end"])
     start, end = (start if start is not None else end), (end if end is not None else start)
-    # У комментария аннотации строка должна оставаться в диффе нового снимка
-    if start is not None and n.get("origin") == "annotation" and index is not None:
-        fidx = index.new_index(moved["path"])
-        if fidx is not None and not index.has_line(fidx, "new", start):
-            start = end = None
-    # Выделенных строк на снимке нет — сообщение остаётся у файла и помечено потерявшим строки
-    return {**moved, "start": start, "end": end, "lost": start is None}
+    return {**moved, "start": start, "end": end, "outdated": outdated or end_outdated, "lost": False}
 
 
 def groups(ann_groups, was, files, d):

@@ -9,7 +9,7 @@ import contextlib
 import json
 
 import discussions
-from patch import side_lines
+from patch import hunk_lines, side_lines
 
 # Категории файла в группе: что агент с ним сделал
 ROLES = ("read", "same", "differs")
@@ -126,6 +126,20 @@ class FileIndex:
         """Есть ли строка line стороны side в диффе файла i."""
         return line in self.lines(i).get(side, ())
 
+    def line_text(self, i, side, line):
+        """Текст строки line стороны side файла i; None — строки не видно ни в файле, ни в патче.
+
+        Строки новой стороны берутся из файла на снимке, а старой — из удалённых и неизменённых строк
+        патча: тред хранит исходный текст привязанных строк и показывает его цитатой после правки."""
+        f = self.files[i]
+        if side == "new":
+            lines = f.get("lines") or []
+            return lines[line - 1] if discussions.is_pos_int(line) and line <= len(lines) else None
+        for sign, old, _, text in hunk_lines(f.get("patch") or ""):
+            if sign in ("-", " ") and old == line:
+                return text[1:]
+        return None
+
     def reading(self):
         """Индексы файлов, которые агент читает целиком."""
         return [i for i, f in enumerate(self.files) if f.get("category") == "read"]
@@ -143,7 +157,10 @@ def ask_anchor(files, head, file, side, line):
         raise ValueError(
             f"{file}:{line} ({side_}) нет в диффе показанного снимка; укажите строку из диффа и сторону в --side"
         )
-    return {"path": index.name(i, side_), "side": side_, "start": line, "end": line, "snapshot": head}
+    place = {"path": index.name(i, side_), "side": side_, "start": line, "end": line, "snapshot": head}
+    # Вопрос хранит исходный текст своих строк: после правки он показывается цитатой
+    code = index.line_text(i, side_, line) if line is not None else None
+    return {**place, **({"code": code} if code is not None else {})}
 
 
 def _check_extra(obj, allowed, prefix, violations):
@@ -389,6 +406,8 @@ def plan(journal, ops, files, head):
             if len(violations) == op_errors_before:
                 mid = sim_next_id
                 sim_next_id += 1
+                # Текст привязанной строки хранится в сообщении: после правки тред показывает его цитатой
+                code = index.line_text(fidx, side, line) if line is not None else None
                 ev = {
                     "type": "message",
                     "id": mid,
@@ -399,6 +418,7 @@ def plan(journal, ops, files, head):
                     "start": line,
                     "end": line,
                     "text": text,
+                    **({"code": code} if code is not None else {}),
                     **({"snapshot": head} if head else {}),
                 }
                 events.append(ev)

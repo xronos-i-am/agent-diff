@@ -211,6 +211,11 @@ function CollapsedMessageLine({thread, item}: {thread: Thread; item: Exclude<Thr
       {item.type === 'sent' && item.id !== undefined && <MessageNumLink id={item.id} />}
       {item.type === 'agent' && thread.origin === 'agent_question' && <span class={QUESTION_BADGE_CLS}>вопрос</span>}
       {item.type === 'agent' && item.deleted && <span class={DELETED_BADGE_CLS}>удалено</span>}
+      {thread.outdated && (
+        <span class={`flex-none ${OUTDATED_BADGE_CLS}`} data-thread-outdated="1">
+          устарело
+        </span>
+      )}
       {hasText && <span class="flex-none text-base-content/60">·</span>}
       {hasText &&
         (item.type === 'agent' ? (
@@ -251,6 +256,8 @@ export function ThreadItemContent({
     return <CollapsedMessageLine thread={thread} item={item} />;
   }
 
+  // Цитата прежних строк: свой фрагмент, а у устаревшего треда — сохранённый текст привязанных строк
+  const quote = thread.fragment || (thread.outdated ? thread.code : undefined);
   const isQuestion = slice.isFirst && thread.origin === 'agent_question';
   const actionable = !hideActions && !view && slice.isLast && !thread.resolved;
   const showReply = actionable && thread.canReply;
@@ -269,7 +276,7 @@ export function ThreadItemContent({
 
   return (
     <>
-      {slice.isFirst && thread.fragment ? <FragmentQuote text={thread.fragment} /> : null}
+      {slice.isFirst && quote ? <FragmentQuote text={quote} /> : null}
       {item.type === 'sent' ? (
         <StatusEntry
           state={item.state}
@@ -402,6 +409,8 @@ function boxSliceClass(slice: ThreadSlice, isResolved: boolean, hasDivider: bool
 }
 
 const EXTERNAL_BADGE_CLS = 'badge badge-sm badge-outline text-base-content/70 border-base-content/25';
+// Бейдж устаревших строк — тот же, что у Обсуждений PR/MR
+const OUTDATED_BADGE_CLS = 'badge badge-sm badge-warning';
 
 function ExternalBadges({thread}: {thread: Thread}) {
   const ext = thread.external;
@@ -607,6 +616,13 @@ export function ThreadBox({
       data-resolved={thread.resolved ? '1' : undefined}
       class="border border-base-content/15 rounded-md overflow-hidden my-1.5"
     >
+      {thread.outdated && (view || !thread.resolved) && (
+        <div class="flex flex-wrap items-center gap-1.5 px-2.5 pt-1.5 text-sm" data-thread-header="1">
+          <span class={OUTDATED_BADGE_CLS} data-thread-outdated="1">
+            устарело
+          </span>
+        </div>
+      )}
       {slices.map((slice, idx) => {
         const hasDivider = idx > 0 && slice.resolvedMessage === undefined;
         const cls = boxSliceClass(slice, thread.resolved, hasDivider, view);

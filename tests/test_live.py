@@ -237,7 +237,7 @@ class LiveTest(unittest.TestCase):
             [("b.py", 12, 12)],
         )
 
-    def test_message_of_deleted_file_keeps_path_and_loses_lines(self):
+    def test_message_of_deleted_file_keeps_path_without_lines(self):
         self.write("a.py", self.lines("line1 FIX"))
         self.message(self.prepare()["head"], "a.py", 2, 2)
         os.remove(os.path.join(self.repo, "a.py"))
@@ -247,7 +247,9 @@ class LiveTest(unittest.TestCase):
             [(d["anchor"]["path"], d["anchor"]["start"], d["anchor"]["end"]) for d in data["discussions"]],
             [("a.py", None, None)],
         )
-        self.assertTrue(data["discussions"][0]["anchor"]["lost"])
+        # Карточка удалённого файла остаётся со своим тредом, а не отдаёт его в «Вне диффа»
+        self.assertFalse(data["discussions"][0]["anchor"]["lost"])
+        self.assertTrue(data["discussions"][0]["anchor"]["outdated"])
 
     def test_message_of_missing_snapshot_stays_in_place(self):
         self.write("a.py", self.lines("line1 FIX line3"))
@@ -295,10 +297,11 @@ class LiveTest(unittest.TestCase):
         found = page_data(self.dir)["discussions"]
         self.assertEqual([d["id"] for d in found], before)
         self.assertEqual(
-            [(d["anchor"]["start"], d["anchor"]["lost"]) for d in found], [(3, False), (None, True), (4, False)]
+            [(d["anchor"]["start"], d["anchor"]["lost"], d["anchor"]["outdated"]) for d in found],
+            [(3, False, False), (4, False, True), (4, False, False)],
         )
 
-    def test_comment_of_file_deleted_after_review_goes_to_file_header(self):
+    def test_comment_of_file_deleted_after_review_stays_on_file_card(self):
         self.write("a.py", self.lines("line1 FIX"))
         self.prepare()
         self.annotate([{"path": "a.py", "side": "new", "line": 2, "text": "о FIX"}])
@@ -307,8 +310,11 @@ class LiveTest(unittest.TestCase):
         data = page_data(self.dir)
         self.assertEqual([(f["old"], f["new"]) for f in data["files"]], [("a.py", None)])
         self.assertEqual(
-            [(d["anchor"]["path"], d["anchor"]["start"], d["anchor"]["lost"]) for d in data["discussions"]],
-            [("a.py", None, True)],
+            [
+                (d["anchor"]["path"], d["anchor"]["start"], d["anchor"]["lost"], d["anchor"]["outdated"])
+                for d in data["discussions"]
+            ],
+            [("a.py", None, False, True)],
         )
         self.assertEqual([x["file"] for x in data["ann"]["groups"][0]["files"]], [0])
 
@@ -461,6 +467,549 @@ class LiveTest(unittest.TestCase):
         after = {f["new"]: f["key"] for f in page_data(self.dir)["files"]}
         self.assertEqual(before["a.py"], after["a.py"])
         self.assertNotEqual(before["b.py"], after["b.py"])
+
+
+class LiveStableThreadsTest(unittest.TestCase):
+    """Стабильное положение тредов, бейдж «устарело» и контекст в Живом разборе."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="agent-diff-live-stable-")
+        self.env = mock.patch.dict(
+            os.environ,
+            {
+                "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, "gitconfig"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+                "XDG_CONFIG_HOME": os.path.join(self.tmp, "config"),
+            },
+        )
+        self.env.start()
+        self.repo = os.path.join(self.tmp, "repo")
+        sh("git", "init", "-q", "-b", "main", self.repo)
+        self.write("a.py", "".join(f"line{n}\n" for n in range(1, 31)))
+        self.write("doc.md", "# Заголовок\n\nстрока 3\nстрока 4\nстрока 5\n")
+        sh("git", "add", "a.py", "doc.md", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "base", cwd=self.repo)
+        self.dir = os.path.join(self.tmp, "review")
+
+    def tearDown(self):
+        self.env.stop()
+        shutil.rmtree(self.tmp)
+
+    def write(self, name, text):
+        full = os.path.join(self.repo, name)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w") as f:
+            f.write(text)
+
+    def prepare(self, *args):
+        sh(
+            sys.executable,
+            "-B",
+            os.path.join(SCRIPTS, "agent-diff"),
+            "prepare",
+            *args,
+            "--dir",
+            self.dir,
+            cwd=self.repo,
+        )
+        return catalog.read_analysis(self.dir)
+
+    def _file(self, data, path):
+        return next((f for f in data["files"] if f.get("new") == path or f.get("old") == path), None)
+
+    def _discussions(self, data, path=None):
+        items = [
+            d for d in data["discussions"] if d.get("origin") in ("annotation", "agent_question", "human_question")
+        ]
+        if path is not None:
+            items = [d for d in items if (d.get("anchor") or {}).get("path") == path]
+        return items
+
+    def _assert_only_current_snapshot_lines(self, data, path, current_lines):
+        """Таблица диффа содержит только фактические строки текущего Снимка (без «призрачных» удалённых)."""
+        f = self._file(data, path)
+        self.assertIsNotNone(f, f"файл {path} отсутствует на странице")
+        patch_text = f.get("patch") or ""
+        new_lines = [
+            line[1:] for line in patch_text.splitlines() if line.startswith((" ", "+")) and not line.startswith("+++")
+        ]
+        for line in new_lines:
+            self.assertIn(line, current_lines, f"в патче {path} обнаружена строка вне текущего Снимка: {line!r}")
+
+    def _assert_no_out_or_lost_threads(self, data):
+        """Ни один Тред Живого разбора не помечен lost и не вынесен в «Вне диффа»."""
+        file_paths = {p for f in data["files"] for p in (f.get("new"), f.get("old")) if p}
+        for d in self._discussions(data):
+            anchor = d.get("anchor") or {}
+            self.assertFalse(anchor.get("lost"), f"тред #{d.get('id')} помечен lost=True")
+            self.assertIn(anchor.get("path"), file_paths, f"тред #{d.get('id')} ушёл в «Вне диффа»")
+
+    def test_changed_lines_mark_all_thread_types_outdated_with_code(self):
+        """Тред человека, Аннотации и вопрос агента на изменённой строке сразу устаревают с цитатой."""
+        lines = [f"line{n}\n" for n in range(1, 31)]
+        lines[4] = "edited5\n"
+        lines[5] = "edited6\n"
+        lines[6] = "edited7\n"
+        self.write("a.py", "".join(lines))
+        m = self.prepare()
+        j = catalog.load_journal(self.dir)
+        apply_annotate(
+            j,
+            [
+                {"op": "groups", "groups": [{"title": "g", "files": [{"path": "a.py", "role": "read"}]}]},
+                {"op": "comment", "path": "a.py", "side": "new", "line": 5, "text": "аннотация"},
+            ],
+            m["files"],
+            m["head"],
+        )
+        place = annotate.ask_anchor(m["files"], m["head"], "a.py", "new", 6)
+        j.add_question("вопрос агента", place)
+        j.add_human_message(
+            {
+                "path": "a.py",
+                "side": "new",
+                "start": 7,
+                "end": 7,
+                "code": "edited7",
+                "text": "вопрос человека",
+                "snapshot": m["head"],
+            }
+        )
+
+        # Правка привязанных строк без reply агента
+        lines[4] = "rewritten5\n"
+        lines[5] = "rewritten6\n"
+        lines[6] = "rewritten7\n"
+        self.write("a.py", "".join(lines))
+        self.assertTrue(live.refresh(self.dir))
+        data = page_data(self.dir)
+        threads = {d["origin"]: d for d in self._discussions(data, "a.py")}
+
+        for origin, expected_code in (
+            ("annotation", "edited5"),
+            ("agent_question", "edited6"),
+            ("human_question", "edited7"),
+        ):
+            t = threads[origin]
+            self.assertTrue(t["anchor"].get("outdated"), f"{origin} должен быть outdated")
+            self.assertIsNotNone(t["anchor"].get("start"), f"{origin} должен остаться на строке")
+            self.assertIn(expected_code, t.get("code") or "", f"{origin} должен сохранить исходный код")
+
+    def test_doc_mode_changed_line_marks_thread_outdated_with_code(self):
+        """Тред на изменённой строке в Вычитке получает outdated и цитату прежних строк."""
+        m = self.prepare("--doc", "doc.md")
+        j = catalog.load_journal(self.dir)
+        apply_annotate(
+            j,
+            [{"op": "comment", "path": "doc.md", "side": "new", "line": 3, "text": "замечание"}],
+            m["files"],
+            m["head"],
+        )
+        self.write("doc.md", "# Заголовок\n\nпереписанная строка 3\nстрока 4\nстрока 5\n")
+        self.assertTrue(live.refresh(self.dir))
+        data = page_data(self.dir)
+        t = self._discussions(data, "doc.md")[0]
+        self.assertTrue(t["anchor"].get("outdated"))
+        self.assertEqual(t["anchor"].get("start"), 3)
+        self.assertIn("строка 3", t.get("code") or "")
+
+    def test_deleted_lines_keep_thread_inline_outdated_with_quote(self):
+        """Тред на удалённых строках диффа остаётся на границе удаления с outdated и цитатой."""
+        lines = [f"line{n}\n" for n in range(1, 31)]
+        lines[4] = "added_a\n"
+        lines[5] = "added_b\n"
+        lines[6] = "kept_edit\n"
+        self.write("a.py", "".join(lines))
+        m = self.prepare()
+        j = catalog.load_journal(self.dir)
+        j.add_human_message(
+            {
+                "path": "a.py",
+                "side": "new",
+                "start": 5,
+                "end": 6,
+                "code": "added_a\nadded_b",
+                "text": "удали",
+                "snapshot": m["head"],
+            }
+        )
+
+        # Удаляем строки 5-6, но строка рядом (kept_edit) оставляет участок в диффе
+        new_lines = lines[:4] + lines[6:]
+        self.write("a.py", "".join(new_lines))
+        self.assertTrue(live.refresh(self.dir))
+        data = page_data(self.dir)
+        self._assert_only_current_snapshot_lines(data, "a.py", [s.rstrip("\n") for s in new_lines])
+        self._assert_no_out_or_lost_threads(data)
+
+        t = self._discussions(data, "a.py")[0]
+        self.assertTrue(t["anchor"].get("outdated"))
+        self.assertIsNotNone(t["anchor"].get("start"))
+        self.assertIn("added_a", t.get("code") or "")
+
+    def test_doc_mode_deleted_lines_keep_thread_inline_outdated(self):
+        """Тред на удалённой строке в Вычитке остаётся на границе удаления с outdated и цитатой."""
+        m = self.prepare("--doc", "doc.md")
+        j = catalog.load_journal(self.dir)
+        j.add_human_message(
+            {
+                "path": "doc.md",
+                "side": "new",
+                "start": 4,
+                "end": 4,
+                "code": "строка 4",
+                "text": "удали",
+                "snapshot": m["head"],
+            }
+        )
+        self.write("doc.md", "# Заголовок\n\nстрока 3\nстрока 5\n")
+        self.assertTrue(live.refresh(self.dir))
+        data = page_data(self.dir)
+        self._assert_no_out_or_lost_threads(data)
+        t = self._discussions(data, "doc.md")[0]
+        self.assertTrue(t["anchor"].get("outdated"))
+        self.assertIsNotNone(t["anchor"].get("start"))
+
+    def test_reverted_hunk_reveals_context_and_keeps_thread_inline(self):
+        """При откате участка диффа раскрывается контекст вокруг прежнего положения Треда."""
+        lines = [f"line{n}\n" for n in range(1, 31)]
+        lines[1] = "top_edit\n"
+        lines[24] = "reverted_edit\n"
+        self.write("a.py", "".join(lines))
+        m = self.prepare()
+        j = catalog.load_journal(self.dir)
+        j.add_human_message(
+            {
+                "path": "a.py",
+                "side": "new",
+                "start": 25,
+                "end": 25,
+                "code": "reverted_edit",
+                "text": "откати",
+                "snapshot": m["head"],
+            }
+        )
+
+        # Откатываем только второй участок (строка 25), первый (строка 2) остаётся в диффе
+        lines[24] = "line25\n"
+        self.write("a.py", "".join(lines))
+        self.assertTrue(live.refresh(self.dir))
+        data = page_data(self.dir)
+        self._assert_only_current_snapshot_lines(data, "a.py", [s.rstrip("\n") for s in lines])
+        self._assert_no_out_or_lost_threads(data)
+
+        f = self._file(data, "a.py")
+        self.assertIn(" line25", f["patch"])
+        t = self._discussions(data, "a.py")[0]
+        self.assertEqual(t["anchor"].get("start"), 25)
+        self.assertTrue(t["anchor"].get("outdated"))
+
+    def test_reverted_file_stays_on_page_with_context_for_threads(self):
+        """Откаченный целиком файл с Тредами остаётся карточкой на странице без строк правок."""
+        lines = [f"line{n}\n" for n in range(1, 31)]
+        lines[9] = "temp_change\n"
+        self.write("a.py", "".join(lines))
+        self.write("other.py", "keep\n")
+        m = self.prepare()
+        j = catalog.load_journal(self.dir)
+        j.add_human_message(
+            {
+                "path": "a.py",
+                "side": "new",
+                "start": 10,
+                "end": 10,
+                "code": "temp_change",
+                "text": "не надо",
+                "snapshot": m["head"],
+            }
+        )
+
+        # Полный откат файла к base
+        lines[9] = "line10\n"
+        self.write("a.py", "".join(lines))
+        live.refresh(self.dir)
+        data = page_data(self.dir)
+        self._assert_only_current_snapshot_lines(data, "a.py", [s.rstrip("\n") for s in lines])
+        self._assert_no_out_or_lost_threads(data)
+
+        f = self._file(data, "a.py")
+        self.assertIsNotNone(f)
+        self.assertEqual(f.get("add", 0), 0)
+        self.assertEqual(f.get("del", 0), 0)
+        self.assertIn(" line10", f["patch"])
+        t = self._discussions(data, "a.py")[0]
+        self.assertTrue(t["anchor"].get("outdated"))
+
+    def test_deleted_file_with_threads_stays_on_page(self):
+        """Удалённый с диска файл с Тредами остаётся карточкой на странице со своими Тредами."""
+        self.write("temp.py", "alpha\nbeta\n")
+        m = self.prepare()
+        j = catalog.load_journal(self.dir)
+        j.add_human_message(
+            {
+                "path": "temp.py",
+                "side": "new",
+                "start": 1,
+                "end": 1,
+                "code": "alpha",
+                "text": "удали файл",
+                "snapshot": m["head"],
+            }
+        )
+
+        os.remove(os.path.join(self.repo, "temp.py"))
+        live.refresh(self.dir)
+        data = page_data(self.dir)
+        self._assert_no_out_or_lost_threads(data)
+
+        f = self._file(data, "temp.py")
+        self.assertIsNotNone(f)
+        t = self._discussions(data, "temp.py")[0]
+        self.assertTrue(t["anchor"].get("outdated"))
+        self.assertIn("alpha", t.get("code") or "")
+
+    def test_resolved_thread_keeps_revealed_context(self):
+        """Отметка Треда решённым в раскрытом контексте сохраняет контекст на странице."""
+        lines = [f"line{n}\n" for n in range(1, 31)]
+        lines[1] = "top_edit\n"
+        lines[24] = "reverted_edit\n"
+        self.write("a.py", "".join(lines))
+        m = self.prepare()
+        j = catalog.load_journal(self.dir)
+        msg = j.add_human_message(
+            {
+                "path": "a.py",
+                "side": "new",
+                "start": 25,
+                "end": 25,
+                "code": "reverted_edit",
+                "text": "откати",
+                "snapshot": m["head"],
+            }
+        )
+
+        lines[24] = "line25\n"
+        self.write("a.py", "".join(lines))
+        self.assertTrue(live.refresh(self.dir))
+        catalog.set_status(self.dir, msg["id"], "resolved")
+        data = page_data(self.dir)
+
+        f = self._file(data, "a.py")
+        self.assertIn(" line25", f["patch"])
+        t = self._discussions(data, "a.py")[0]
+        self.assertEqual(t["status"], "resolved")
+
+    def test_resolved_thread_keeps_reverted_file_card(self):
+        """Отметка единственного Треда решённым в файле без правок оставляет карточку файла."""
+        lines = [f"line{n}\n" for n in range(1, 31)]
+        lines[9] = "temp_change\n"
+        self.write("a.py", "".join(lines))
+        self.write("other.py", "keep\n")
+        m = self.prepare()
+        j = catalog.load_journal(self.dir)
+        msg = j.add_human_message(
+            {
+                "path": "a.py",
+                "side": "new",
+                "start": 10,
+                "end": 10,
+                "code": "temp_change",
+                "text": "не надо",
+                "snapshot": m["head"],
+            }
+        )
+
+        lines[9] = "line10\n"
+        self.write("a.py", "".join(lines))
+        live.refresh(self.dir)
+        catalog.set_status(self.dir, msg["id"], "resolved")
+        data = page_data(self.dir)
+
+        f = self._file(data, "a.py")
+        self.assertIsNotNone(f)
+        t = self._discussions(data, "a.py")[0]
+        self.assertEqual(t["status"], "resolved")
+
+    # Старая сторона, длинный диапазон и порядок карточек
+
+    def test_old_side_thread_stays_on_reverted_file(self):
+        """Тред старой стороны откаченного файла остаётся на неизменённой строке карточки."""
+        lines = [f"line{n}\n" for n in range(1, 31)]
+        lines[9] = "temp_change\n"
+        self.write("a.py", "".join(lines))
+        self.write("other.py", "keep\n")
+        m = self.prepare()
+        j = catalog.load_journal(self.dir)
+        j.add_human_message(
+            {
+                "path": "a.py",
+                "side": "old",
+                "start": 10,
+                "end": 10,
+                "code": "line10",
+                "text": "убрали",
+                "snapshot": m["head"],
+            }
+        )
+
+        lines[9] = "line10\n"
+        self.write("a.py", "".join(lines))
+        live.refresh(self.dir)
+        data = page_data(self.dir)
+        self._assert_no_out_or_lost_threads(data)
+
+        f = self._file(data, "a.py")
+        self.assertIn(" line10", f["patch"])
+        t = self._discussions(data, "a.py")[0]
+        self.assertEqual((t["anchor"]["side"], t["anchor"]["start"]), ("old", 10))
+        self.assertTrue(t["anchor"]["outdated"])
+
+    def test_old_side_thread_line_is_revealed_by_its_new_position(self):
+        """Строка старой стороны раскрывается по новому номеру, когда выше добавили строки."""
+        lines = [f"line{n}\n" for n in range(1, 31)]
+        lines[4] = "edited5\n"
+        lines[24] = "temp25\n"
+        self.write("a.py", "".join(lines))
+        m = self.prepare()
+        j = catalog.load_journal(self.dir)
+        j.add_human_message(
+            {
+                "path": "a.py",
+                "side": "old",
+                "start": 25,
+                "end": 25,
+                "code": "line25",
+                "text": "убрали",
+                "snapshot": m["head"],
+            }
+        )
+
+        # Правку 25 откатили, а сверху вставили две строки: старая строка 25 стала новой 27
+        new_lines = ["top1\n", "top2\n"] + lines
+        new_lines[26] = "line25\n"
+        self.write("a.py", "".join(new_lines))
+        self.assertTrue(live.refresh(self.dir))
+        data = page_data(self.dir)
+        f = self._file(data, "a.py")
+        self.assertIn(" line25", f["patch"])
+        t = self._discussions(data, "a.py")[0]
+        self.assertEqual((t["anchor"]["side"], t["anchor"]["start"]), ("old", 25))
+        self.assertTrue(t["anchor"]["outdated"])
+
+    def test_long_thread_reveals_its_last_line(self):
+        """Многстрочный Тред стоит после последней строки диапазона: она тоже попадает в контекст."""
+        lines = [f"line{n}\n" for n in range(1, 41)]
+        lines[4] = "edited5\n"
+        lines[24] = "edited25\n"
+        self.write("a.py", "".join(lines))
+        m = self.prepare()
+        j = catalog.load_journal(self.dir)
+        j.add_human_message(
+            {
+                "path": "a.py",
+                "side": "new",
+                "start": 5,
+                "end": 25,
+                "code": "edited5\n…\nedited25",
+                "text": "длинное",
+                "snapshot": m["head"],
+            }
+        )
+
+        lines[24] = "line25\n"
+        self.write("a.py", "".join(lines))
+        self.assertTrue(live.refresh(self.dir))
+        f = self._file(page_data(self.dir), "a.py")
+        self.assertIn(" line25", f["patch"])
+
+    def test_reverted_file_marks_context_line_thread_outdated(self):
+        """Откат всего файла помечает устаревшим и Тред на неизменённой строке вокруг правки."""
+        lines = [f"line{n}\n" for n in range(1, 31)]
+        lines[9] = "temp_change\n"
+        self.write("a.py", "".join(lines))
+        self.write("other.py", "keep\n")
+        m = self.prepare()
+        j = catalog.load_journal(self.dir)
+        j.add_human_message(
+            {
+                "path": "a.py",
+                "side": "new",
+                "start": 11,
+                "end": 11,
+                "code": "line11",
+                "text": "рядом",
+                "snapshot": m["head"],
+            }
+        )
+
+        lines[9] = "line10\n"
+        self.write("a.py", "".join(lines))
+        live.refresh(self.dir)
+        data = page_data(self.dir)
+        f = self._file(data, "a.py")
+        self.assertIn(" line11", f["patch"])
+        t = self._discussions(data, "a.py")[0]
+        self.assertTrue(t["anchor"]["outdated"])
+
+    def test_reverted_hunk_marks_context_line_thread_outdated(self):
+        """Исчезнувший участок диффа помечает устаревшим и Тред на неизменённой строке рядом."""
+        lines = [f"line{n}\n" for n in range(1, 31)]
+        lines[1] = "top_edit\n"
+        lines[24] = "reverted_edit\n"
+        self.write("a.py", "".join(lines))
+        m = self.prepare()
+        j = catalog.load_journal(self.dir)
+        j.add_human_message(
+            {
+                "path": "a.py",
+                "side": "new",
+                "start": 24,
+                "end": 24,
+                "code": "line24",
+                "text": "рядом",
+                "snapshot": m["head"],
+            }
+        )
+
+        lines[24] = "line25\n"
+        self.write("a.py", "".join(lines))
+        self.assertTrue(live.refresh(self.dir))
+        data = page_data(self.dir)
+        f = self._file(data, "a.py")
+        self.assertIn(" line24", f["patch"])
+        t = self._discussions(data, "a.py")[0]
+        self.assertTrue(t["anchor"]["outdated"])
+
+    def test_reverted_file_card_keeps_its_place(self):
+        """Карточка откаченного файла встаёт на место файла в порядке разбора, а не в конец страницы."""
+        lines = [f"line{n}\n" for n in range(1, 31)]
+        lines[9] = "temp_change\n"
+        self.write("a.py", "".join(lines))
+        self.write("b.py", "".join(f"old{n}\n" for n in range(1, 11)))
+        self.prepare()
+        j = catalog.load_journal(self.dir)
+        j.add_human_message(
+            {
+                "path": "a.py",
+                "side": "new",
+                "start": 10,
+                "end": 10,
+                "code": "temp_change",
+                "text": "не надо",
+                "snapshot": catalog.read_analysis(self.dir)["head"],
+            }
+        )
+
+        lines[9] = "line10\n"
+        self.write("a.py", "".join(lines))
+        self.write("b.py", "changed\n" + "".join(f"old{n}\n" for n in range(1, 11)))
+        live.refresh(self.dir)
+        data = page_data(self.dir)
+        self.assertEqual([f.get("new") or f.get("old") for f in data["files"]], ["a.py", "b.py"])
 
 
 if __name__ == "__main__":

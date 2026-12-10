@@ -401,6 +401,21 @@ class SessionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             client_mod.stop(self.dir, client=client, timings=self.timings)
 
+    def test_reply_forces_refresh_in_live_mode(self):
+        """Ответ агента принудительно вызывает refresh в Живом разборе без ожидания таймера."""
+        calls = []
+        now = [1000.0]
+        timings = Timings(refresh_every=15.0, refresh_max=15.0)
+        session = self.make_session(
+            timings=timings, clock=lambda: now[0], refresh_fn=lambda: calls.append(True) or True
+        )
+        # Фоновый refresh только что отработал — интервал 15 с ещё не истёк
+        session.refresh(force=True)
+        calls.clear()
+        msg = session.journal.add_human_message({"text": "поправь"})
+        session.reply({"id": msg["id"], "text": "готово"})
+        self.assertEqual(calls, [True])
+
 
 if __name__ == "__main__":
     unittest.main()

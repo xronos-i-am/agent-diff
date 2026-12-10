@@ -5,9 +5,12 @@ import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from
 import {copyText, inlineImages, postJson, saveExportedHtml} from '../browser.ts';
 import {
   alignRows,
+  anchorLookup,
   fileCardIndex,
+  firstVisibleCodeLine,
   firstVisibleDiffRow,
   firstVisibleReadingEl,
+  firstVisibleThread,
   flash,
   hljs,
   jumpToMoveRows,
@@ -29,6 +32,7 @@ import {
 } from '../format.ts';
 import {MD_CODE_PENDING} from '../markup.ts';
 import {markup} from '../markupInstance.ts';
+import {captureLogicalAnchor, type LogicalAnchor, remapLineByLines, resolveScrollDelta} from '../scrollAnchor.ts';
 import {createSession, type SessionApi} from '../session.ts';
 import type {Thread, UnreadMessage} from '../talk.ts';
 import * as fileToc from '../toc.ts';
@@ -62,12 +66,6 @@ interface AnchorTarget {
 
 // Якорь — цели от точной к грубой: блок чтения, строка диффа, карточка файла
 type ScrollAnchor = AnchorTarget[];
-
-// Цели внутри открытой карточки для rebuild: строка диффа держит позицию и в вычитке, где документ один
-function rowTargets(card: Element, barBottom: number): AnchorTarget[] {
-  const row = firstVisibleDiffRow(card, barBottom);
-  return row ? [{el: row, top: row.getBoundingClientRect().top}] : [];
-}
 
 // Цели для перетаскивания разделителя: в вычитке точная цель — блок документа, потому что высокая строка-
 // документ не показывает, где кончился текст; запасная — строка диффа. Если блок документа начинается ниже
@@ -114,7 +112,6 @@ function captureAnchor(pick: (card: Element, barBottom: number) => AnchorTarget[
   return null;
 }
 
-const captureScrollAnchor = () => captureAnchor(rowTargets);
 const captureReadingAnchor = () => captureAnchor(readingTargets);
 
 // Возврат экрана к первой уцелевшей цели: перерисовка могла унести точный элемент. Округление до пикселя
@@ -129,6 +126,53 @@ function restoreAnchor(anchor: ScrollAnchor, remainder = 0): number {
     return Math.abs(want - window.scrollY) > 1 ? 0 : want - window.scrollY;
   }
   return remainder;
+}
+
+// Логический якорь перерисовки: видимый Тред в любой видимой карточке, иначе строка кода или карточка
+// первого видимого файла. Пересобранная разметка диффа не сохраняет прежнюю строку <tr>, поэтому
+// запоминается место, а не элемент
+function captureLogical(): LogicalAnchor | null {
+  if (window.scrollY <= 0) return null;
+  const barBottom = document.getElementById('barhost')?.getBoundingClientRect().bottom ?? 0;
+  const viewport = window.innerHeight || document.documentElement.clientHeight;
+  const main = document.getElementById('app');
+  if (!main) return null;
+  let line: LogicalAnchor | null = null;
+  let card: LogicalAnchor | null = null;
+  for (const cardEl of main.querySelectorAll<HTMLElement>('[data-file-card]')) {
+    const rect = cardEl.getBoundingClientRect();
+    if (rect.height <= 0 || rect.bottom <= barBottom || rect.top >= viewport) continue;
+    const filePath = cardEl.dataset.path || '';
+    if (!filePath) continue;
+    // Открытый разговор важнее строки: он остаётся на своей экранной координате
+    const thread = firstVisibleThread(cardEl, barBottom);
+    if (thread && thread.top < viewport) {
+      return captureLogicalAnchor({filePath, cardTop: rect.top, visibleThread: thread, visibleLine: null});
+    }
+    if (!card) card = captureLogicalAnchor({filePath, cardTop: rect.top, visibleThread: null, visibleLine: null});
+    if (line) continue;
+    // Свёрнутая карточка строк не показывает: видимую строку ищем в следующей
+    const found = firstVisibleCodeLine(cardEl, barBottom);
+    if (found && found.top < viewport) {
+      line = captureLogicalAnchor({filePath, cardTop: rect.top, visibleThread: null, visibleLine: found});
+    }
+  }
+  return line ?? card;
+}
+
+// Карточка файла по пути: после перерисовки данные уже новые, а путь файла остаётся тем же
+const fileCard = (path: string) =>
+  [...document.querySelectorAll<HTMLElement>('[data-file-card]')].find(card => card.dataset.path === path) ?? null;
+
+// Строки файлов до и после перерисовки: по ним видимая строка кода переезжает на своё новое место
+function lineRemaps(before: PageData, after: PageData): Map<string, {old: string[]; next: string[]}> {
+  const pairs = new Map<string, {old: string[]; next: string[]}>();
+  for (const f of before.files) {
+    const path = fileToc.filePath(f);
+    const next = after.files.find(x => fileToc.filePath(x) === path || (f.old !== null && x.old === f.old));
+    if (next) pairs.set(path, {old: f.lines || [], next: next.lines || []});
+  }
+  return pairs;
 }
 
 // Начало сообщения в кадре: по нему сообщение считается прочитанным. Панель тредов — навигация, её блоки
@@ -240,7 +284,9 @@ export function App({initialData, categories}: AppProps) {
 
   const initialOpen = useMemo(() => computeInitialOpen(initialData, categories), [initialData, categories]);
   const [openByKey, setOpenByKey] = useState<Map<string, boolean>>(() => initialOpen);
-  const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
+  const scrollAnchorRef = useRef<LogicalAnchor | null>(null);
+  // Строки файлов до и после перерисовки: по ним видимая строка кода переносится на новое место
+  const scrollLinesRef = useRef<Map<string, {old: string[]; next: string[]}>>(new Map());
   const askPopoverRef = useRef<AskPopoverHandle>(null);
 
   const dataRef = useRef(data);
@@ -277,7 +323,8 @@ export function App({initialData, categories}: AppProps) {
       post: postJson,
       isAskOpen: () => askRef.current.open,
       onBeforeRebuild: next => {
-        scrollAnchorRef.current = captureScrollAnchor();
+        scrollAnchorRef.current = captureLogical();
+        scrollLinesRef.current = lineRemaps(dataRef.current, next);
         // Новые данные — новая разметка: прежний поповер и его кнопка к ней не относятся
         setAsk(EMPTY_ASK);
         setOpenByKey(prev => mergeOpenState(prev, next, categories));
@@ -388,12 +435,22 @@ export function App({initialData, categories}: AppProps) {
     setTimeout(() => session.flushPending(), 0);
   }, [session]);
 
-  // Синхронное удержание позиции чтения после rebuild и всех дочерних useLayoutEffect (DiffIsland), до paint
+  // Синхронное удержание позиции чтения после rebuild и всех дочерних useLayoutEffect (DiffIsland), до paint:
+  // видимый Тред остаётся на своей экранной координате, а без него — видимая строка кода по сдвигу строк
   useLayoutEffect(() => {
     const anchor = scrollAnchorRef.current;
     if (!anchor) return;
     scrollAnchorRef.current = null;
-    restoreAnchor(anchor);
+    const lines = scrollLinesRef.current;
+    const lookup = anchorLookup(fileCard);
+    if (lines.size) {
+      lookup.remapLine = (path, side, line) => {
+        const pair = lines.get(path);
+        return side === 'new' && pair ? remapLineByLines(pair.old, pair.next, line) : line;
+      };
+    }
+    const delta = resolveScrollDelta(anchor, lookup);
+    if (delta !== null && Math.abs(delta) >= 1) window.scrollTo(0, Math.round(window.scrollY + delta));
   }, [data, talkTick]);
 
   // Контракт bench/bench.py: window.D и window.rebuild

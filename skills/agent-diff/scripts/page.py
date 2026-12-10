@@ -92,17 +92,23 @@ def page_data(path, journal=None):
     groups = annotate.load_groups(j, m["files"])
     cur = live.load(path, m.get("head"))
     data = cur or m
+    root = data.get("root")
     # Корень репозитория нужен серверу для gh/glab, а странице и сохранённой копии — нет
     data.pop("root", None)
-    carried_groups = live.carry_groups(groups, m, cur)
-    summary = j.active_summary()
-    data["ann"] = {"summary": summary["text"] if summary else "", "groups": carried_groups}
     anchored = [
         msg
         for msg in j.visible_messages()
         if msg.get("origin") in ("annotation", "agent_question", "human_question") and msg.get("path") is not None
     ]
-    carried = {c["id"]: c for c in live.carry_messages(anchored, m, cur)}
+    carried_list = live.carry_messages(anchored, m, cur)
+    # Живые Треды остаются на странице: вокруг их строк раскрывается контекст, а файл, ушедший из диффа,
+    # остаётся карточкой со своими Тредами, а не отдаёт их в шапку файла или «Вне диффа»
+    if cur is not None and root:
+        data["files"] = live.keep_threads(data["files"], carried_list, cur["head"], root, m["files"])
+    carried = {c["id"]: c for c in carried_list}
+    carried_groups = live.carry_groups(groups, m, cur)
+    summary = j.active_summary()
+    data["ann"] = {"summary": summary["text"] if summary else "", "groups": carried_groups}
     data["analyzed"] = m.get("head")
     # Правила, по которым агент писал аннотацию, — разобранного снимка, а не живого; человеку — путь с `~`
     data["rules"] = (m.get("rules") or {}).get("display")

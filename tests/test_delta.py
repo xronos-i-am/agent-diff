@@ -46,6 +46,22 @@ class RemapTest(unittest.TestCase):
         self.assertEqual(delta.remap([(2, 0, 3, 1), (8, 1, 9, 3)], 20), 23)
 
 
+class LocateTest(unittest.TestCase):
+    """locate — та же таблица ханков, что у remap, но с признаком устаревания строки."""
+
+    def test_shift_keeps_line_actual(self):
+        self.assertEqual(delta.locate([(5, 0, 6, 2)], 4), (4, False))
+
+    def test_rewritten_line_is_outdated(self):
+        self.assertEqual(delta.locate([(5, 2, 5, 3)], 6), (6, True))
+
+    def test_deleted_line_stays_on_removal_boundary(self):
+        self.assertEqual(delta.locate([(5, 2, 4, 0)], 6), (4, True))
+
+    def test_shifts_add_up(self):
+        self.assertEqual(delta.locate([(2, 0, 3, 1), (8, 1, 9, 3)], 20), (23, False))
+
+
 class DeltaTest(unittest.TestCase):
     """Дельта между двумя коммитами настоящего git."""
 

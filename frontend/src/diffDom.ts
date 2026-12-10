@@ -9,6 +9,7 @@ import {expand, expandable, gap, lineTargets, parsePatch} from './hunks.ts';
 import {esc, type HljsLike} from './markup.ts';
 import {markup} from './markupInstance.ts';
 import {diagramTheme, renderDiagram} from './mermaid.ts';
+import type {AnchorLookup} from './scrollAnchor.ts';
 import type {Thread, ThreadItem} from './talk.ts';
 import type {AnalysisFile, MovePair, PageData, Side} from './types.ts';
 
@@ -77,7 +78,7 @@ export function threadSignature(t: Thread, view: boolean): string {
         .map(m => `${m.id}:${m.author}:${m.body}`)
         .join(',')}`
     : '';
-  return `${view ? 1 : 0}:${t.key}:${t.resolved}:${t.canReply}:${t.id ?? ''}:${t.line}:${t.side}:${external}:${t.items
+  return `${view ? 1 : 0}:${t.key}:${t.resolved}:${t.outdated}:${t.code ?? ''}:${t.canReply}:${t.id ?? ''}:${t.line}:${t.side}:${external}:${t.items
     .map(x =>
       x.type === 'sent'
         ? `s:${x.state}:${x.id ?? ''}:${x.text}:${x.err ?? ''}:${images(x)}`
@@ -369,6 +370,48 @@ export function firstVisibleDiffRow(cardEl: Element, barBottom: number): Element
   const pane = cardEl.querySelector('[data-diff-pane="new"]') ?? cardEl.querySelector('[data-diff-pane="old"]');
   if (!pane) return null;
   return firstBelowBottom([...pane.querySelectorAll('[data-diff-row]')], barBottom);
+}
+
+// Верхний видимый Тред карточки: его строка на любой стороне, но не пустая копия напротив
+export function firstVisibleThread(cardEl: Element, barBottom: number): {threadKey: number; top: number} | null {
+  const row = firstBelowBottom([...cardEl.querySelectorAll('[data-cmt-row][data-sent]:not([data-ghost])')], barBottom);
+  const threadKey = row ? Number((row as HTMLElement).dataset.sent) : Number.NaN;
+  return row && Number.isInteger(threadKey) ? {threadKey, top: row.getBoundingClientRect().top} : null;
+}
+
+// Первая видимая строка кода с номером: у пустой ячейки стороны напротив номера нет, и она пропускается.
+// Новая сторона приоритетнее: номер строки нужен, чтобы найти её новое положение по Дельте
+export function firstVisibleCodeLine(
+  cardEl: Element,
+  barBottom: number,
+): {side: Side; line: number; top: number} | null {
+  for (const side of ['new', 'old'] as Side[]) {
+    const pane = cardEl.querySelector(`[data-diff-pane="${side}"]`);
+    if (!pane) continue;
+    for (const tr of pane.querySelectorAll('[data-diff-row]')) {
+      const line = lineNum(tr);
+      if (line === null) continue;
+      const rect = tr.getBoundingClientRect();
+      if (rect.height > 0 && rect.bottom > barBottom) return {side, line, top: rect.top};
+    }
+  }
+  return null;
+}
+
+// Где якорь прокрутки после перерисовки: карточка файла ищется по пути, строка — по стороне и номеру
+export function anchorLookup(cardOf: (path: string) => Element | null): AnchorLookup {
+  return {
+    threadTop: (path, threadKey) => {
+      const row = cardOf(path)?.querySelector(`[data-cmt-row][data-sent="${threadKey}"]:not([data-ghost])`);
+      return row ? row.getBoundingClientRect().top : null;
+    },
+    lineTop: (path, side, line) => {
+      const pane = cardOf(path)?.querySelector(`[data-diff-pane="${side}"]`);
+      const row = pane ? [...pane.querySelectorAll('[data-diff-row]')].find(tr => lineNum(tr) === line) : undefined;
+      return row ? row.getBoundingClientRect().top : null;
+    },
+    cardTop: path => cardOf(path)?.getBoundingClientRect().top ?? null,
+  };
 }
 
 function tagDiffStructure(el: Element) {

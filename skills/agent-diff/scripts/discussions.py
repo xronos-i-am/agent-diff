@@ -61,8 +61,8 @@ def feedback_root(message, records):
     return None
 
 
-def _anchor(path, side, start, end, lost):
-    return {"path": path, "side": side, "start": start, "end": end, "lost": lost}
+def _anchor(path, side, start, end, lost, outdated=False):
+    return {"path": path, "side": side, "start": start, "end": end, "lost": lost, "outdated": bool(outdated)}
 
 
 def _extra(n, *names):
@@ -223,7 +223,14 @@ def collect(journal, ann_groups, resolved=None, carried=None, external=None):
             "id": mid,
             "author": author,
             "origin": origin,
-            "anchor": _anchor(n.get("path"), n.get("side"), n.get("start"), n.get("end"), n.get("lost", False)),
+            "anchor": _anchor(
+                n.get("path"),
+                n.get("side"),
+                n.get("start"),
+                n.get("end"),
+                n.get("lost", False),
+                n.get("outdated", False),
+            ),
             "text": msg.get("text", ""),
             **_extra(n, "start_col", "end_col", "code", "fragment", "client_id"),
             "replies": format_replies(mid),

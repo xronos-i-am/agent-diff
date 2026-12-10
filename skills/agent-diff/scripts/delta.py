@@ -21,6 +21,26 @@ def remap(hunks, n):
     return n + shift
 
 
+def locate(hunks, n):
+    """Позиция строки n и признак устаревания (new_line, outdated) по ханкам -U0.
+
+    Строка, которую правка только сдвинула, остаётся актуальной; изменённая встаёт на своё место
+    в переписанном куске, а удалённая — на границу удаления: тред о ней остаётся в диффе и помечается
+    устаревшим, а не уезжает в шапку файла."""
+    shift = 0
+    for os_, ol, ns, nl in hunks:
+        # У ханка без строк с одной стороны git пишет номер строки перед ним
+        o, s = (os_ if ol else os_ + 1), (ns if nl else ns + 1)
+        if n < o:
+            break
+        if n < o + ol:
+            if not nl:
+                return max(1, s - 1), True
+            return s + min(n - o, nl - 1), True
+        shift = s + nl - o - ol
+    return n + shift, False
+
+
 class Delta:
     """Изменения от снимка к снимку. missing — снимка уже нет в репозитории: о правках ничего не известно,
     и пути и строки остаются как есть."""
@@ -39,6 +59,15 @@ class Delta:
         if self.path(path) is None:
             return None
         return remap(self._hunks.get(path, []), n)
+
+    def locate(self, path, n):
+        """Позиция строки n файла path в новом снимке и признак устаревания; файла нет — (None, True)."""
+        if self.missing:
+            # Снимка нет в репозитории: о правках ничего не известно, строка остаётся как есть
+            return n, False
+        if self.path(path) is None:
+            return None, True
+        return locate(self._hunks.get(path, []), n)
 
 
 # Дифф пары снимков не меняется, а нужен на каждый запрос страницы: пар за разбор столько, сколько

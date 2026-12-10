@@ -45,7 +45,7 @@
 | `groups` | `groups` | Текущий снимок групп аннотации целиком |
 | `delivered` | `id` | Наибольший номер, полученный агентом |
 
-Поля сообщения — тот же белый список, что у `POST message`: `kind`, `path`, `side`, `start`, `end`, `start_col`, `end_col`, `code`, `fragment`, `text`, `thread`, `snapshot`, `client_id`, `action`, `images`, `external_id`. Отсутствующие поля просто не пишутся; `start_col`, `end_col`, `fragment` у ответа в треде выбрасываются; картинки лежат ссылками `{"file": "images/<токен>.<ext>", "mime", "name"}`, а не base64.
+Поля сообщения — тот же белый список, что у `POST message`: `kind`, `path`, `side`, `start`, `end`, `start_col`, `end_col`, `code`, `fragment`, `text`, `thread`, `snapshot`, `client_id`, `action`, `images`, `external_id`. Отсутствующие поля просто не пишутся; `start_col`, `end_col`, `fragment` у ответа в треде выбрасываются; картинки лежат ссылками `{"file": "images/<токен>.<ext>", "mime", "name"}`, а не base64. `code` у комментария аннотации и вопроса агента заполняет `annotate.py` текстом привязанных строк: после правки рабочего дерева Тред показывает его цитатой.
 
 `author` — `human` или `agent`. `origin` человека — `human_question` (корень треда) или `human_reply` (есть `thread`); агента — `agent_question`, `agent_reply`, `annotation` (комментарий к строке), `annotation_summary`, `annotation_group` (описание группы).
 

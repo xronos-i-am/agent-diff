@@ -446,5 +446,8 @@ class ReviewSession:
             if problem:
                 raise ValueError(problem)
         record = self.journal.add_reply(target_id, text)
+        # Ответ агента приходит вместе со свежим Снимком рабочего дерева: правка, сделанная агентом перед
+        # ответом, не ждёт фонового интервала. Ответ уже в журнале, и сбой git его не теряет
+        self.refresh(force=True)
         self.notify()
         return {"id": record["id"], "replied": target_id}

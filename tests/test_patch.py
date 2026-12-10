@@ -12,7 +12,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "skills", "agent-diff", "scripts"))
 from gitcmd import DIFF, GitError, git
-from patch import hunk_lines, numbered, parse_diff, trim
+from patch import ensure_context, hunk_lines, numbered, parse_diff, trim
 
 PATCH = """diff --git a/a.py b/a.py
 index 1111111..2222222 100644
@@ -223,6 +223,50 @@ class ParseDiff(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SHIFTED = """diff --git a/a.py b/a.py
+--- a/a.py
++++ b/a.py
+@@ -1,0 +1,2 @@
++top1
++top2
+@@ -5 +7 @@
+-old5
++new5
+"""
+LINES = [f"line{n}" for n in range(1, 41)]
+
+
+class EnsureContext(unittest.TestCase):
+    """Контекст вокруг строки Треда: только неизменённые строки текущего снимка, без пересечения ханков."""
+
+    def test_empty_patch_gets_header_and_context(self):
+        p = ensure_context("", LINES, [10], "a.py")
+        self.assertTrue(p.startswith("diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n"))
+        self.assertIn("@@ -7,7 +7,7 @@", p)
+        self.assertIn(" line10", p)
+
+    def test_old_start_follows_shift_of_insertions_above(self):
+        p = ensure_context(SHIFTED, LINES, [30], "a.py")
+        self.assertIn("@@ -25,7 +27,7 @@", p)
+        self.assertIn(" line30", p)
+
+    def test_hunks_stay_in_order_and_do_not_overlap(self):
+        p = ensure_context(SHIFTED, LINES, [4, 30], "a.py")
+        self.assertEqual(
+            [line for line in p.split("\n") if line.startswith("@@")],
+            ["@@ -1,0 +1,2 @@", "@@ -1,4 +3,4 @@", "@@ -5 +7 @@", "@@ -25,7 +27,7 @@"],
+        )
+        # Ханк изменённых строк не дублируется контекстом
+        self.assertEqual(p.count("+new5"), 1)
+
+    def test_line_already_in_patch_is_left_alone(self):
+        self.assertEqual(ensure_context(SHIFTED, LINES, [7], "a.py"), SHIFTED)
+
+    def test_context_is_idempotent(self):
+        once = ensure_context("", LINES, [10], "a.py")
+        self.assertEqual(ensure_context(once, LINES, [10], "a.py"), once)
 
 
 def big_patch(hunks, size=10):

@@ -10,7 +10,7 @@ apm install xronos-i-am/agent-diff
 
 Русская версия: [README.ru.md](README.ru.md)
 
-![agent-diff: a side-by-side diff with the agent's notes on the lines that matter](docs/diff.png)
+![agent-diff demo: launch from the terminal, the diff page with reading order, and a live answer to a question on a line](docs/demo.gif)
 
 ## Contents
 

@@ -196,8 +196,9 @@ export function buildThreadSlices(t: Thread): ThreadSlice[] {
   }));
 }
 
-// Свёрнутый решённый тред: корневое сообщение в одну строку. Цитата фрагмента и миниатюры видны только
-// в раскрытом виде, а полный текст остаётся в подсказке
+// Свёрнутый решённый тред: корневое сообщение в одну строку. Номер стоит первым, как и в развёрнутой
+// строке: по нему человек ищет сообщение в переписке, а пометки «вопрос» и «удалено» идут после него.
+// Цитата фрагмента и миниатюры видны только в раскрытом виде, а полный текст остаётся в подсказке
 function CollapsedMessageLine({thread, item}: {thread: Thread; item: Exclude<ThreadItem, {type: 'wait'}>}) {
   const text = item.text ?? '';
   const hasText = text.trim() !== '';
@@ -206,10 +207,10 @@ function CollapsedMessageLine({thread, item}: {thread: Thread; item: Exclude<Thr
       <span class={`flex-none ${ICON_COL_CLS}`}>
         {item.type === 'sent' ? <StatusIcon state={item.state} err={item.err} view={false} /> : '🤖'}
       </span>
-      {item.type === 'agent' && thread.origin === 'agent_question' && <span class={QUESTION_BADGE_CLS}>вопрос</span>}
-      {item.type === 'agent' && item.deleted && <span class={DELETED_BADGE_CLS}>удалено</span>}
       {item.type === 'agent' && item.id > 0 && <MessageNumLink id={item.id} />}
       {item.type === 'sent' && item.id !== undefined && <MessageNumLink id={item.id} />}
+      {item.type === 'agent' && thread.origin === 'agent_question' && <span class={QUESTION_BADGE_CLS}>вопрос</span>}
+      {item.type === 'agent' && item.deleted && <span class={DELETED_BADGE_CLS}>удалено</span>}
       {hasText && <span class="flex-none text-base-content/60">·</span>}
       {hasText &&
         (item.type === 'agent' ? (

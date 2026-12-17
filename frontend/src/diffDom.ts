@@ -714,6 +714,19 @@ export function jumpToMoveRows(detailsEl: Element, start: number, end: number, s
   return true;
 }
 
+export function jumpToFileLine(detailsEl: Element, side: Side, line: number): boolean {
+  const panes = [...detailsEl.querySelectorAll('[data-diff-pane]')].map(p => [
+    ...p.querySelectorAll('[data-diff-row]'),
+  ]);
+  if (panes.length < 2) return false;
+  const rows = panes[side === 'old' ? 0 : 1];
+  const idx = rows.findIndex(tr => lineNum(tr) === line);
+  if (idx < 0) return false;
+  const targetRows = panes[0].length === panes[1].length ? [panes[0][idx], panes[1][idx]] : [rows[idx]];
+  flashRows(targetRows);
+  return true;
+}
+
 export function showMatch(detailsEl: Element, n: number, patch: string) {
   const t = lineTargets(patch)[n] || {kind: 'head' as const};
   const panes = [...detailsEl.querySelectorAll('[data-diff-pane]')].map(p => [

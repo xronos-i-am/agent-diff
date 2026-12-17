@@ -2,6 +2,7 @@
 // и перетаскивание мышью. Mermaid заново не вызывается, поэтому окно открывается без мерцания.
 import {useEffect, useLayoutEffect, useRef, useState} from 'preact/hooks';
 import {clampPan, type DiagramFrame, type DiagramView, fitView, type Size, zoomAt} from '../diagramZoom.ts';
+import {type NavTarget, readNavTarget, resolveDiagramClick} from '../nav.ts';
 import {Modal} from './Modal.tsx';
 
 export interface DiagramSource {
@@ -9,19 +10,43 @@ export interface DiagramSource {
   size: Size;
 }
 
+// Копия отрисованной схемы с её натуральным размером: окно вписывает SVG, не вызывая mermaid заново
+export function diagramSource(svg: SVGSVGElement): DiagramSource | null {
+  const box = svg.viewBox?.baseVal;
+  const rect = svg.getBoundingClientRect();
+  const size = {w: box?.width || rect.width, h: box?.height || rect.height};
+  return size.w > 0 && size.h > 0 ? {svg: svg.outerHTML, size} : null;
+}
+
+const DRAG_THRESHOLD_PX = 5;
+
 const viewportSize = (box: HTMLElement): Size => ({w: box.clientWidth, h: box.clientHeight});
 const frameOf = (diagram: DiagramSource, box: HTMLElement): DiagramFrame => ({
   content: diagram.size,
   viewport: viewportSize(box),
 });
 
-export function DiagramWindow({diagram, onClose}: {diagram: DiagramSource | null; onClose: () => void}) {
+export function DiagramWindow({
+  diagram,
+  onClose,
+  onNavigate,
+}: {
+  diagram: DiagramSource | null;
+  onClose: () => void;
+  onNavigate?: (target: NavTarget) => void;
+}) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<DiagramView>({scale: 1, x: 0, y: 0});
   const viewRef = useRef(view);
   viewRef.current = view;
-  const dragRef = useRef<{x: number; y: number; view: DiagramView} | null>(null);
+  const dragRef = useRef<{
+    x: number;
+    y: number;
+    view: DiagramView;
+    dragged: boolean;
+    nodeTarget: NavTarget | null;
+  } | null>(null);
 
   // Открытие: модалка встаёт в top layer, после чего схема вписывается в измеренное окно
   useLayoutEffect(() => {
@@ -64,7 +89,14 @@ export function DiagramWindow({diagram, onClose}: {diagram: DiagramSource | null
     if (e.button !== 0 || !diagram) return;
     const box = viewportRef.current;
     if (!box) return;
-    dragRef.current = {x: e.clientX, y: e.clientY, view: viewRef.current};
+    const nodeEl = (e.target as Element | null)?.closest?.('[data-nav-node]') ?? null;
+    dragRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      view: viewRef.current,
+      dragged: false,
+      nodeTarget: readNavTarget(nodeEl),
+    };
     box.setPointerCapture(e.pointerId);
   };
 
@@ -72,8 +104,33 @@ export function DiagramWindow({diagram, onClose}: {diagram: DiagramSource | null
     const drag = dragRef.current;
     const box = viewportRef.current;
     if (!drag || !box || !diagram) return;
-    const moved = {scale: drag.view.scale, x: drag.view.x + e.clientX - drag.x, y: drag.view.y + e.clientY - drag.y};
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    if (!drag.dragged && Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) drag.dragged = true;
+    const moved = {scale: drag.view.scale, x: drag.view.x + dx, y: drag.view.y + dy};
     setView(clampPan(moved, frameOf(diagram, box)));
+  };
+
+  const onPointerUp = () => {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    if (!drag) return;
+    const action = resolveDiagramClick({
+      inWindow: true,
+      interactive: Boolean(onNavigate),
+      isExpandButton: false,
+      nodeTarget: drag.nodeTarget,
+      inSvgBounds: true,
+      wasDragged: drag.dragged,
+    });
+    if (action.kind === 'navigate') {
+      if (action.closeWindow) {
+        // Закрываем <dialog> синхронно до прокрутки, чтобы возврат фокуса браузером на триггер не уводил экран назад
+        if (dialogRef.current?.open) dialogRef.current.close();
+        onClose();
+      }
+      onNavigate?.(action.target);
+    }
   };
 
   return (
@@ -92,7 +149,7 @@ export function DiagramWindow({diagram, onClose}: {diagram: DiagramSource | null
         class="relative h-full overflow-hidden rounded-md bg-base-200/40 cursor-grab active:cursor-grabbing touch-none select-none"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
-        onPointerUp={() => (dragRef.current = null)}
+        onPointerUp={onPointerUp}
         onPointerCancel={() => (dragRef.current = null)}
         onDblClick={refit}
         onDragStart={e => e.preventDefault()}

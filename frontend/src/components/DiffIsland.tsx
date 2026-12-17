@@ -12,7 +12,7 @@ import {
 } from '../diffDom.ts';
 import type {Thread} from '../talk.ts';
 import type {AnalysisFile, PageData, Side} from '../types.ts';
-import {type DiagramSource, DiagramWindow} from './DiagramWindow.tsx';
+import {type DiagramSource, DiagramWindow, diagramSource} from './DiagramWindow.tsx';
 import {type ThreadActions, ThreadBox} from './ThreadView.tsx';
 
 const LAZY_MARGIN = '1500px 0px';
@@ -51,14 +51,6 @@ export interface DiffIslandProps {
   onBeforeExpand: () => void;
   onJump: (pairIndex: number, side: Side) => void;
   onRegister: (index: number, handle: DiffHandle | null) => void;
-}
-
-// Копия отрисованной схемы с её натуральным размером: окно вписывает SVG, не вызывая mermaid заново
-function diagramSource(svg: SVGSVGElement): DiagramSource | null {
-  const box = svg.viewBox?.baseVal;
-  const rect = svg.getBoundingClientRect();
-  const size = {w: box?.width || rect.width, h: box?.height || rect.height};
-  return size.w > 0 && size.h > 0 ? {svg: svg.outerHTML, size} : null;
 }
 
 function clearFindCopy(detailsEl: HTMLElement) {

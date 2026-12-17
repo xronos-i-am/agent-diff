@@ -154,6 +154,7 @@ export function createMarkup(factory: MarkdownItFactory = markdownit as unknown 
   // библиотеку сам — страница без схем её не тянет. Пока схемы нет в кэше, <pre> остаётся на месте, и после
   // отрисовки заменяется только он же живой: устаревшая перерисовка в отвязанный блок не пишет
   const diagramCache = new Map<string, string>();
+  const processedDiagrams = new WeakSet<DiagramPreElement>();
   // Натуральная ширина из viewBox дублируется в --ad-mermaid-w: по ней превью держит схему в натуральную
   // ширину, а большая схема вписывается в колонку
   const diagramHtml = (svg: string): string => {
@@ -174,12 +175,13 @@ export function createMarkup(factory: MarkdownItFactory = markdownit as unknown 
   function diagrams(root: DiagramRoot, renderDiagram: DiagramRenderer, opts: DiagramOptions): void {
     for (const code of root.querySelectorAll(MD_DIAGRAM_CODE)) {
       const pre = code.parentElement;
-      if (pre?.tagName !== 'PRE') continue;
+      if (pre?.tagName !== 'PRE' || processedDiagrams.has(pre)) continue;
+      processedDiagrams.add(pre);
       const source = code.textContent ?? '';
       const key = `${opts.theme}\n${source}`;
       const cached = diagramCache.get(key);
       if (cached !== undefined) {
-        place(pre, 'beforebegin', diagramHtml(cached), true);
+        if (place(pre, 'beforebegin', diagramHtml(cached), true)) opts.onRendered?.();
         continue;
       }
       renderDiagram(source, opts.theme).then(

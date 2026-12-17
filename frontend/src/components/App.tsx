@@ -13,6 +13,7 @@ import {
   firstVisibleThread,
   flash,
   hljs,
+  jumpToFileLine,
   jumpToMoveRows,
   lineNum,
   queueFindCopies,
@@ -34,6 +35,15 @@ import {
 } from '../format.ts';
 import {MD_CODE_PENDING} from '../markup.ts';
 import {markup} from '../markupInstance.ts';
+import {diagramTheme, renderDiagram} from '../mermaid.ts';
+import {
+  bindDiagramNodes,
+  executeNavigation,
+  linkifyCodeRefs,
+  type NavTarget,
+  readNavTarget,
+  resolveDiagramClick,
+} from '../nav.ts';
 import {captureLogicalAnchor, type LogicalAnchor, remapLineByLines, resolveScrollDelta} from '../scrollAnchor.ts';
 import {createSession, type SessionApi} from '../session.ts';
 import type {Thread, UnreadMessage} from '../talk.ts';
@@ -46,6 +56,7 @@ import {
   pickSelection,
   selectionReference,
 } from './AskPopover.tsx';
+import {type DiagramSource, DiagramWindow, diagramSource} from './DiagramWindow.tsx';
 import type {DiffHandle} from './DiffIsland.tsx';
 import {FileCard, SCROLL_MT} from './FileCard.tsx';
 import {ImageLightbox} from './ImageLightbox.tsx';
@@ -283,6 +294,8 @@ export function App({initialData, categories}: AppProps) {
   const [ask, setAsk] = useState<AskState>(EMPTY_ASK);
   // Адрес картинки, открытой в лайтбоксе; null — он закрыт
   const [lightbox, setLightbox] = useState<string | null>(null);
+  // Схема Mermaid, открытая в Окне диаграммы на странице Разбора; null — окно закрыто
+  const [diagram, setDiagram] = useState<DiagramSource | null>(null);
 
   const initialOpen = useMemo(() => computeInitialOpen(initialData, categories), [initialData, categories]);
   const [openByKey, setOpenByKey] = useState<Map<string, boolean>>(() => initialOpen);
@@ -431,6 +444,39 @@ export function App({initialData, categories}: AppProps) {
     [setFileOpen],
   );
 
+  const scrollToSection = useCallback((id: string) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.scrollIntoView({block: 'start'});
+    flash(el.querySelector('[data-section-heading]') ?? el);
+  }, []);
+
+  const scrollToFile = useCallback((fileIndex: number) => {
+    const f = dataRef.current.files[fileIndex];
+    if (f) setCurPath(fileToc.filePath(f));
+    const el = document.getElementById(`f${fileIndex}`);
+    if (!el) return;
+    el.scrollIntoView({block: 'start'});
+    flash(el.querySelector('[data-file-summary]') ?? el);
+  }, []);
+
+  const navigateTo = useCallback(
+    (target: NavTarget) => {
+      executeNavigation(target, {
+        scrollToGroup: groupIndex => scrollToSection(`g${groupIndex}`),
+        ensureFileDrawn: fileIndex => Boolean(ensureFileDrawn(fileIndex)),
+        scrollToFile,
+        scrollToLine: (fileIndex, side, line) => {
+          const el = document.getElementById(`f${fileIndex}`);
+          const f = dataRef.current.files[fileIndex];
+          if (f) setCurPath(fileToc.filePath(f));
+          return el ? jumpToFileLine(el, side, line) : false;
+        },
+      });
+    },
+    [ensureFileDrawn, scrollToFile, scrollToSection],
+  );
+
   const closeAsk = useCallback(() => {
     setAsk(EMPTY_ASK);
     // Данные, ждавшие открытой формы, применяются после перерисовки: isAskOpen уже видит её закрытой
@@ -481,6 +527,111 @@ export function App({initialData, categories}: AppProps) {
     obs.observe(document.body, {childList: true, subtree: true});
     return () => obs.disconnect();
   }, []);
+
+  // Схемы Mermaid и кликабельные ссылки в Markdown на странице Разбора (в Вычитке не вмешивается)
+  const docPage = docMode(data);
+  const enhanceDiffPage = useCallback(() => {
+    const main = document.getElementById('app');
+    if (!main) return;
+    const bindAll = () => {
+      const cur = dataRef.current;
+      for (const host of main.querySelectorAll('[data-diagram-scope] [data-mermaid]')) {
+        bindDiagramNodes(host, cur.ann.groups.length, cur.files);
+      }
+    };
+    linkifyCodeRefs(main, dataRef.current.files);
+    const theme = diagramTheme();
+    for (const scope of main.querySelectorAll('[data-diagram-scope]')) {
+      markup.diagrams(scope, renderDiagram, {theme, onRendered: bindAll});
+    }
+    bindAll();
+  }, []);
+
+  useEffect(() => {
+    if (docPage) return;
+    const main = document.getElementById('app');
+    if (!main) return;
+    let disposed = false;
+    let queued = false;
+    const schedule = () => {
+      if (queued || disposed) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        if (!disposed) enhanceDiffPage();
+      });
+    };
+    const obs = new MutationObserver(schedule);
+    obs.observe(main, {childList: true, subtree: true});
+    return () => {
+      disposed = true;
+      obs.disconnect();
+    };
+  }, [docPage, enhanceDiffPage]);
+
+  useEffect(() => {
+    if (!docPage) enhanceDiffPage();
+  }, [data, docPage, enhanceDiffPage]);
+
+  // Клики и клавиатура по ссылкам в Markdown и узлам схем Mermaid на странице Разбора
+  useEffect(() => {
+    if (docPage) return;
+    const main = document.getElementById('app');
+    if (!main) return;
+    const onClick = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      const codeEl = target?.closest?.('code[data-nav-file]');
+      if (codeEl) {
+        const navTarget = readNavTarget(codeEl);
+        if (navTarget) {
+          e.preventDefault();
+          e.stopPropagation();
+          navigateTo(navTarget);
+        }
+        return;
+      }
+      const host = target?.closest?.('[data-diagram-scope] [data-mermaid]');
+      if (!host) return;
+      const svg = host.querySelector('svg');
+      if (!(svg instanceof SVGSVGElement)) return;
+      const isExpandButton = Boolean(target?.closest?.('[data-mermaid-expand]'));
+      const nodeEl = isExpandButton ? null : (target?.closest?.('[data-nav-node]') ?? null);
+      const rect = svg.getBoundingClientRect();
+      const inSvgBounds =
+        e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
+      const action = resolveDiagramClick({
+        inWindow: false,
+        interactive: true,
+        isExpandButton,
+        nodeTarget: readNavTarget(nodeEl),
+        inSvgBounds,
+      });
+      if (action.kind === 'navigate') {
+        e.stopPropagation();
+        navigateTo(action.target);
+      } else if (action.kind === 'open-window') {
+        e.stopPropagation();
+        setDiagram(diagramSource(svg));
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const codeEl = (e.target as Element | null)?.closest?.('code[data-nav-file]');
+      if (!codeEl) return;
+      const navTarget = readNavTarget(codeEl);
+      if (!navTarget) return;
+      e.preventDefault();
+      navigateTo(navTarget);
+    };
+
+    main.addEventListener('click', onClick);
+    main.addEventListener('keydown', onKeyDown);
+    return () => {
+      main.removeEventListener('click', onClick);
+      main.removeEventListener('keydown', onKeyDown);
+    };
+  }, [docPage, navigateTo]);
 
   // Сообщение прочитано, когда его начало попало в кадр при видимой вкладке. Наблюдатель заводится на каждый
   // блок с адресом сообщения, включая дорисованные позже строки диффа
@@ -1031,18 +1182,14 @@ export function App({initialData, categories}: AppProps) {
     [ensureFileDrawn, showToast],
   );
 
-  const handleOpenToc = useCallback((target: string | null, file?: number) => {
-    const el =
-      file !== undefined ? document.getElementById(`f${file}`) : target ? document.getElementById(target) : null;
-    if (file !== undefined) setCurPath(fileToc.filePath(dataRef.current.files[file]));
-    if (el) {
-      el.scrollIntoView({block: 'start'});
-      const focus =
-        file !== undefined ? el.querySelector('[data-file-summary]') : el.querySelector('[data-section-heading]') || el;
-      if (focus) flash(focus);
-    }
-    if (!wide()) setPanelOpen(false);
-  }, []);
+  const handleOpenToc = useCallback(
+    (target: string | null, file?: number) => {
+      if (file !== undefined) scrollToFile(file);
+      else if (target) scrollToSection(target);
+      if (!wide()) setPanelOpen(false);
+    },
+    [scrollToFile, scrollToSection],
+  );
 
   // Где стоит тред: секция группы, нарисованный файл или «Общие» и «вне диффа». Файл по пути треда
   // раскрывается и дорисовывается здесь же
@@ -1186,7 +1333,6 @@ export function App({initialData, categories}: AppProps) {
   const panelGroups = talk.listing(readingOrder);
 
   const total = data.files.reduce<[number, number]>((s, f) => [s[0] + (f.add ?? 0), s[1] + (f.del ?? 0)], [0, 0]);
-  const docPage = docMode(data);
   const placed = new Set(data.ann.groups.flatMap(g => (g.files || []).map(x => x.file)));
   const unplaced = data.files
     .map((_f, i) => i)
@@ -1295,7 +1441,12 @@ export function App({initialData, categories}: AppProps) {
               </>
             )}
           </div>
-          <div class={`${BOX_CLS} ${SCROLL_MT}`} id="general" hidden={!generalThreads.length}>
+          <div
+            class={`${BOX_CLS} ${SCROLL_MT}`}
+            id="general"
+            data-diagram-scope={docPage ? undefined : '1'}
+            hidden={!generalThreads.length}
+          >
             <h3 class="text-base font-semibold mb-1">
               {data.titles.general} ({generalThreads.length})
             </h3>
@@ -1349,13 +1500,13 @@ export function App({initialData, categories}: AppProps) {
                     {numbers[k].label}. {g.title || ''}
                   </h2>
                   {groupThreads.length ? (
-                    <div class="text-[17px] my-3 max-w-[1000px]">
+                    <div class="text-[17px] my-3 max-w-[1000px]" data-diagram-scope={docPage ? undefined : '1'}>
                       {groupThreads.map(t => (
                         <ThreadBox key={t.key} thread={t} view={view} actions={threadActions} />
                       ))}
                     </div>
                   ) : g.description ? (
-                    <div class="text-[17px] my-3 max-w-[1000px]">
+                    <div class="text-[17px] my-3 max-w-[1000px]" data-diagram-scope={docPage ? undefined : '1'}>
                       <Markdown text={g.description} />
                     </div>
                   ) : null}
@@ -1407,6 +1558,7 @@ export function App({initialData, categories}: AppProps) {
           onOpenImage={showImage}
         />
       )}
+      <DiagramWindow diagram={diagram} onClose={() => setDiagram(null)} onNavigate={navigateTo} />
       <ImageLightbox url={lightbox} onClose={() => setLightbox(null)} />
       <Toast items={toastItems} />
     </>

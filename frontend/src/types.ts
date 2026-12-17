@@ -80,7 +80,6 @@ export interface Anchor {
   start: number | null;
   end: number | null;
   lost?: boolean;
-  // Строки якоря изменились или удалены в новом снимке: тред показывает бейдж «устарело» и цитату прежних строк
   outdated?: boolean;
 }
 

@@ -170,7 +170,6 @@ export interface Thread {
   end_col?: number | null;
   fragment?: string;
   lost: boolean;
-  // Строки якоря изменились или удалены в новом снимке: бейдж «устарело» и цитата прежних строк
   outdated: boolean;
   line: number | null | undefined;
   canReply: boolean;
@@ -296,7 +295,6 @@ interface InternalDiscussion {
   start: number | null;
   end: number | null;
   lost: boolean;
-  // Строки якоря изменились или удалены в новом снимке: карточка показывает бейдж «устарело» и цитату
   outdated: boolean;
   code: string | undefined;
   start_col: number | null;

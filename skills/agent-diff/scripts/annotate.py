@@ -345,7 +345,16 @@ def plan(journal, ops, files, head):
                     note = item.get("note", "")
                     if not isinstance(note, str):
                         violations.append(f"{fp}.note: ожидалась строка")
+                    elif role in ("same", "differs") and not note.strip():
+                        violations.append(f"{fp}.note: для роли {role} нужен непустой note")
                     built_files.append({"path": fpath, "role": role, "note": note if isinstance(note, str) else ""})
+
+                if any(f["role"] in ("same", "differs") for f in built_files) and not any(
+                    f["role"] == "read" for f in built_files
+                ):
+                    violations.append(
+                        f"{gp}.files: при ролях same или differs нужен хотя бы один эталонный файл с ролью read"
+                    )
 
                 desc_ids_out.append(desc_id)
                 if desc_id is not None:

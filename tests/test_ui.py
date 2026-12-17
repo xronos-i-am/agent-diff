@@ -178,7 +178,7 @@ class PageUiTest(unittest.TestCase):
                             "files": [
                                 {"path": "src/app.py", "role": "read", "note": "проверь `f()`"},
                                 {"path": "docs/guide.md", "role": "read"},
-                                {"path": "src/extra.py", "role": "same"},
+                                {"path": "src/extra.py", "role": "same", "note": "повторяет src/app.py"},
                             ],
                         }
                     ],
@@ -1650,7 +1650,7 @@ class PageUiTest(unittest.TestCase):
                         "files": [
                             {"path": "src/app.py", "role": "read"},
                             {"path": "docs/guide.md", "role": "read"},
-                            {"path": "src/extra.py", "role": "same"},
+                            {"path": "src/extra.py", "role": "same", "note": "повторяет src/app.py"},
                         ],
                     }
                 ],
@@ -2102,9 +2102,9 @@ class PageUiTest(unittest.TestCase):
                             "files": [
                                 {"path": "src/top.py", "role": "read"},
                                 {"path": "src/bottom.py", "role": "read"},
-                                {"path": "src/app.py", "role": "same"},
-                                {"path": "docs/guide.md", "role": "same"},
-                                {"path": "src/extra.py", "role": "same"},
+                                {"path": "src/app.py", "role": "same", "note": "повторяет src/top.py"},
+                                {"path": "docs/guide.md", "role": "same", "note": "повторяет src/top.py"},
+                                {"path": "src/extra.py", "role": "same", "note": "повторяет src/bottom.py"},
                             ],
                         }
                     ],

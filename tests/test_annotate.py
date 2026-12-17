@@ -370,6 +370,145 @@ class Plan(unittest.TestCase):
         )
         self.assertIn({"type": "delete", "id": 1, "group_title": "G"}, events)
 
+    def test_same_without_note_is_rejected(self):
+        """Файл разбора с ролью same без поля note отклоняется."""
+        journal = FakeJournal()
+        with self.assertRaises(annotate.AnnotateError) as ctx:
+            annotate.plan(
+                journal,
+                [
+                    {
+                        "op": "groups",
+                        "groups": [
+                            {
+                                "title": "G",
+                                "files": [{"path": "a.py", "role": "read"}, {"path": "gone.py", "role": "same"}],
+                            }
+                        ],
+                    }
+                ],
+                FILES,
+                "h",
+            )
+        self.assertTrue(
+            any(v.startswith("op[0].groups[0].files[1].note:") and "note" in v for v in ctx.exception.violations),
+            ctx.exception.violations,
+        )
+
+    def test_differs_with_blank_note_is_rejected(self):
+        """Файл разбора с ролью differs с пустым note из пробелов отклоняется."""
+        journal = FakeJournal()
+        with self.assertRaises(annotate.AnnotateError) as ctx:
+            annotate.plan(
+                journal,
+                [
+                    {
+                        "op": "groups",
+                        "groups": [
+                            {
+                                "title": "G",
+                                "files": [
+                                    {"path": "a.py", "role": "read"},
+                                    {"path": "gone.py", "role": "differs", "note": "  \t\n "},
+                                ],
+                            }
+                        ],
+                    }
+                ],
+                FILES,
+                "h",
+            )
+        self.assertTrue(
+            any(v.startswith("op[0].groups[0].files[1].note:") and "note" in v for v in ctx.exception.violations),
+            ctx.exception.violations,
+        )
+
+    def test_same_group_without_read_reference_is_rejected(self):
+        """Группа чтения с файлом роли same и без эталона read отклоняется."""
+        journal = FakeJournal()
+        with self.assertRaises(annotate.AnnotateError) as ctx:
+            annotate.plan(
+                journal,
+                [
+                    {
+                        "op": "groups",
+                        "groups": [
+                            {
+                                "title": "G",
+                                "files": [
+                                    {"path": "a.py", "role": "same", "note": "повторяет базу"},
+                                    {"path": "gone.py", "role": "same", "note": "повторяет базу"},
+                                ],
+                            }
+                        ],
+                    }
+                ],
+                FILES,
+                "h",
+            )
+        self.assertTrue(
+            any(v.startswith("op[0].groups[0].files:") and "read" in v for v in ctx.exception.violations),
+            ctx.exception.violations,
+        )
+
+    def test_differs_group_without_own_read_reference_is_rejected(self):
+        """Группа чтения с файлом роли differs без своего эталона read отклоняется."""
+        journal = FakeJournal()
+        with self.assertRaises(annotate.AnnotateError) as ctx:
+            annotate.plan(
+                journal,
+                [
+                    {
+                        "op": "groups",
+                        "groups": [
+                            {"title": "G1", "files": [{"path": "a.py", "role": "read"}]},
+                            {
+                                "title": "G2",
+                                "files": [{"path": "gone.py", "role": "differs", "note": "другое условие"}],
+                            },
+                        ],
+                    }
+                ],
+                FILES,
+                "h",
+            )
+        self.assertTrue(
+            any(v.startswith("op[0].groups[1].files:") and "read" in v for v in ctx.exception.violations),
+            ctx.exception.violations,
+        )
+
+    def test_groups_accept_same_and_differs_with_note_and_read_reference(self):
+        journal = FakeJournal()
+        events, result = annotate.plan(
+            journal,
+            [
+                {
+                    "op": "groups",
+                    "groups": [
+                        {
+                            "title": "G",
+                            "files": [
+                                {"path": "a.py", "role": "read"},
+                                {"path": "gone.py", "role": "same", "note": "повторяет a.py"},
+                                {"path": "new.py", "role": "differs", "note": "отличается проверкой"},
+                            ],
+                        }
+                    ],
+                }
+            ],
+            FILES,
+            "h",
+        )
+        self.assertEqual(result["results"], [{"op": "groups", "description_ids": [None]}])
+        self.assertEqual(
+            events[-1]["groups"][0]["files"],
+            [
+                {"path": "a.py", "role": "read", "note": ""},
+                {"path": "gone.py", "role": "same", "note": "повторяет a.py"},
+                {"path": "new.py", "role": "differs", "note": "отличается проверкой"},
+            ],
+        )
+
 
 class LoadGroups(unittest.TestCase):
     def test_no_groups_puts_reading_files_into_read_group(self):

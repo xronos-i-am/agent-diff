@@ -401,6 +401,29 @@ class SessionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             client_mod.stop(self.dir, client=client, timings=self.timings)
 
+    def test_reanalyze_message_forces_refresh_past_interval(self):
+        """Просьба о повторном разборе сразу снимает свежий снимок, не дожидаясь refresh_every."""
+        calls = []
+        now = [1000.0]
+        timings = Timings(refresh_every=60.0, refresh_max=60.0, refresh_scale=1.0, deliver_wait=0.0)
+        session = self.make_session(
+            timings=timings,
+            clock=lambda: now[0],
+            refresh_fn=lambda: calls.append(True) or True,
+        )
+        session.refresh(force=True)
+        calls.clear()
+        # Фоновый интервал ещё не истёк: обычный refresh снимок не переснимает
+        session.refresh()
+        self.assertEqual(calls, [])
+        # Просьба «Заново» обходит интервал и снимает снимок сразу
+        session.message({"kind": "reanalyze", "snapshot": "h"})
+        self.assertEqual(calls, [True])
+        # Обычное сообщение человека снимок не переснимает
+        calls.clear()
+        session.message({"text": "обычное сообщение"})
+        self.assertEqual(calls, [])
+
     def test_reply_forces_refresh_in_live_mode(self):
         """Ответ агента принудительно вызывает refresh в Живом разборе без ожидания таймера."""
         calls = []

@@ -386,6 +386,9 @@ class ReviewSession:
 
     def message(self, body):
         record = self.journal.add_human_message(body)
+        if body.get("kind") == discussions.REANALYZE:
+            # «Заново» сразу снимает свежий снимок рабочего дерева, не дожидаясь фонового интервала
+            self.refresh(force=True)
         self.notify()
         # Ответ ждёт next: страница сразу видит, получил ли агент сообщение
         deadline = self.clock() + self.timings.deliver_wait

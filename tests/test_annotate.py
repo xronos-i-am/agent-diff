@@ -8,6 +8,8 @@ import unittest
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "skills", "agent-diff", "scripts"))
 import annotate
+import delta
+import onto
 
 PATCH = "@@ -1,2 +1,3 @@\n a\n-b\n+B\n+C\n"
 FILES = [
@@ -208,6 +210,7 @@ class Plan(unittest.TestCase):
                         "description_id": 1,
                     }
                 ],
+                "head": "h",
             },
         )
 
@@ -423,6 +426,28 @@ class Plan(unittest.TestCase):
             ctx.exception.violations,
         )
 
+    def test_groups_reject_reserved_system_titles(self):
+        for title in ("Читать", "Без разбора", "Без группы"):
+            with self.subTest(title=title), self.assertRaises(annotate.AnnotateError) as ctx:
+                annotate.plan(
+                    FakeJournal(),
+                    [
+                        {
+                            "op": "groups",
+                            "groups": [
+                                {
+                                    "title": title,
+                                    "description": "описание",
+                                    "files": [{"path": "a.py"}, {"path": "gone.py"}],
+                                }
+                            ],
+                        }
+                    ],
+                    FILES,
+                    "h",
+                )
+            self.assertTrue(any("зарезервированный заголовок" in v for v in ctx.exception.violations))
+
     def test_same_group_without_read_reference_is_rejected(self):
         """Группа чтения с файлом роли same и без эталона read отклоняется."""
         journal = FakeJournal()
@@ -511,9 +536,40 @@ class Plan(unittest.TestCase):
 
 
 class LoadGroups(unittest.TestCase):
-    def test_no_groups_puts_reading_files_into_read_group(self):
+    def test_chain_renames_map_moved_paths_to_new_paths(self):
+        journal = FakeJournal(
+            groups=[
+                {
+                    "title": "G",
+                    "files": [
+                        {"path": "b.py", "role": "read"},
+                        {"path": "c.py", "role": "same", "note": "повторяет b.py"},
+                    ],
+                }
+            ]
+        )
+        files = [
+            {"old": "b.py", "new": "a.py", "category": "read"},
+            {"old": "c.py", "new": "b.py", "category": "read"},
+        ]
+        groups = annotate.load_groups(journal, files, d=delta.Delta(moved={"b.py": "a.py", "c.py": "b.py"}))
+        self.assertEqual([g["title"] for g in groups], ["G"])
+        self.assertEqual(
+            [(x["file"], x["role"], x["note"]) for x in groups[0]["files"]],
+            [(0, "read", ""), (1, "same", "повторяет b.py")],
+        )
+
+    def test_deleted_new_file_does_not_claim_renamed_old_path_card(self):
+        journal = FakeJournal(groups=[{"title": "G", "files": [{"path": "a.py", "role": "read", "note": ""}]}])
+        files = [{"old": "a.py", "new": "b.py", "category": "renamed"}]
+        groups = annotate.load_groups(journal, files, d=delta.Delta(moved={"a.py": None}))
+        self.assertEqual(groups, [])
+
+    def test_no_groups_puts_reading_files_into_system_group(self):
         groups = annotate.load_groups(FakeJournal(), FILES)
-        self.assertEqual([g["title"] for g in groups], ["Читать"])
+        self.assertEqual([g["title"] for g in groups], ["Ещё не описаны агентом"])
+        self.assertTrue(groups[0]["placeholder"])
+        self.assertEqual(groups[0]["description"], "")
         self.assertEqual([f["file"] for f in groups[0]["files"]], [0, 1])
 
     def test_groups_bind_paths_and_description_and_add_missing(self):
@@ -533,8 +589,63 @@ class LoadGroups(unittest.TestCase):
                 "description_id": 5,
             },
         )
-        self.assertEqual([g["title"] for g in groups], ["G", "Без группы"])
+        self.assertEqual([g["title"] for g in groups], ["G", "Ещё не описаны агентом"])
+        self.assertEqual(groups[1]["description"], "")
         self.assertEqual([f["file"] for f in groups[1]["files"]], [1])
+
+    def assert_no_empty_groups(self, groups):
+        self.assertFalse(
+            any(len(g.get("files") or []) == 0 for g in groups),
+            "опустевшая группа с 0 файлов не должна отображаться",
+        )
+
+    def assert_system_group_invariant(self, groups):
+        forbidden = {"Читать", "Без разбора", "Без группы"}
+        placeholders = [g for g in groups if g.get("placeholder")]
+        self.assertLessEqual(len(placeholders), 1, "системная группа может быть не более одной")
+        for g in groups:
+            self.assertNotIn(g.get("title"), forbidden, "прежние системные заголовки запрещены")
+        for g in placeholders:
+            self.assertEqual(g.get("description", ""), "", "у системной группы нет описания")
+
+    def test_empty_reading_group_is_hidden(self):
+        """Опустевшая Группа чтения с 0 Файлов разбора скрывается."""
+        journal = FakeJournal(
+            groups=[
+                {"title": "Живая", "files": [{"path": "a.py", "role": "read", "note": ""}]},
+                {"title": "Исчезнувшая", "files": [{"path": "missing.py", "role": "read", "note": ""}]},
+            ]
+        )
+        files = [FILES[0]]
+        loaded = annotate.load_groups(journal, files)
+        self.assert_no_empty_groups(loaded)
+        self.assertEqual([g["title"] for g in loaded], ["Живая"])
+
+        # onto.groups также скрывает опустевшие при переносе группы
+        was = [
+            {"old": "a.py", "new": "a.py", "category": "read"},
+            {"old": "missing.py", "new": "missing.py", "category": "read"},
+        ]
+        ann_groups = [
+            {"title": "Живая", "description": "", "theme": "", "placeholder": False, "files": [{"file": 0}]},
+            {"title": "Исчезнувшая", "description": "", "theme": "", "placeholder": False, "files": [{"file": 1}]},
+        ]
+        moved = onto.groups(ann_groups, was, files, delta.Delta(moved={"missing.py": None}))
+        self.assert_no_empty_groups(moved)
+        self.assertEqual([g["title"] for g in moved], ["Живая"])
+
+    def test_single_ungrouped_file_produces_unified_placeholder_group(self):
+        """При ровно 1 Файле разбора вне Групп чтения Системная группа отображается."""
+        # Первичный разбор без групп агента: 1 файл категории read и 1 файл механики
+        files = [FILES[0], FILES[2]]
+        initial = annotate.load_groups(FakeJournal(), files)
+        self.assert_no_empty_groups(initial)
+        self.assert_system_group_invariant(initial)
+        self.assertEqual(len(initial), 1)
+        self.assertTrue(initial[0]["placeholder"])
+        self.assertEqual(initial[0]["title"], "Ещё не описаны агентом")
+        self.assertEqual(initial[0]["description"], "")
+        self.assertEqual([x["file"] for x in initial[0]["files"]], [0])
 
 
 if __name__ == "__main__":

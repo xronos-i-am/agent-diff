@@ -1209,7 +1209,7 @@ test('replySelection: корень локального, агентского и
   assert.equal(talk.replySelection(999), null);
 });
 
-test('повторный анализ: sending → late → ok, гашение снимком, аннотацией, fail и clearDrafts', () => {
+test('повторный разбор: sending → late → ok, ожидание по reanalyzing, завершение, восстановление и fail', () => {
   const talk = createTalk({
     files: FILES,
     analyzed: 'a1',
@@ -1235,26 +1235,240 @@ test('повторный анализ: sending → late → ok, гашение �
   assert.deepEqual(talk.reask(), {state: 'ok', analyzed: 'a1', id: 10});
   assert.equal(talk.hasLate(), false);
 
-  // Смена снимка дерева гасит ожидание
+  // Смена снимка и промежуточная аннотация без групп не гасят ожидание, пока сервер сообщает reanalyzing
   talk.reanalyzeStart('a1');
   talk.reanalyzeSent({id: 11, delivered: true});
-  talk.place({files: FILES, analyzed: 'a2', delivered: 11, discussions: []});
-  assert.equal(talk.reask(), null);
+  talk.place({files: FILES, analyzed: 'a2', delivered: 11, reanalyzing: true, discussions: []});
+  assert.equal(talk.reask()?.state, 'ok');
+  talk.place({
+    files: FILES,
+    analyzed: 'a2',
+    delivered: 11,
+    reanalyzing: true,
+    discussions: [summary(13, 'свежее summary')],
+  });
+  assert.equal(talk.reask()?.state, 'ok');
+  assert.equal(talk.takeReaskDone(), false);
 
-  // Новая аннотация с #N больше номера просьбы гасит ожидание и без смены снимка
-  talk.reanalyzeStart('a2');
-  talk.reanalyzeSent({id: 12, delivered: false});
-  assert.equal(talk.reask()?.state, 'late');
-  talk.place({files: FILES, analyzed: 'a2', delivered: 12, discussions: [summary(13, 'свежее summary')]});
+  // Завершение — когда сервер снял признак повторного разбора
+  talk.place({
+    files: FILES,
+    analyzed: 'a2',
+    delivered: 11,
+    reanalyzing: false,
+    discussions: [summary(13, 'свежее summary')],
+  });
   assert.equal(talk.reask(), null);
-  // Старая аннотация с меньшим #N ожидание не гасит
+  assert.equal(talk.takeReaskDone(), true);
+
+  // Перезагрузка страницы восстанавливает ожидание из серверного признака
+  const reloaded = createTalk({
+    files: FILES,
+    analyzed: 'a1',
+    reanalyzing: true,
+    discussions: [summary(13, 'свежее summary')],
+  });
+  assert.equal(reloaded.reask()?.state, 'ok');
+  reloaded.place({files: FILES, analyzed: 'a1', reanalyzing: false, discussions: [summary(13, 'свежее summary')]});
+  assert.equal(reloaded.reask(), null);
+  assert.equal(reloaded.takeReaskDone(), true);
+
   talk.reanalyzeStart('a2');
   talk.reanalyzeSent({id: 14, delivered: false});
-  talk.place({files: FILES, analyzed: 'a2', delivered: 0, discussions: [summary(13, 'свежее summary')]});
-  assert.equal(talk.reask()?.state, 'late');
-
   assert.deepEqual(talk.reanalyzeFail('нет сервера'), {state: 'fail', analyzed: 'a2', id: 14, err: 'нет сервера'});
   assert.equal(talk.reask()?.err, 'нет сервера');
+});
+
+test('устаревшие данные до просьбы повторного разбора не завершают ожидание', () => {
+  const talk = createTalk({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 2,
+    discussions: [summary(1, 'старое summary'), agent(2, 'a.py', 1, 'старое замечание')],
+  });
+  talk.reanalyzeStart('a1');
+  talk.reanalyzeSent({id: 10, delivered: true});
+
+  // Ответ long-poll, собранный до просьбы: delivered и номера записей старые, reanalyzing снят
+  talk.place({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 2,
+    reanalyzing: false,
+    discussions: [summary(1, 'старое summary'), agent(2, 'a.py', 1, 'старое замечание')],
+  });
+  assert.equal(talk.reask()?.state, 'ok');
+  assert.equal(talk.takeReaskDone(), false);
+
+  // Свежий ответ сервера подтверждает разбор и держит ожидание
+  talk.place({files: FILES, analyzed: 'a1', delivered: 2, reanalyzing: true, discussions: []});
+  assert.equal(talk.reask()?.state, 'ok');
+  assert.equal(talk.takeReaskDone(), false);
+
+  // Завершение приходит со снятием признака и новыми записями аннотации
+  talk.place({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 2,
+    reanalyzing: false,
+    discussions: [summary(11, 'новое summary'), group(12, 0, 'описание')],
+  });
+  assert.equal(talk.reask(), null);
+  assert.equal(talk.takeReaskDone(), true);
+});
+
+test('события сервера завершают повторный разбор до ответа POST /message', () => {
+  const talk = createTalk({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 4,
+    discussions: [summary(1, 'старое summary')],
+  });
+  talk.reanalyzeStart('a1');
+  talk.place({files: FILES, analyzed: 'a1', delivered: 4, reanalyzing: true, discussions: []});
+  assert.equal(talk.reask()?.state, 'sending');
+  talk.place({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 4,
+    reanalyzing: false,
+    discussions: [summary(11, 'новое summary')],
+  });
+  assert.equal(talk.reask(), null);
+  assert.equal(talk.takeReaskDone(), true);
+
+  // Поздний ответ POST уже не возвращает ожидание и не даёт повторный тост
+  assert.equal(talk.reanalyzeSent({id: 10, delivered: true}), null);
+  assert.equal(talk.reask(), null);
+  assert.equal(talk.takeReaskDone(), false);
+});
+
+test('ответ POST /message завершает разбор, если события успели прийти до него', () => {
+  // Свежие данные показали снятие признака и delivered >= id просьбы
+  const byDelivered = createTalk({files: FILES, analyzed: 'a1', delivered: 4, discussions: []});
+  byDelivered.reanalyzeStart('a1');
+  byDelivered.place({files: FILES, analyzed: 'a1', delivered: 10, reanalyzing: false, discussions: []});
+  assert.equal(byDelivered.reask()?.state, 'sending');
+  assert.equal(byDelivered.takeReaskDone(), false);
+  assert.equal(byDelivered.reanalyzeSent({id: 10, delivered: true}), null);
+  assert.equal(byDelivered.reask(), null);
+  assert.equal(byDelivered.takeReaskDone(), true);
+
+  // Свежие данные показали запись журнала с номером больше id просьбы
+  const byId = createTalk({files: FILES, analyzed: 'a1', delivered: 0, discussions: []});
+  byId.reanalyzeStart('a1');
+  byId.place({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 0,
+    reanalyzing: false,
+    discussions: [summary(11, 'новое summary')],
+  });
+  assert.equal(byId.reask()?.state, 'sending');
+  assert.equal(byId.reanalyzeSent({id: 10, delivered: false}), null);
+  assert.equal(byId.reask(), null);
+  assert.equal(byId.takeReaskDone(), true);
+
+  // Устаревшие данные до просьбы не завершают разбор ни до, ни после ответа POST
+  const stale = createTalk({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 2,
+    discussions: [summary(1, 'старое summary')],
+  });
+  stale.reanalyzeStart('a1');
+  stale.place({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 2,
+    reanalyzing: false,
+    discussions: [summary(1, 'старое summary')],
+  });
+  assert.equal(stale.reask()?.state, 'sending');
+  assert.equal(stale.reanalyzeSent({id: 10, delivered: true})?.state, 'ok');
+  assert.equal(stale.takeReaskDone(), false);
+});
+
+test('reanalyzing true восстанавливает ожидание из fail и подавляет непрочитанное в том же place', () => {
+  const talk = createTalk({files: FILES, analyzed: 'a1', delivered: 4, discussions: []});
+  watchTalk(talk);
+  talk.reanalyzeStart('a1');
+  talk.reanalyzeFail('обрыв связи');
+  assert.equal(talk.reask()?.state, 'fail');
+
+  talk.place({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 4,
+    reanalyzing: true,
+    discussions: [summary(5, 'промежуточное summary'), agent(6, 'a.py', 1, 'замечание')],
+  });
+  assert.equal(talk.reask()?.state, 'ok');
+  assert.deepEqual(talk.unread(), []);
+  assert.equal(talk.takeReaskDone(), false);
+
+  // Без локальной просьбы reanalyzing true тоже поднимает ожидание и скрывает первую пачку из непрочитанного
+  const idle = createTalk({files: FILES, analyzed: 'a1', delivered: 4, discussions: []});
+  watchTalk(idle);
+  idle.place({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 4,
+    reanalyzing: true,
+    discussions: [summary(5, 'промежуточное summary')],
+  });
+  assert.equal(idle.reask()?.state, 'ok');
+  assert.deepEqual(idle.unread(), []);
+});
+
+test('после перезагрузки во время повторного разбора первая пачка аннотации приходит прочитанной', () => {
+  const talk = createTalk({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 4,
+    reanalyzing: true,
+    discussions: [summary(4, 'прежнее summary')],
+  });
+  const entry = watchTalk(talk);
+
+  talk.place({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 4,
+    reanalyzing: true,
+    discussions: [summary(5, 'новое summary')],
+  });
+  assert.deepEqual(talk.unread(), []);
+  assert.equal(talk.takeReaskDone(), false);
+
+  talk.place({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 4,
+    reanalyzing: false,
+    discussions: [summary(5, 'новое summary'), group(6, 0, 'описание группы'), agent(7, 'a.py', 1, 'замечание')],
+  });
+  assert.equal(talk.takeReaskDone(), true);
+  assert.deepEqual(talk.unread(), []);
+
+  // Следующая пачка после завершения уже непрочитана
+  talk.place({
+    files: FILES,
+    analyzed: 'a1',
+    delivered: 4,
+    reanalyzing: false,
+    discussions: [
+      summary(5, 'новое summary'),
+      group(6, 0, 'описание группы'),
+      agent(7, 'a.py', 1, 'замечание'),
+      agent(8, 'a.py', 2, 'дополнение'),
+    ],
+  });
+  entry.unread = [8];
+  assert.deepEqual(
+    talk.unread().map(m => m.id),
+    [8],
+  );
 });
 
 test('мягко удалённые тред и ответы остаются в модели, но не ждут ответа', () => {
@@ -1470,7 +1684,7 @@ test('[MUT-WHEN-1.1] без первой пачки новых записей а
   talk.reanalyzeSent({id: 4, delivered: true});
 
   // When: первая пачка аннотации не приходит — приходит только очистка журнала
-  talk.place({files: FILES, analyzed: 'a1', delivered: 4, discussions: []});
+  talk.place({files: FILES, analyzed: 'a1', delivered: 4, reanalyzing: true, discussions: []});
 
   // Then: новых записей нет, непрочитанное и счётчик не изменились
   assert.deepEqual(talk.unread(), []);

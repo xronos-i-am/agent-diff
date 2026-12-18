@@ -199,8 +199,10 @@ export interface TalkInitial {
   files?: AnalysisFile[];
   delivered?: number;
   discussions?: ServerDiscussion[];
-  // Отпечаток разобранного дерева: смена гасит ожидание повторного анализа
+  // Отпечаток разобранного дерева: меняется при prepare, а ожидание разбора ведёт серверный reanalyzing
   analyzed?: string;
+  // Серверный признак активного повторного разбора из journal.jsonl
+  reanalyzing?: boolean;
 }
 
 export interface TalkApi {
@@ -324,12 +326,19 @@ export const selectionOf = (src: Partial<Selection>): Selection => ({
 const WAITING: ReplyState[] = ['sending', 'late', 'ok'];
 const orNull = <T>(value: T | null | undefined): T | null => (value === undefined ? null : value);
 
-// Сообщения аннотации на странице: повторный анализ пишет её заново, и новые #N гасят ожидание даже без смены снимка
+// Сообщения аннотации на странице: первая пачка после «Заново» приходит прочитанной
 const ANNOTATION_ORIGINS = new Set(['annotation', 'annotation_summary', 'annotation_group']);
-const annotationIds = (data: TalkInitial): number[] =>
-  (data.discussions ?? []).flatMap(disc =>
-    disc.author === 'agent' && typeof disc.id === 'number' && ANNOTATION_ORIGINS.has(disc.origin) ? [disc.id] : [],
-  );
+// Наибольший номер записи в данных страницы: по нему видно, что журнал новее просьбы разбора
+const maxDiscussionId = (data: TalkInitial): number => {
+  let max = 0;
+  for (const disc of data.discussions ?? []) {
+    if (typeof disc.id === 'number' && disc.id > max) max = disc.id;
+    for (const reply of disc.replies ?? []) {
+      if (typeof reply.id === 'number' && reply.id > max) max = reply.id;
+    }
+  }
+  return max;
+};
 
 export function createTalk(initial?: TalkInitial): TalkApi {
   let files: AnalysisFile[] = [];
@@ -340,9 +349,13 @@ export function createTalk(initial?: TalkInitial): TalkApi {
   let unreadIds: number[] = [];
   let nextKey = 1;
   let reaskState: ReaskState | null = null;
-  // Номер отправленной просьбы, для которой ждём новую аннотацию (переживает смену head на шаге --prepare)
-  let reaskToastId: number | null = null;
-  // Повторный анализ отработал новой аннотацией: session.ts забирает отметку и показывает тост один раз
+  // Сервер уже присылал reanalyzing: true для текущего ожидания повторного разбора
+  let reanalyzingSeen = false;
+  // Последний применённый снимок данных: по нему reanalyzeSent узнаёт, успел ли разбор завершиться до ответа POST
+  let lastReanalyzing = false;
+  let lastDelivered = 0;
+  let lastMessageId = 0;
+  // Повторный разбор завершился снятием признака: session.ts забирает отметку и показывает тост один раз
   let reaskDone = false;
 
   const fileOfSelection = (sel: {path: string | null; side?: Side | null}) =>
@@ -662,8 +675,43 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     return out;
   }
 
+  // Серверный признак повторного разбора ведёт жизнь ожидания: true держит его (и подавляет непрочитанные
+  // записи первой пачки аннотации), снятие завершает ожидание только по данным новее просьбы
+  function syncReask(data: TalkInitial): void {
+    if (data.reanalyzing === true) {
+      reanalyzingSeen = true;
+      if (!reaskState || reaskState.state === 'fail') {
+        reaskState = {state: 'ok', analyzed: data.analyzed};
+      }
+      return;
+    }
+    if (!reaskState || reaskState.state === 'fail') {
+      reanalyzingSeen = false;
+      return;
+    }
+    if (reaskState.state === 'sending') {
+      if (reanalyzingSeen) {
+        reaskState = null;
+        reanalyzingSeen = false;
+        reaskDone = true;
+      }
+      return;
+    }
+    const requestId = reaskState.id;
+    const acknowledged =
+      reanalyzingSeen ||
+      (requestId !== undefined && ((data.delivered ?? 0) >= requestId || maxDiscussionId(data) > requestId));
+    if (acknowledged) {
+      reaskState = null;
+      reanalyzingSeen = false;
+      reaskDone = true;
+    }
+  }
+
   function place(data: TalkInitial): number[] {
     files = data.files || [];
+    const reaskActive = reaskState !== null && reaskState.state !== 'fail';
+    const suppressUnread = data.reanalyzing === true || reaskActive;
     const fromServer: InternalDiscussion[] = [];
     const statusChanged: number[] = [];
     for (const inc of data.discussions || []) {
@@ -748,12 +796,9 @@ export function createTalk(initial?: TalkInitial): TalkApi {
             knownAgentIds.add(id);
             // Первая пачка аннотации закрывает просьбу о разборе заново: её записи читаются с нуля, а тосты и счётчик
             // человека не отвлекают. Ответ в треде — не запись аннотации, он уведомляет как обычное сообщение.
-            // Следующая пачка идёт обычным путём — признак снимается ниже в этом же place
+            // Следующая пачка идёт обычным путём — признак снимается на завершении разбора
             const firstAnnotation =
-              reaskToastId !== null &&
-              id > reaskToastId &&
-              item.reply_to === undefined &&
-              ANNOTATION_ORIGINS.has(disc.origin);
+              suppressUnread && item.reply_to === undefined && ANNOTATION_ORIGINS.has(disc.origin);
             if (!firstAnnotation && !item.deleted) noteUnread(id);
           }
           const existing = disc.entries.find(old => old.author === 'agent' && old.id === id) as AgentEntry | undefined;
@@ -812,19 +857,10 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     // Очистка страницы повторным анализом уносит и непрочитанные сообщения: отметки исчезнувших #N не копятся,
     // и markRead по ним уже не срабатывает
     unreadIds = unreadIds.filter(id => messageAt(id) !== null);
-    // Повторный анализ отработал, если сменился снимок дерева или пришла новая аннотация: её новые #N больше номера
-    // просьбы, и запрос уже не висит
-    if (reaskState) {
-      const requestId = reaskState.id;
-      if (reaskState.analyzed !== data.analyzed) reaskState = null;
-      else if (requestId !== undefined && annotationIds(data).some(id => id > requestId)) reaskState = null;
-    }
-    // Повторный --prepare после правок меняет снимок (head) до --annotate: тост ждёт именно готовую аннотацию
-    const toastId = reaskToastId;
-    if (toastId !== null && annotationIds(data).some(id => id > toastId)) {
-      reaskToastId = null;
-      reaskDone = true;
-    }
+    syncReask(data);
+    lastReanalyzing = data.reanalyzing === true;
+    lastDelivered = data.delivered ?? 0;
+    lastMessageId = maxDiscussionId(data);
     const delivered = deliver(data.delivered || 0);
     return [...delivered.threads, ...statusChanged.filter(key => !delivered.threads.includes(key))];
   }
@@ -909,21 +945,27 @@ export function createTalk(initial?: TalkInitial): TalkApi {
     return done;
   };
   const reanalyzeStart = (analyzed: string | undefined): ReaskState => {
-    reaskToastId = null;
     reaskState = {state: 'sending', analyzed};
+    reanalyzingSeen = false;
     return reaskState;
   };
   const reanalyzeSent = (res: SentResult): ReaskState | null => {
-    if (!reaskState) return null;
     // Сервер уже очистил журнал: неотправленные черновики страницы убираем здесь, иначе они переживут очистку
     clearDrafts();
-    reaskToastId = res.id;
+    if (!reaskState) return null;
     reaskState = {...reaskState, id: res.id, state: res.delivered ? 'ok' : 'late'};
+    // Ответ POST мог прийти уже после того, как события сервера показали завершение разбора
+    if (!lastReanalyzing && (reanalyzingSeen || lastDelivered >= res.id || lastMessageId > res.id)) {
+      reaskState = null;
+      reanalyzingSeen = false;
+      reaskDone = true;
+      return null;
+    }
     return reaskState;
   };
   const reanalyzeFail = (err: string): ReaskState | null => {
     if (!reaskState) return null;
-    reaskToastId = null;
+    reanalyzingSeen = false;
     reaskState = {...reaskState, state: 'fail', err};
     return reaskState;
   };

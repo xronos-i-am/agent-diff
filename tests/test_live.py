@@ -24,7 +24,7 @@ import catalog
 import live
 import rules
 from page import page_data
-from session import Timings
+from session import ReviewSession, Timings
 
 
 def apply_annotate(journal, ops, files, head):
@@ -182,7 +182,7 @@ class LiveTest(unittest.TestCase):
         paths = [f["new"] for f in data["files"]]
         b = paths.index("b.py")
         unreviewed = [g for g in data["ann"]["groups"] if any(x["file"] == b for x in g["files"])]
-        self.assertEqual([g["title"] for g in unreviewed], ["Без разбора"])
+        self.assertEqual([g["title"] for g in unreviewed], ["Ещё не описаны агентом"])
 
     def test_message_lines_follow_to_current_snapshot(self):
         self.write("a.py", self.lines("line1 FIX line3"))
@@ -1065,6 +1065,252 @@ class LiveStableThreadsTest(unittest.TestCase):
         live.refresh(self.dir)
         data = page_data(self.dir)
         self.assertEqual([f.get("new") or f.get("old") for f in data["files"]], ["a.py", "b.py"])
+
+    def _assert_no_empty_groups(self, groups):
+        self.assertFalse(
+            any(len(g.get("files") or []) == 0 for g in groups),
+            "опустевшая группа с 0 файлов не должна отображаться",
+        )
+
+    def _assert_system_group_invariant(self, groups):
+        forbidden = {"Читать", "Без разбора", "Без группы"}
+        placeholders = [g for g in groups if g.get("placeholder")]
+        self.assertLessEqual(len(placeholders), 1, "системная группа может быть не более одной")
+        for g in groups:
+            self.assertNotIn(g.get("title"), forbidden, "прежние системные заголовки запрещены")
+        for g in placeholders:
+            self.assertEqual(g.get("description", ""), "", "у системной группы нет описания")
+
+    def _assert_reanalyzing_invariant(self, journal, expected):
+        self.assertEqual(journal.is_reanalyzing(), expected, "неверный признак повторного разбора")
+        reloaded = catalog.Journal(self.dir)
+        self.assertEqual(reloaded.is_reanalyzing(), expected, "признак после перезагрузки журнала не совпал")
+
+    def test_rename_during_reanalyze_carries_group_and_keeps_waiting(self):
+        """Переименование Файла разбора в новом Снимке переносит сохранённую Группу чтения и не завершает ожидание."""
+        body = "".join(f"line{n}\n" for n in range(1, 15))
+        self.write("a.py", body + "FIX\n")
+        self.write("b.py", body + "COPY\n")
+        m = self.prepare()
+        j = catalog.Journal(self.dir)
+        apply_annotate(
+            j,
+            [
+                {
+                    "op": "groups",
+                    "groups": [
+                        {
+                            "title": "Ядро",
+                            "theme": "Логика",
+                            "description": "старое описание",
+                            "files": [
+                                {"path": "a.py", "role": "read"},
+                                {"path": "b.py", "role": "same", "note": "повторяет a.py"},
+                            ],
+                        }
+                    ],
+                }
+            ],
+            m["files"],
+            m["head"],
+        )
+        session = ReviewSession(self.dir, journal=j, timings=Timings())
+        session.message({"kind": "reanalyze", "snapshot": m["head"]})
+
+        os.remove(os.path.join(self.repo, "a.py"))
+        self.write("a_renamed.py", body + "FIX\nMORE\n")
+        self.assertTrue(live.refresh(self.dir))
+        data = page_data(self.dir, journal=j)
+
+        self._assert_no_empty_groups(data["ann"]["groups"])
+        self._assert_system_group_invariant(data["ann"]["groups"])
+        self._assert_reanalyzing_invariant(j, True)
+        self.assertTrue(data.get("reanalyzing"))
+        self.assertEqual([g["title"] for g in data["ann"]["groups"]], ["Ядро"])
+        grp = data["ann"]["groups"][0]
+        self.assertEqual(grp["theme"], "Логика")
+        self.assertEqual(grp["description"], "")
+        mapped = [(data["files"][x["file"]]["new"], x["role"], x["note"]) for x in grp["files"]]
+        self.assertEqual(mapped, [("a_renamed.py", "read", ""), ("b.py", "same", "повторяет a.py")])
+
+    def test_prepare_after_reanalyze_preserves_groups_delta_and_waiting(self):
+        """Промежуточное обновление данных Разбора без новых Групп чтения сохраняет Группы чтения и ожидание."""
+        body = "".join(f"line{n}\n" for n in range(1, 15))
+        self.write("a.py", body + "FIX\n")
+        self.write("b.py", body + "COPY\n")
+        m1 = self.prepare()
+        j = catalog.Journal(self.dir)
+        apply_annotate(
+            j,
+            [
+                {
+                    "op": "groups",
+                    "groups": [
+                        {
+                            "title": "Ядро",
+                            "files": [
+                                {"path": "a.py", "role": "read"},
+                                {"path": "b.py", "role": "differs", "note": "проверка"},
+                            ],
+                        }
+                    ],
+                }
+            ],
+            m1["files"],
+            m1["head"],
+        )
+        session = ReviewSession(self.dir, journal=j, timings=Timings())
+        session.message({"kind": "reanalyze", "snapshot": m1["head"]})
+
+        os.remove(os.path.join(self.repo, "a.py"))
+        self.write("a_renamed.py", body + "FIX\nAFTER_PREPARE\n")
+        m2 = self.prepare()
+        self.assertNotEqual(m2["head"], m1["head"])
+
+        data = page_data(self.dir, journal=j)
+        self._assert_no_empty_groups(data["ann"]["groups"])
+        self._assert_system_group_invariant(data["ann"]["groups"])
+        self._assert_reanalyzing_invariant(j, True)
+        self.assertTrue(data.get("reanalyzing"))
+        self.assertEqual([g["title"] for g in data["ann"]["groups"]], ["Ядро"])
+        mapped = [(data["files"][x["file"]]["new"], x["role"], x["note"]) for x in data["ann"]["groups"][0]["files"]]
+        self.assertEqual(mapped, [("a_renamed.py", "read", ""), ("b.py", "differs", "проверка")])
+
+        # annotate без groups (только summary) тоже не завершает ожидание и сохраняет группы
+        session.annotate({"ops": [{"op": "summary", "text": "промежуточное summary"}]})
+        data2 = page_data(self.dir, journal=j)
+        self._assert_reanalyzing_invariant(j, True)
+        self.assertTrue(data2.get("reanalyzing"))
+        self.assertEqual([g["title"] for g in data2["ann"]["groups"]], ["Ядро"])
+
+    def test_reverted_file_card_does_not_shift_group_file_indices(self):
+        """Карточка откаченного файла с Тредом не сдвигает индексы файлов в сохранённых Группах чтения."""
+        self.write("b.py", "".join(f"old{n}\n" for n in range(1, 11)))
+        sh("git", "add", "b.py", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "b", cwd=self.repo)
+        base_a = "".join(f"line{n}\n" for n in range(1, 31))
+        lines = base_a.splitlines(keepends=True)
+        lines[9] = "temp_change\n"
+        self.write("a.py", "".join(lines))
+        self.write("b.py", "changed\n" + "".join(f"old{n}\n" for n in range(1, 11)))
+        m = self.prepare()
+        j = catalog.load_journal(self.dir)
+        apply_annotate(
+            j,
+            [
+                {
+                    "op": "groups",
+                    "groups": [
+                        {
+                            "title": "G",
+                            "files": [
+                                {"path": "a.py", "role": "read"},
+                                {"path": "b.py", "role": "read"},
+                            ],
+                        }
+                    ],
+                },
+                {"op": "comment", "path": "a.py", "side": "new", "line": 10, "text": "верни строку"},
+            ],
+            m["files"],
+            m["head"],
+        )
+
+        self.write("a.py", base_a)
+        self.assertTrue(live.refresh(self.dir))
+        data = page_data(self.dir)
+        self.assertEqual([f.get("new") or f.get("old") for f in data["files"]], ["a.py", "b.py"])
+        self.assertEqual([g["title"] for g in data["ann"]["groups"]], ["G"])
+        mapped = [
+            (data["files"][x["file"]]["new"] or data["files"][x["file"]]["old"], x["role"])
+            for x in data["ann"]["groups"][0]["files"]
+        ]
+        self.assertEqual(mapped, [("a.py", "read"), ("b.py", "read")])
+
+    def test_doc_reanalyze_refreshes_immediately_clears_threads_and_keeps_groups(self):
+        """Нажатие «Заново» в Вычитке снимает свежий Снимок, очищает Треды и сохраняет Группы чтения."""
+        self.write("docs/one.md", "# Первый\n\nстрока 1\n")
+        self.write("docs/two.md", "# Второй\n\nстрока 2\n")
+        m = self.prepare("--doc", "docs/one.md", "docs/two.md")
+        j = catalog.Journal(self.dir)
+        apply_annotate(
+            j,
+            [
+                {"op": "summary", "text": "старое summary"},
+                {
+                    "op": "groups",
+                    "groups": [
+                        {
+                            "title": "Документация",
+                            "description": "старое описание",
+                            "files": [
+                                {"path": "docs/one.md", "role": "read"},
+                                {"path": "docs/two.md", "role": "same", "note": "аналогично"},
+                            ],
+                        }
+                    ],
+                },
+                {"op": "comment", "path": "docs/one.md", "side": "new", "line": 3, "text": "старое замечание"},
+            ],
+            m["files"],
+            m["head"],
+        )
+        now = [1000.0]
+        session = ReviewSession(
+            self.dir,
+            journal=j,
+            timings=Timings(refresh_every=60.0, refresh_max=60.0, refresh_scale=1.0, deliver_wait=0.0),
+            clock=lambda: now[0],
+        )
+        # Имитируем недавний фоновый refresh — 60-секундный интервал не истёк
+        session.refresh(force=True)
+        self.write("docs/one.md", "# Первый\n\nстрока 1\nСвежая правка документа\n")
+        # Обычный refresh интервал не обходит и свежий снимок не снимает
+        session.refresh()
+        self.assertIsNone(catalog.read_live(self.dir))
+
+        session.message({"kind": "reanalyze", "snapshot": m["head"]})
+        self.assertIsNotNone(catalog.read_live(self.dir))
+        data = page_data(self.dir, journal=j)
+
+        self._assert_no_empty_groups(data["ann"]["groups"])
+        self._assert_system_group_invariant(data["ann"]["groups"])
+        self._assert_reanalyzing_invariant(j, True)
+        self.assertTrue(data.get("reanalyzing"))
+        self.assertEqual(data["ann"]["summary"], "")
+        self.assertEqual(data["discussions"], [])
+        one = self._file(data, "docs/one.md")
+        self.assertIsNotNone(one)
+        self.assertIn("Свежая правка документа", "\n".join(one.get("lines") or []))
+        self.assertEqual([g["title"] for g in data["ann"]["groups"]], ["Документация"])
+        self.assertEqual(data["ann"]["groups"][0]["description"], "")
+        mapped = [(data["files"][x["file"]]["new"], x["role"], x["note"]) for x in data["ann"]["groups"][0]["files"]]
+        self.assertEqual(mapped, [("docs/one.md", "read", ""), ("docs/two.md", "same", "аналогично")])
+
+        # Приход новых групп снимает ожидание повторного разбора и переживает перечитывание журнала
+        apply_annotate(
+            j,
+            [
+                {
+                    "op": "groups",
+                    "groups": [
+                        {
+                            "title": "Новое",
+                            "files": [
+                                {"path": "docs/one.md", "role": "read"},
+                                {"path": "docs/two.md", "role": "read"},
+                            ],
+                        }
+                    ],
+                }
+            ],
+            m["files"],
+            m["head"],
+        )
+        self._assert_reanalyzing_invariant(j, False)
+        data2 = page_data(self.dir, journal=catalog.Journal(self.dir))
+        self.assertFalse(data2.get("reanalyzing"))
+        self.assertEqual([g["title"] for g in data2["ann"]["groups"]], ["Новое"])
 
 
 if __name__ == "__main__":

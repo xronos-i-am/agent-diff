@@ -5,9 +5,11 @@ import {
   buildReadingList,
   clampSplit,
   computeInitialOpen,
+  displayGroups,
   docMode,
   imagePlural,
   isDoc,
+  isReanalyzeBlocked,
   label,
   mergeOpenState,
   messageLinks,
@@ -18,8 +20,8 @@ import {
   stat,
   where,
 } from '../frontend/src/format.ts';
-import type {Thread} from '../frontend/src/talk.ts';
-import type {CategoryKey, PageData} from '../frontend/src/types.ts';
+import type {ReaskState, Thread} from '../frontend/src/talk.ts';
+import type {AnnotationGroup, CategoryKey, PageData} from '../frontend/src/types.ts';
 
 const CATEGORIES: Record<CategoryKey, string> = {
   renamed: 'Переименованы',
@@ -276,4 +278,145 @@ test('mergeOpenState: сохраняет ручное сворачивание �
   assert.equal(merged.get('new.py'), true);
   assert.equal(merged.get('same.py'), false);
   assert.equal(merged.get('gen.lock'), false);
+});
+
+const FORBIDDEN_SYSTEM_TITLES = new Set(['Читать', 'Без разбора', 'Без группы']);
+
+function assertNoEmptyGroups(groups: AnnotationGroup[]) {
+  assert.equal(
+    groups.some(g => (g.files?.length ?? 0) === 0),
+    false,
+    'в группах не должно быть опустевшей группы',
+  );
+}
+
+function assertSystemGroupInvariant(groups: AnnotationGroup[]) {
+  const placeholders = groups.filter(g => g.placeholder);
+  assert.ok(placeholders.length <= 1, 'системная группа должна быть не более одной');
+  for (const g of groups) {
+    assert.equal(
+      FORBIDDEN_SYSTEM_TITLES.has(g.title || ''),
+      false,
+      `запрещённый прежний заголовок системной группы: ${g.title}`,
+    );
+  }
+  for (const g of placeholders) {
+    assert.equal(g.description || '', '', 'у системной группы не должно быть описания');
+  }
+}
+
+test('Перенесённая Группа чтения с ровно 1 Файлом разбора отображается', () => {
+  const groups: AnnotationGroup[] = [
+    {title: 'Ядро', files: [{file: 0, role: 'read'}]},
+    {title: 'Опустевшая', files: []},
+  ];
+  const shown = displayGroups(groups, {view: false, agentOff: null, reanalyzing: false});
+  assertNoEmptyGroups(shown);
+  assert.deepEqual(
+    shown.map(g => g.title),
+    ['Ядро'],
+  );
+});
+
+test('При первичном разборе и слушающем Агенте файлы вне Групп чтения попадают в «Агент думает»', () => {
+  const groups: AnnotationGroup[] = [
+    {
+      title: 'Ещё не описаны агентом',
+      description: 'Агент не отнёс эти файлы ни к одной группе.',
+      placeholder: true,
+      files: [{file: 0}, {file: 1}],
+    },
+  ];
+  const shown = displayGroups(groups, {view: false, agentOff: null, reanalyzing: false});
+  assertNoEmptyGroups(shown);
+  assertSystemGroupInvariant(shown);
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].title, 'Агент думает');
+  assert.equal(shown[0].description, '');
+  assert.equal(shown[0].placeholder, true);
+});
+
+test('При повторном разборе и слушающем Агенте файлы вне Групп чтения попадают в «Агент думает»', () => {
+  const groups: AnnotationGroup[] = [
+    {title: 'Ядро', placeholder: false, files: [{file: 0}]},
+    {title: 'Ещё не описаны агентом', description: '', placeholder: true, files: [{file: 1}]},
+  ];
+  const shown = displayGroups(groups, {view: false, agentOff: null, reanalyzing: true});
+  assertNoEmptyGroups(shown);
+  assertSystemGroupInvariant(shown);
+  assert.deepEqual(
+    shown.map(g => g.title),
+    ['Ядро', 'Агент думает'],
+  );
+  assert.equal(shown[1].description, '');
+});
+
+test('В состоянии «в покое» новый файл вне Групп чтения попадает в «Ещё не описаны агентом»', () => {
+  const groups: AnnotationGroup[] = [
+    {title: 'Ядро', placeholder: false, files: [{file: 0}]},
+    {title: 'Ещё не описаны агентом', description: '', placeholder: true, files: [{file: 1}]},
+  ];
+  const shown = displayGroups(groups, {view: false, agentOff: null, reanalyzing: false});
+  assertNoEmptyGroups(shown);
+  assertSystemGroupInvariant(shown);
+  assert.deepEqual(
+    shown.map(g => g.title),
+    ['Ядро', 'Ещё не описаны агентом'],
+  );
+  assert.equal(shown[1].description, '');
+});
+
+test('При Агенте в состоянии «не ждёт» файлы вне Групп чтения попадают в «Ещё не описаны агентом»', () => {
+  const agentOff = 'Агент сейчас не ждёт сообщений';
+  const primary = displayGroups([{title: 'Ещё не описаны агентом', placeholder: true, files: [{file: 0}]}], {
+    view: false,
+    agentOff,
+    reanalyzing: false,
+  });
+  const duringReanalyze = displayGroups(
+    [
+      {title: 'Ядро', placeholder: false, files: [{file: 0}]},
+      {title: 'Ещё не описаны агентом', placeholder: true, files: [{file: 1}]},
+    ],
+    {view: false, agentOff, reanalyzing: true},
+  );
+  assertNoEmptyGroups(primary);
+  assertSystemGroupInvariant(primary);
+  assertNoEmptyGroups(duringReanalyze);
+  assertSystemGroupInvariant(duringReanalyze);
+  assert.deepEqual(
+    primary.map(g => g.title),
+    ['Ещё не описаны агентом'],
+  );
+  assert.deepEqual(
+    duringReanalyze.map(g => g.title),
+    ['Ядро', 'Ещё не описаны агентом'],
+  );
+});
+
+test('В сохранённом HTML файлы вне Групп чтения попадают в «Ещё не описаны агентом»', () => {
+  const groups: AnnotationGroup[] = [{title: 'Ещё не описаны агентом', placeholder: true, files: [{file: 0}]}];
+  const shown = displayGroups(groups, {view: true, agentOff: null, reanalyzing: true});
+  assertNoEmptyGroups(shown);
+  assertSystemGroupInvariant(shown);
+  assert.deepEqual(
+    shown.map(g => g.title),
+    ['Ещё не описаны агентом'],
+  );
+});
+
+test('isReanalyzeBlocked: активная просьба блокирует кнопку только при слушающем агенте', () => {
+  const off = 'Агент сейчас не ждёт сообщений';
+  const cases: Array<[ReaskState | null, string | null, boolean]> = [
+    [null, null, false],
+    [{state: 'fail', analyzed: 'a1', err: 'нет сервера'}, null, false],
+    [{state: 'sending', analyzed: 'a1'}, null, true],
+    [{state: 'late', analyzed: 'a1', id: 5}, null, true],
+    [{state: 'ok', analyzed: 'a1', id: 5}, null, true],
+    [{state: 'ok', analyzed: 'a1', id: 5}, off, false],
+    [{state: 'sending', analyzed: 'a1'}, off, false],
+  ];
+  for (const [reask, agentOff, expected] of cases) {
+    assert.equal(isReanalyzeBlocked(reask, agentOff), expected, JSON.stringify({reask, agentOff}));
+  }
 });

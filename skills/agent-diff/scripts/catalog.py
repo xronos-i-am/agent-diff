@@ -80,8 +80,7 @@ MAX_IMAGES_BYTES = 25 * 1024 * 1024
 _resolved_lock = threading.Lock()
 # Замок на чтение-слияние-запись threads.json в процессе; между процессами — flock на threads.lock
 _threads_lock = threading.Lock()
-# Замок на операции с журналом внутри процесса (реентерабельный: методы чтения вызываются и изнутри transact)
-_journal_lock = threading.RLock()
+
 
 STATUSES = ("open", "resolved")
 
@@ -451,10 +450,14 @@ class Journal:
 
     def __init__(self, path):
         self.path = path
+        # Реентерабельный замок журнала: методы чтения вызываются и изнутри transact
+        self._lock = threading.RLock()
         self.next_id = 1
         self._messages = {}
         self.order = []
         self._groups = None
+        self._groups_head = None
+        self._reanalyzing = False
         self.delivered = 0
         self.event_count = 0
         self._load()
@@ -472,6 +475,8 @@ class Journal:
             self.order.append(mid)
             if mid >= self.next_id:
                 self.next_id = mid + 1
+            if ev.get("kind") == discussions.REANALYZE:
+                self._reanalyzing = True
         elif kind == "edit":
             msg = self._messages.get(ev["id"])
             if msg is not None:
@@ -489,13 +494,16 @@ class Journal:
                 if ev.get("group_title") is not None:
                     msg["group_title"] = ev["group_title"]
         elif kind == "clear":
-            # Повторный анализ: прежние сообщения и снимок групп уходят, а сквозная нумерация и delivered —
-            # общие для жизни каталога, и новая аннотация получает следующие номера
+            # Повторный разбор: прежние сообщения уходят, а снимок групп остаётся до нового события groups;
+            # прежние описания отвязаны, чтобы не привязаться к сохранённым группам повторно
             for msg in self._messages.values():
                 msg["hidden"] = True
-            self._groups = None
+            for g in self._groups or []:
+                g.pop("description_id", None)
         elif kind == "groups":
             self._groups = copy.deepcopy(ev.get("groups", []))
+            self._groups_head = ev.get("head")
+            self._reanalyzing = False
         elif kind == "delivered":
             did = ev.get("id", 0)
             if isinstance(did, int) and did > self.delivered:
@@ -510,7 +518,7 @@ class Journal:
         """Под замком журнала получает от plan_fn пачку событий и результат, пишет пачку и возвращает результат.
 
         plan_fn зовётся с этим журналом и только читает его: исключение в plan_fn не пишет ничего."""
-        with _journal_lock:
+        with self._lock:
             events, result = plan_fn(self)
             self._commit(events)
             return result
@@ -527,12 +535,32 @@ class Journal:
 
     def current_groups(self):
         """Текущий снимок групп аннотации или None, если аннотации ещё не было."""
-        with _journal_lock:
+        with self._lock:
             return copy.deepcopy(self._groups)
+
+    def groups_snapshot(self):
+        """Группы аннотации и снимок, к которому они привязаны, одним чтением под замком журнала."""
+        with self._lock:
+            return copy.deepcopy(self._groups), self._groups_head
+
+    def groups_head(self):
+        """Снимок, к которому привязаны текущие группы аннотации, или None."""
+        with self._lock:
+            return self._groups_head
+
+    def is_reanalyzing(self):
+        """Активен ли повторный разбор: последняя просьба reanalyze новее последнего события groups."""
+        with self._lock:
+            return self._reanalyzing
+
+    def reanalyze_snapshot(self):
+        """Признак активного повторного разбора и delivered одним чтением под замком журнала."""
+        with self._lock:
+            return self._reanalyzing, self.delivered
 
     def snapshot_messages(self):
         """Копия всех сообщений по номерам, включая удалённые и отменённые: для проверок по текущему состоянию."""
-        with _journal_lock:
+        with self._lock:
             return {mid: dict(msg) for mid, msg in self._messages.items()}
 
     def _root_unavailable(self, msg):
@@ -548,7 +576,7 @@ class Journal:
 
         Мягко удалённый корень тред не закрывает: ответы в нём остаются активными, и человек может ответить
         снова — иначе удаление комментария с ответами уносило бы всю переписку."""
-        with _journal_lock:
+        with self._lock:
             msg = self._messages.get(message_id)
             if msg is None or not _is_live(msg):
                 return True
@@ -556,7 +584,7 @@ class Journal:
 
     def is_hidden(self, message_id):
         """Скрыто ли сообщение насовсем: собственные hidden или canceled, либо то же у корня треда."""
-        with _journal_lock:
+        with self._lock:
             msg = self._messages.get(message_id)
             if msg is None or msg.get("hidden") or msg.get("canceled"):
                 return True
@@ -564,7 +592,7 @@ class Journal:
 
     def active_messages(self):
         """Активные сообщения по порядку создания: мягко удалённые, скрытые и отменённые сюда не входят."""
-        with _journal_lock:
+        with self._lock:
             return [self._messages[mid] for mid in self.order if not self.is_deleted(mid)]
 
     def _deleted_roots_without_replies(self):
@@ -591,7 +619,7 @@ class Journal:
 
         Удалённый корень треда агента без живых ответов скрывает тред целиком: ни он, ни его неактивные
         ответы не попадают на страницу, в панель тредов, в счётчики и в экспорт."""
-        with _journal_lock:
+        with self._lock:
             deleted_roots = self._deleted_roots_without_replies()
             return [
                 self._messages[mid]
@@ -611,7 +639,7 @@ class Journal:
         Недоставленное сообщение (id > delivered) агент ещё не получил — его отправка при статусе «не ждёт»
         не должна переводить индикатор в «в работе». Если агент ответил на более позднее сообщение в том же
         треде, более ранние сообщения этого треда тоже считаются отвеченными."""
-        with _journal_lock:
+        with self._lock:
             active = self.active_messages()
             delivered = self.delivered
         answered_ids = set()
@@ -663,7 +691,7 @@ class Journal:
 
         Вложения приходят в message["images"] data-URI, а в журнал попадают ссылками на файлы в images/.
         Проверки идут под замком и до записи: невалидное сообщение не переоткрывает решённый тред."""
-        with _journal_lock:
+        with self._lock:
             thread = message.get("thread")
             if thread is not None:
                 if not discussions.is_pos_int(thread):
@@ -717,7 +745,7 @@ class Journal:
         """Заменяет текст сообщения человека, которое агент ещё не получил; вложения правка не трогает."""
         if not isinstance(text, str):
             raise ValueError("пустой текст сообщения")
-        with _journal_lock:
+        with self._lock:
             msg = self._messages.get(message_id)
             if msg is None or msg.get("author") != "human":
                 raise ValueError(f"нет сообщения #{message_id}")
@@ -731,7 +759,7 @@ class Journal:
 
     def cancel_human_message(self, message_id):
         """Отменяет сообщение человека, которое агент ещё не получил; повторная отмена — не ошибка."""
-        with _journal_lock:
+        with self._lock:
             msg = self._messages.get(message_id)
             if msg is None or msg.get("author") != "human":
                 raise ValueError(f"нет сообщения #{message_id}")
@@ -745,7 +773,7 @@ class Journal:
         """Фиксирует наибольший номер доставленного сообщения человека событием в журнале."""
         if not discussions.is_pos_int(message_id):
             raise ValueError(f"некорректный id delivered: {message_id!r}")
-        with _journal_lock:
+        with self._lock:
             if message_id > self.delivered:
                 self._commit([{"type": "delivered", "id": message_id}])
 
@@ -753,7 +781,7 @@ class Journal:
         """Дописывает вопрос агента со следующим сквозным id и возвращает его запись."""
         if not isinstance(text, str) or not text.strip():
             raise ValueError("пустой текст вопроса")
-        with _journal_lock:
+        with self._lock:
             mid = self.next_id
             place = {k: v for k, v in (anchor or {}).items() if v is not None}
             ev = {"type": "message", "id": mid, "author": "agent", "origin": "agent_question", "text": text, **place}
@@ -766,7 +794,7 @@ class Journal:
             raise ValueError(f"некорректный номер сообщения: {target_id!r}")
         if not isinstance(text, str) or not text.strip():
             raise ValueError("пустой текст ответа")
-        with _journal_lock:
+        with self._lock:
             target = self._messages.get(target_id)
             if target is None or self.is_hidden(target_id):
                 raise ValueError(f"нет сообщения #{target_id} или оно удалено")
@@ -791,7 +819,7 @@ class Journal:
         """Помечает сообщение агента #message_id мягко удалённым: оно остаётся на странице серым, пока у треда есть живой ответ."""
         if not discussions.is_pos_int(message_id):
             raise ValueError(f"некорректный номер сообщения: {message_id!r}")
-        with _journal_lock:
+        with self._lock:
             msg = self._messages.get(message_id)
             if msg is None:
                 raise ValueError(f"нет сообщения #{message_id}")

@@ -1,7 +1,7 @@
 // Чистые функции форматирования и модели отображения данных страницы без DOM.
-import type {Thread} from './talk.ts';
+import type {ReaskState, Thread} from './talk.ts';
 import * as fileToc from './toc.ts';
-import type {AnalysisFile, CategoryKey, MessageImage, MovePair, PageData, Side} from './types.ts';
+import type {AnalysisFile, AnnotationGroup, CategoryKey, MessageImage, MovePair, PageData, Side} from './types.ts';
 
 export const ROLE_LABELS: Record<string, string> = {
   same: 'то же самое',
@@ -205,4 +205,36 @@ export function mergeOpenState(
     else nextOpen.set(k, defaults.get(k) ?? (f.open !== undefined ? f.open : true));
   });
   return nextOpen;
+}
+
+export interface DisplayGroupsOptions {
+  view: boolean;
+  agentOff: string | null;
+  reanalyzing: boolean;
+}
+
+export const PLACEHOLDER_THINKING = 'Агент думает';
+export const PLACEHOLDER_IDLE = 'Ещё не описаны агентом';
+
+export function displayGroups(groups: AnnotationGroup[], opts: DisplayGroupsOptions): AnnotationGroup[] {
+  const {view, agentOff, reanalyzing} = opts;
+  const nonEmpty = groups.filter(g => (g.files?.length ?? 0) > 0);
+  const agentGroups = nonEmpty.filter(g => !g.placeholder);
+  const placeholderFiles = nonEmpty.filter(g => g.placeholder).flatMap(g => g.files ?? []);
+  const shown = [...agentGroups];
+  if (placeholderFiles.length) {
+    const thinking = !view && !agentOff && (reanalyzing || agentGroups.length === 0);
+    shown.push({
+      title: thinking ? PLACEHOLDER_THINKING : PLACEHOLDER_IDLE,
+      description: '',
+      theme: '',
+      placeholder: true,
+      files: placeholderFiles,
+    });
+  }
+  return shown;
+}
+
+export function isReanalyzeBlocked(reask: ReaskState | null, agentOff: string | null): boolean {
+  return reask !== null && reask.state !== 'fail' && agentOff === null;
 }

@@ -156,6 +156,7 @@ export interface PageData {
   // PR или MR, когда разбор по нему: кнопка «В PR/MR» и обновление обсуждений есть только здесь
   review?: {kind: 'pr' | 'mr'; number: number; host?: string; repo?: string} | null;
   analyzed?: string;
+  reanalyzing?: boolean;
   rules?: string | null;
   // Названия разделов тредов: их отдаёт сервер, а страница только подставляет
   titles: {general: string; group: string; out: string};

@@ -32,7 +32,7 @@ def message(n, d, index=None):
 
 def groups(ann_groups, was, files, d):
     """Группы аннотации разобранных файлов was на файлах files нового снимка, к которому ведёт дельта d:
-    группы едут за файлом, а файл «читать», которого не было в разборе, — в группу «Без разбора»."""
+    группы едут за файлом, опустевшие скрываются, а файлы «читать» вне групп уходят в единую Системную группу."""
     index = annotate.FileIndex(files)
 
     def where(i):
@@ -40,24 +40,13 @@ def groups(ann_groups, was, files, d):
         # Файл без новой стороны остаётся в MR, только если был в базе: там он под старым путём
         return index.new_index(new) if new else index.old_index(was[i]["old"])
 
-    seen, moved = set(), []
+    prepared = []
     for g in ann_groups:
-        entries_ = []
+        entries = []
         for x in g["files"]:
             i = where(x["file"])
-            if i is not None and i not in seen:
-                seen.add(i)
-                entries_.append({**x, "file": i})
-        moved.append({**g, "files": entries_})
-    new = [i for i, f in enumerate(files) if f["category"] == "read" and i not in seen]
-    if new:
-        moved.append(
-            {
-                "title": "Без разбора",
-                "description": "",
-                "theme": "",
-                "placeholder": True,
-                "files": [{"file": i, "role": "read", "note": ""} for i in new],
-            }
-        )
-    return moved
+            if i is not None:
+                entries.append({**x, "file": i})
+        prepared.append((g, entries))
+    reading = [i for i, f in enumerate(files) if f["category"] == "read"]
+    return annotate.assemble_groups(prepared, reading)

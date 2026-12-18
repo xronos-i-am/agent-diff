@@ -318,6 +318,7 @@ export function createSession(opts: SessionOptions): SessionApi {
     try {
       const res = (await post('message', {kind: 'reanalyze', snapshot: data.head})) as SentResult;
       talk.reanalyzeSent(res);
+      if (talk.takeReaskDone()) toastReanalysis();
       notify();
       if (!res.delivered) scheduleHeartbeat(HEARTBEAT_FAST_MS);
     } catch (err) {

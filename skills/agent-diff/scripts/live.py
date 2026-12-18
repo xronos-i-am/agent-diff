@@ -66,14 +66,16 @@ def carry_messages(messages, m, cur):
     return out
 
 
-def carry_groups(ann_groups, m, cur):
-    """Группы аннотации разбора m на показанном снимке: cur — живые данные из load или None."""
+def page_groups(journal, m, data):
+    """Группы чтения журнала на показанном снимке data по Дельте от снимка, к которому они привязаны."""
     cfg = m.get("live")
-    if cfg and cur:
-        return onto.groups(
-            ann_groups, m["files"], cur["files"], delta(cfg["root"], m["head"], cur["head"], cfg["renames"])
-        )
-    return ann_groups
+    groups, groups_head = journal.groups_snapshot()
+    src_head = groups_head or m.get("head")
+    shown_head = data.get("head")
+    d = None
+    if cfg and src_head and shown_head and src_head != shown_head:
+        d = delta(cfg["root"], src_head, shown_head, cfg["renames"])
+    return annotate.load_groups(journal, data["files"], d=d, groups=groups)
 
 
 def keep_threads(files, messages, head, root, was=None):

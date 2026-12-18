@@ -2619,6 +2619,243 @@ class PageUiTest(unittest.TestCase):
         page.close()
         self.assertEqual(errors, [])
 
+    def test_reanalyze_refreshes_clears_threads_keeps_groups_scroll_and_viewed(self):
+        """Нажатие «Заново» снимает свежий Снимок, очищает Треды и сохраняет Группы чтения."""
+        # Добавляем вопрос агента, ответ человека и статус «решено» поверх базовой аннотации
+        q = self.journal.add_question("Вопрос агента?")
+        self.journal.add_human_message({"thread": q["id"], "text": "Ответ человека"})
+        catalog.set_status(self.review, 3, "resolved")
+
+        with self.serve() as url:
+            page = self._context.new_page()
+            try:
+                page.route(
+                    "**/alive",
+                    lambda route: route.fulfill(
+                        status=200, content_type="application/json", body='{"listening": true, "delivered": 10}'
+                    ),
+                )
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(url, wait_until="load")
+                page.wait_for_selector("#root [data-file-card][data-drawn]")
+
+                # Отмечаем docs/guide.md как «просмотрен» и прокручиваем страницу вниз
+                guide_sel = '[data-file-card][data-path="docs/guide.md"]'
+                page.click(f"{guide_sel} [data-viewed-toggle]")
+                page.wait_for_function("(sel) => !document.querySelector(sel).hasAttribute('data-open')", arg=guide_sel)
+                page.evaluate(
+                    "() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.body.append(pad); }"
+                )
+                page.evaluate("() => window.scrollTo(0, 450)")
+                before_scroll = page.evaluate("() => window.scrollY")
+                self.assertGreater(before_scroll, 0)
+
+                # Свежая правка в рабочем дереве до нажатия «Заново»
+                self.write("src/app.py", "def f():\n    return 999\n")
+
+                with page.expect_response(
+                    lambda r: (
+                        r.request.method == "POST"
+                        and r.url.rstrip("/").endswith("/message")
+                        and "reanalyze" in (r.request.post_data or "")
+                    )
+                ) as accepted:
+                    page.click('#barhost [data-a="reanalyze"]')
+                    page.click('[data-a="reanalyze-confirm"] button.btn-error')
+                self.assertIsInstance(accepted.value.json().get("id"), int)
+                # Ждём применения обновлённых данных страницы (очистка summary и тредов происходит сразу)
+                page.wait_for_function("() => (window.D?.discussions || []).length === 0")
+
+                # Свежий снимок рабочего дерева попал на страницу
+                app_patch = page.evaluate("() => (window.D.files.find(f => f.new === 'src/app.py') || {}).patch || ''")
+                self.assertIn("999", app_patch)
+
+                # Все прежние треды, summary, описания групп и статусы «решено» очищены
+                self.assertEqual(page.evaluate("() => window.D.ann.summary"), "")
+                self.assertEqual(page.evaluate("() => window.D.discussions"), [])
+                self.assertEqual(catalog.read_resolved(self.review), {})
+
+                # Прежние группы чтения сохранены с ролями и заметками, описание очищено
+                groups = page.evaluate("() => window.D.ann.groups")
+                self.assertEqual([g["title"] for g in groups], ["Основное"])
+                self.assertEqual(groups[0].get("description", ""), "")
+                files_info = page.evaluate(
+                    "() => window.D.ann.groups[0].files.map(x => [window.D.files[x.file].new, x.role, x.note])"
+                )
+                self.assertEqual(
+                    files_info,
+                    [
+                        ["src/app.py", "read", "проверь `f()`"],
+                        ["docs/guide.md", "read", ""],
+                        ["src/extra.py", "same", "повторяет src/app.py"],
+                    ],
+                )
+
+                # Прокрутка осталась на месте, а «просмотрен» перенёсся по пути файла
+                self.assertGreater(page.evaluate("() => window.scrollY"), 0)
+                self.assertFalse(
+                    page.evaluate("(sel) => document.querySelector(sel).hasAttribute('data-open')", guide_sel)
+                )
+
+                # Индикатор «Агент разбирает заново» виден, а кнопка «Заново» заблокирована
+                self.assertTrue(page.evaluate("() => Boolean(window.D.reanalyzing)"))
+                self.assertFalse(page.locator("#thinking").is_hidden())
+                self.assertIn("разбирает заново", page.locator("#thinking").text_content() or "")
+                self.assertTrue(page.locator('#barhost [data-a="reanalyze"]').is_disabled())
+                self.assertEqual(errors, [])
+            finally:
+                page.close()
+
+    def test_reanalyze_indicator_and_button_lock_survive_reload(self):
+        """Перезагрузка страницы при активном повторном разборе сохраняет индикатор и блокировку Кнопки «Заново»."""
+        with self.serve() as url:
+            page = self._context.new_page()
+            try:
+                page.route(
+                    "**/alive",
+                    lambda route: route.fulfill(
+                        status=200, content_type="application/json", body='{"listening": true, "delivered": 10}'
+                    ),
+                )
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(url, wait_until="load")
+                page.wait_for_selector("#root [data-file-card][data-drawn]")
+
+                with page.expect_response(
+                    lambda r: (
+                        r.request.method == "POST"
+                        and r.url.rstrip("/").endswith("/message")
+                        and "reanalyze" in (r.request.post_data or "")
+                    )
+                ) as accepted:
+                    page.click('#barhost [data-a="reanalyze"]')
+                    page.click('[data-a="reanalyze-confirm"] button.btn-error')
+                self.assertIsInstance(accepted.value.json().get("id"), int)
+
+                # Перезагрузка страницы (F5)
+                page.reload(wait_until="load")
+                page.wait_for_selector("#root [data-file-card][data-drawn]")
+
+                self.assertTrue(page.evaluate("() => Boolean(window.D.reanalyzing)"))
+                self.assertFalse(page.locator("#thinking").is_hidden())
+                self.assertIn("разбирает заново", page.locator("#thinking").text_content() or "")
+                self.assertTrue(page.locator('#barhost [data-a="reanalyze"]').is_disabled())
+                self.assertEqual(errors, [])
+            finally:
+                page.close()
+
+    def test_new_groups_replace_previous_and_finish_reanalyze_waiting(self):
+        """Новые Группы чтения в Аннотации заменяют прежние и завершают ожидание повторного разбора."""
+        with self.serve() as url:
+            page = self._context.new_page()
+            try:
+                page.route(
+                    "**/alive",
+                    lambda route: route.fulfill(
+                        status=200, content_type="application/json", body='{"listening": true, "delivered": 10}'
+                    ),
+                )
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(url, wait_until="load")
+                page.wait_for_selector("#root [data-file-card][data-drawn]")
+
+                with page.expect_response(
+                    lambda r: (
+                        r.request.method == "POST"
+                        and r.url.rstrip("/").endswith("/message")
+                        and "reanalyze" in (r.request.post_data or "")
+                    )
+                ) as accepted:
+                    page.click('#barhost [data-a="reanalyze"]')
+                    page.click('[data-a="reanalyze-confirm"] button.btn-error')
+                self.assertIsInstance(accepted.value.json().get("id"), int)
+                page.wait_for_selector("#thinking:not([hidden])")
+
+                # Промежуточный annotate без groups (только summary) не завершает ожидание и не даёт тост
+                client_mod.post_server(
+                    self.review, "annotate", {"ops": [{"op": "summary", "text": "Промежуточное резюме"}]}
+                )
+                page.wait_for_function("() => window.D?.ann?.summary === 'Промежуточное резюме'")
+                self.assertFalse(page.locator("#thinking").is_hidden())
+                self.assertTrue(page.locator('#barhost [data-a="reanalyze"]').is_disabled())
+                self.assertNotIn("Разбор обновлён", page.locator("#toast").text_content() or "")
+
+                # Новые groups завершают повторный разбор и заменяют прежние
+                new_ops = [
+                    {
+                        "op": "groups",
+                        "groups": [
+                            {
+                                "title": "Обновлённое",
+                                "description": "Новое описание",
+                                "files": [
+                                    {"path": "src/app.py", "role": "read"},
+                                    {"path": "docs/guide.md", "role": "read"},
+                                    {"path": "src/extra.py", "role": "same", "note": "повторяет src/app.py"},
+                                ],
+                            }
+                        ],
+                    }
+                ]
+                client_mod.post_server(self.review, "annotate", {"ops": new_ops})
+                page.wait_for_function("() => (window.D?.ann?.groups || []).some(g => g.title === 'Обновлённое')")
+                self.assertEqual([g["title"] for g in page.evaluate("() => window.D.ann.groups")], ["Обновлённое"])
+                self.assertFalse(page.evaluate("() => Boolean(window.D.reanalyzing)"))
+                self.assertTrue(page.locator("#thinking").is_hidden())
+                self.assertFalse(page.locator('#barhost [data-a="reanalyze"]').is_disabled())
+                self.assertIn("Разбор обновлён", page.locator("#toast").text_content() or "")
+                self.assertEqual(errors, [])
+            finally:
+                page.close()
+
+    def test_reanalyze_unlocks_button_and_hides_thinking_when_agent_stops_listening(self):
+        """Переход Агента в состояние «не ждёт» разблокирует Кнопку «Заново» и скрывает индикатор разбора."""
+        listening = True
+
+        with self.serve() as url:
+            page = self._context.new_page()
+            try:
+                page.route(
+                    "**/alive",
+                    lambda route: route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body=json.dumps({"listening": listening, "delivered": 10}),
+                    ),
+                )
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(url, wait_until="load")
+                page.wait_for_selector("#root [data-file-card][data-drawn]")
+
+                with page.expect_response(
+                    lambda r: (
+                        r.request.method == "POST"
+                        and r.url.rstrip("/").endswith("/message")
+                        and "reanalyze" in (r.request.post_data or "")
+                    )
+                ) as accepted:
+                    page.click('#barhost [data-a="reanalyze"]')
+                    page.click('[data-a="reanalyze-confirm"] button.btn-error')
+                self.assertIsInstance(accepted.value.json().get("id"), int)
+                page.wait_for_selector("#thinking:not([hidden])")
+                self.assertTrue(page.locator('#barhost [data-a="reanalyze"]').is_disabled())
+
+                # Агент перестал слушать: следующий heartbeat снимает блокировку и индикатор
+                listening = False
+                page.wait_for_function(
+                    "() => !document.querySelector('#barhost [data-a=\"reanalyze\"]').disabled"
+                    " && document.querySelector('#thinking').hidden",
+                    timeout=12000,
+                )
+                self.assertNotIn("Разбор обновлён", page.locator("#toast").text_content() or "")
+                self.assertEqual(errors, [])
+            finally:
+                page.close()
+
 
 if __name__ == "__main__":
     unittest.main()

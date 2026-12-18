@@ -343,7 +343,18 @@ class ClearOnReanalyze(CatalogCase):
         self.assertTrue(all(j.is_deleted(mid) for mid in range(1, 9)))
         self.assertTrue(all(j.message(mid)["hidden"] for mid in range(1, 9)))
         self.assertEqual([m["id"] for m in j.visible_messages()], [9])
-        self.assertIsNone(j.current_groups())
+        self.assertEqual(
+            j.current_groups(),
+            [
+                {
+                    "title": "G",
+                    "files": [
+                        {"path": "a.py", "role": "read", "note": ""},
+                        {"path": "b.py", "role": "read", "note": ""},
+                    ],
+                }
+            ],
+        )
         self.assertEqual(j.next_id, 10)
         self.assertEqual(j.delivered, 8)
         self.assertEqual(catalog.read_resolved(self.dir), {})
@@ -356,8 +367,43 @@ class ClearOnReanalyze(CatalogCase):
         reloaded = catalog.load_journal(self.dir)
         self.assertEqual(reloaded.next_id, 10)
         self.assertEqual(reloaded.delivered, 8)
-        self.assertIsNone(reloaded.current_groups())
+        self.assertEqual(reloaded.current_groups(), j.current_groups())
         self.assertEqual([m["id"] for m in reloaded.active_messages()], [9])
+
+    def test_reanalyzing_and_groups_head_survive_reload_until_new_groups(self):
+        j = catalog.Journal(self.dir)
+        self.assertFalse(j.is_reanalyzing())
+        self.assertIsNone(j.groups_head())
+        groups_op = {
+            "op": "groups",
+            "groups": [
+                {
+                    "title": "G",
+                    "files": [
+                        {"path": "a.py", "role": "read"},
+                        {"path": "b.py", "role": "read"},
+                    ],
+                }
+            ],
+        }
+        apply_annotate(j, [groups_op], FILES, "head1")
+        self.assertEqual(j.groups_head(), "head1")
+        self.assertEqual(j.groups_snapshot(), (j.current_groups(), "head1"))
+        self.assertFalse(j.is_reanalyzing())
+
+        j.add_human_message({"kind": "reanalyze", "snapshot": "head1"})
+        self.assertTrue(j.is_reanalyzing())
+        self.assertEqual(j.reanalyze_snapshot()[0], True)
+        reloaded = catalog.Journal(self.dir)
+        self.assertTrue(reloaded.is_reanalyzing())
+        self.assertEqual(reloaded.groups_head(), "head1")
+
+        apply_annotate(reloaded, [groups_op], FILES, "head2")
+        self.assertFalse(reloaded.is_reanalyzing())
+        self.assertEqual(reloaded.groups_head(), "head2")
+        again = catalog.Journal(self.dir)
+        self.assertFalse(again.is_reanalyzing())
+        self.assertEqual(again.groups_head(), "head2")
 
     def test_clear_resolved_without_file_and_repeated(self):
         catalog.clear_resolved(self.dir)

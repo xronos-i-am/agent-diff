@@ -3,13 +3,14 @@ import {useLayoutEffect, useRef} from 'preact/hooks';
 import {label, messageLinks, type PanelTab, previewText, TAB_LABELS} from '../format.ts';
 import type {ListingGroup, Thread} from '../talk.ts';
 import * as fileToc from '../toc.ts';
-import type {AnalysisFile, CategoryKey, PageData} from '../types.ts';
+import type {AnalysisFile, AnnotationGroup, CategoryKey, PageData} from '../types.ts';
 
 export interface PanelProps {
   open: boolean;
   tab: PanelTab;
   view: boolean;
   data: PageData;
+  annGroups: AnnotationGroup[];
   categories: Record<CategoryKey, string>;
   groups: ListingGroup[];
   // Непрочитанные сообщения агента по ключу треда и их id: подсветка строк и счётчик в главной строке
@@ -255,6 +256,7 @@ export function Panel({
   tab,
   view,
   data,
+  annGroups,
   categories,
   groups,
   unreadByThread,
@@ -289,7 +291,7 @@ export function Panel({
 
   const groupTitle = (g: ListingGroup) => (g.kind === 'file' ? label(data.files[g.file ?? 0]) : data.titles[g.kind]);
 
-  const sections = tab === 'order' ? fileToc.reading(data.files, data.ann.groups, Object.keys(categories)) : [];
+  const sections = tab === 'order' ? fileToc.reading(data.files, annGroups, Object.keys(categories)) : [];
   const treeNodes = tab === 'tree' && data.files.length ? fileToc.tree(data.files) : [];
 
   return (

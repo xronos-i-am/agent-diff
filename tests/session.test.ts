@@ -2,6 +2,7 @@
 // отправки и откаты. Транспорт — in-memory заглушка, таймеры — mock.timers node:test: без браузера и Playwright.
 import assert from 'node:assert/strict';
 import {type TestContext, test} from 'node:test';
+import {isReanalyzeBlocked} from '../frontend/src/format.ts';
 import {createSession, type Post} from '../frontend/src/session.ts';
 import type {PageData, ServerDiscussion} from '../frontend/src/types.ts';
 
@@ -645,6 +646,25 @@ test('reanalyze: просьба, отказ от второй, очистка ч
   off.session.dispose();
 });
 
+test('завершение разбора событиями до ответа POST показывает тост один раз', async () => {
+  const answer = deferred<unknown>();
+  const {session, toasts} = setup(page({delivered: 0, discussions: []}), {message: () => answer.promise});
+  try {
+    const pending = session.reanalyze();
+    assert.equal(session.reask?.state, 'sending');
+    session.applyData(page({version: 'v2', delivered: 10, reanalyzing: false, discussions: []}));
+    assert.equal(session.reask?.state, 'sending');
+    assert.deepEqual(toasts, []);
+
+    answer.resolve({id: 10, delivered: true});
+    await pending;
+    assert.equal(session.reask, null);
+    assert.deepEqual(toasts, ['Разбор обновлён']);
+  } finally {
+    session.dispose();
+  }
+});
+
 test('тост «Разбор обновлён»: после новой аннотации, один раз и после возвращения скрытой вкладки', async () => {
   let visible = true;
   let nextId = 5;
@@ -656,25 +676,43 @@ test('тост «Разбор обновлён»: после новой анно
 
   await session.reanalyze();
   assert.equal(session.reask?.state, 'ok');
-  // Сервер очистил журнал: аннотации ещё нет, просьба висит
-  session.applyData(page({version: 'v2'}));
+  // Сервер очистил журнал и сообщает, что повторный разбор ещё идёт
+  session.applyData(page({version: 'v2', reanalyzing: true}));
   assert.equal(session.reask?.state, 'ok');
   assert.deepEqual(toasts, []);
 
-  // Новая аннотация с номером больше просьбы: разбор обновлён
-  session.applyData(page({version: 'v3', discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})]}));
+  // Новая аннотация завершила повторный разбор: признак снят, разбор обновлён
+  session.applyData(
+    page({
+      version: 'v3',
+      reanalyzing: false,
+      discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})],
+    }),
+  );
   assert.deepEqual(toasts, ['Разбор обновлён']);
   assert.equal(session.reask, null);
 
   // Та же аннотация в следующих данных тост не повторяет
-  session.applyData(page({version: 'v4', discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})]}));
+  session.applyData(
+    page({
+      version: 'v4',
+      reanalyzing: false,
+      discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})],
+    }),
+  );
   assert.deepEqual(toasts, ['Разбор обновлён']);
 
   // Скрытая вкладка: тост ждёт возвращения и показывается один раз
   visible = false;
   await session.reanalyze();
-  session.applyData(page({version: 'v5'}));
-  session.applyData(page({version: 'v6', discussions: [agent({id: 12, origin: 'annotation', text: 'ещё'})]}));
+  session.applyData(page({version: 'v5', reanalyzing: true}));
+  session.applyData(
+    page({
+      version: 'v6',
+      reanalyzing: false,
+      discussions: [agent({id: 12, origin: 'annotation', text: 'ещё'})],
+    }),
+  );
   assert.deepEqual(toasts, ['Разбор обновлён']);
   assert.equal(session.reask, null);
 
@@ -694,30 +732,64 @@ test('тост «Разбор обновлён» не появляется бе�
 });
 
 test('тост «Разбор обновлён» не повторяется после перезагрузки и приходит даже после смены снимка', async () => {
-  // Перезагрузка: новая страница не знает о просьбе, хотя и показывает новую аннотацию
-  const reloaded = setup(page({discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})]}));
+  // Перезагрузка без активного разбора: новая аннотация сама по себе не показывает тост
+  const reloaded = setup(
+    page({reanalyzing: false, discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})]}),
+  );
   assert.deepEqual(reloaded.toasts, []);
+  assert.equal(reloaded.session.reask, null);
 
-  // Повторный --prepare после правок меняет снимок (analyzed) до --annotate: без новой аннотации тоста нет,
-  // а с готовой аннотацией он появляется один раз
+  // Перезагрузка посреди повторного разбора восстанавливает ожидание, и тост приходит на снятие признака
+  const active = setup(
+    page({analyzed: 'a1', reanalyzing: true, discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})]}),
+  );
+  assert.equal(active.session.reask?.state, 'ok');
+  assert.deepEqual(active.toasts, []);
+  active.session.applyData(page({version: 'v2', analyzed: 'a2', reanalyzing: true, discussions: []}));
+  assert.equal(active.session.reask?.state, 'ok');
+  assert.deepEqual(active.toasts, []);
+  active.session.applyData(
+    page({
+      version: 'v3',
+      analyzed: 'a2',
+      reanalyzing: false,
+      discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})],
+    }),
+  );
+  assert.deepEqual(active.toasts, ['Разбор обновлён']);
+  assert.equal(active.session.reask, null);
+
+  // Повторный --prepare после правок меняет снимок (analyzed) до --annotate: признак reanalyzing держит
+  // ожидание, а тост появляется один раз при снятии признака даже с прежней аннотацией
   let nextId = 5;
   const {session, toasts} = setup(page(), {message: () => ({id: nextId++, delivered: true})});
   await session.reanalyze();
-  session.applyData(page({version: 'v2', analyzed: 'a2', discussions: []}));
-  assert.equal(session.reask, null);
+  session.applyData(page({version: 'v2', analyzed: 'a2', reanalyzing: true, discussions: []}));
+  assert.equal(session.reask?.state, 'ok');
   assert.deepEqual(toasts, []);
 
   session.applyData(
-    page({version: 'v3', analyzed: 'a2', discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})]}),
+    page({
+      version: 'v3',
+      analyzed: 'a2',
+      reanalyzing: false,
+      discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})],
+    }),
   );
   assert.deepEqual(toasts, ['Разбор обновлён']);
   session.applyData(
-    page({version: 'v4', analyzed: 'a2', discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})]}),
+    page({
+      version: 'v4',
+      analyzed: 'a2',
+      reanalyzing: false,
+      discussions: [agent({id: 9, origin: 'annotation', text: 'новое'})],
+    }),
   );
   assert.deepEqual(toasts, ['Разбор обновлён']);
 
   session.dispose();
   reloaded.session.dispose();
+  active.session.dispose();
 });
 
 test('refreshThreads: счётчики, warning и ошибка — тостами, флаг виден во время запроса', async () => {
@@ -784,4 +856,28 @@ test('в состоянии «не ждёт» отправка сообщени�
   const sent = calls.filter(c => c.action === 'message');
   assert.equal(sent.length, 4);
   session.dispose();
+});
+
+test('Переход Агента в состояние «не ждёт» во время повторного разбора разблокирует Кнопку «Заново»', async () => {
+  let listening = true;
+  const {session, toasts} = setup(page(), {
+    alive: () => ({listening, delivered: 5}),
+    message: () => ({id: 5, delivered: true}),
+  });
+  try {
+    session.scheduleHeartbeat();
+    await flush();
+    await session.reanalyze();
+    assert.equal(session.reask?.state, 'ok');
+    assert.equal(isReanalyzeBlocked(session.reask, session.agentOff), true);
+
+    listening = false;
+    session.scheduleHeartbeat();
+    await flush();
+    assert.ok(session.agentOff);
+    assert.equal(isReanalyzeBlocked(session.reask, session.agentOff), false);
+    assert.equal(toasts.includes('Разбор обновлён'), false);
+  } finally {
+    session.dispose();
+  }
 });

@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 
-import annotate
 import catalog
 import discussions
 import feedback
@@ -103,7 +102,6 @@ def page_data(path, journal=None):
     version = catalog.data_version(path)
     m = catalog.read_analysis(path, check_version=True)
     j = journal if journal is not None else catalog.load_journal(path)
-    groups = annotate.load_groups(j, m["files"])
     cur = live.load(path, m.get("head"))
     data = cur or m
     root = data.get("root")
@@ -119,11 +117,13 @@ def page_data(path, journal=None):
     # остаётся карточкой со своими Тредами, а не отдаёт их в шапку файла или «Вне диффа»
     if cur is not None and root:
         data["files"] = live.keep_threads(data["files"], carried_list, cur["head"], root, m["files"])
+    groups = live.page_groups(j, m, data)
     carried = {c["id"]: c for c in carried_list}
-    carried_groups = live.carry_groups(groups, m, cur)
     summary = j.active_summary()
-    data["ann"] = {"summary": summary["text"] if summary else "", "groups": carried_groups}
+    reanalyzing, delivered = j.reanalyze_snapshot()
+    data["ann"] = {"summary": summary["text"] if summary else "", "groups": groups}
     data["analyzed"] = m.get("head")
+    data["reanalyzing"] = reanalyzing
     # Правила, по которым агент писал аннотацию, — разобранного снимка, а не живого; человеку — путь с `~`
     data["rules"] = (m.get("rules") or {}).get("display")
     data["titles"] = SECTION_TITLES
@@ -134,9 +134,9 @@ def page_data(path, journal=None):
         data["app_version"] = APP_VERSION
     data["version"] = version
     data["discussions"] = discussions.collect(
-        j, carried_groups, catalog.read_resolved(path), carried, catalog.read_threads(path)
+        j, groups, catalog.read_resolved(path), carried, catalog.read_threads(path)
     )
-    data["delivered"] = j.delivered
+    data["delivered"] = delivered
     limit_generated(data)
     return data
 

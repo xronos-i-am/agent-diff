@@ -24,6 +24,7 @@ import {
   buildReadingList,
   clampSplit,
   computeInitialOpen,
+  displayGroups,
   docMode,
   fileOpenKey,
   mergeOpenState,
@@ -1329,15 +1330,20 @@ export function App({initialData, categories}: AppProps) {
   ];
   const generalThreads = talk.general();
   const outThreads = talk.outOfDiff();
-  const readingOrder = fileToc.reading(data.files, data.ann.groups, Object.keys(categories)).flatMap(s => s.files);
+  const shownGroups = displayGroups(data.ann.groups, {
+    view,
+    agentOff: session.agentOff,
+    reanalyzing: Boolean(data.reanalyzing),
+  });
+  const readingOrder = fileToc.reading(data.files, shownGroups, Object.keys(categories)).flatMap(s => s.files);
   const panelGroups = talk.listing(readingOrder);
 
   const total = data.files.reduce<[number, number]>((s, f) => [s[0] + (f.add ?? 0), s[1] + (f.del ?? 0)], [0, 0]);
-  const placed = new Set(data.ann.groups.flatMap(g => (g.files || []).map(x => x.file)));
+  const placed = new Set(shownGroups.flatMap(g => (g.files || []).map(x => x.file)));
   const unplaced = data.files
     .map((_f, i) => i)
     .filter(i => !placed.has(i) && (data.files[i].category || '') in categories);
-  const numbers = fileToc.outline(data.ann.groups);
+  const numbers = fileToc.outline(shownGroups);
 
   const renderCard = (fileIndex: number, role: string | null, note: string | null) => {
     const f = data.files[fileIndex];
@@ -1390,13 +1396,7 @@ export function App({initialData, categories}: AppProps) {
         }}
         onExpandAll={() => handleExpandAll(true)}
         onCollapseAll={() => handleExpandAll(false)}
-        onReanalyze={() => {
-          // «Заново» стирает аннотацию и пишет её с начала страницы: экран уходит к заголовку, чтобы новый
-          // summary и порядок чтения не остались вне вида. Прыжок до прихода данных — на нулевой прокрутке
-          // captureScrollAnchor не находит якорь и не возвращает прежнее место чтения
-          window.scrollTo(0, 0);
-          void session.reanalyze();
-        }}
+        onReanalyze={() => void session.reanalyze()}
         onRefreshThreads={() => void session.refreshThreads()}
         onSaveHtml={() => void handleSaveHtml()}
         onFeedback={handleFeedback}
@@ -1408,6 +1408,7 @@ export function App({initialData, categories}: AppProps) {
           tab={panelTab}
           view={view}
           data={data}
+          annGroups={shownGroups}
           categories={categories}
           groups={panelGroups}
           unreadByThread={unreadByThread}
@@ -1472,7 +1473,7 @@ export function App({initialData, categories}: AppProps) {
             <h3 class="text-base font-semibold mb-1">
               <span class="inline-block w-6 text-center">☰</span> Порядок чтения
             </h3>
-            <ReadingOrder groups={data.ann.groups} hasMech={unplaced.length > 0} />
+            <ReadingOrder groups={shownGroups} hasMech={unplaced.length > 0} />
           </div>
           <div class={`${BOX_CLS} ${SCROLL_MT}`} id="out" hidden={!outThreads.length}>
             <h3 class="text-base font-semibold mb-1">
@@ -1485,7 +1486,7 @@ export function App({initialData, categories}: AppProps) {
               </div>
             ))}
           </div>
-          {data.ann.groups.map((g, k) => {
+          {shownGroups.map((g, k) => {
             // Описание группы — тред под её заголовком: прежние описания остаются рядом серыми следами
             const groupThreads = talk.groupAll(k);
             return (

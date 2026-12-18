@@ -1,7 +1,7 @@
 // Верхняя закреплённая панель управления: счётчик тредов, массовое сворачивание, повторный анализ и экспорт.
 import {Fragment} from 'preact';
 import {useEffect, useRef} from 'preact/hooks';
-import type {PageMode} from '../format.ts';
+import {isReanalyzeBlocked, type PageMode} from '../format.ts';
 import type {ReaskState} from '../talk.ts';
 import type {PageData} from '../types.ts';
 
@@ -126,9 +126,9 @@ export function Toolbar({
     onReanalyze();
   };
 
-  const reasking = Boolean(reask && reask.state === 'ok');
   const hasThinking = thinkingIds.length > 0;
-  const showThinking = !view && (hasThinking || reasking);
+  const reanalyzeBlocked = isReanalyzeBlocked(reask, agentOff);
+  const showThinking = !view && (hasThinking || reanalyzeBlocked);
   const counterText = view ? `💬 ${counts.total}` : `💬 ${counts.total} · ⏳ ${counts.waiting}`;
   const counterTitle = view
     ? `Тредов: ${counts.total}`
@@ -199,6 +199,7 @@ export function Toolbar({
               class={ACTION_BTN_CLS}
               data-a="reanalyze"
               title="Разобрать текущее рабочее дерево заново"
+              disabled={reanalyzeBlocked}
               onClick={() => confirmRef.current?.showModal()}
             >
               <span aria-hidden="true">↻</span> Заново
@@ -207,8 +208,8 @@ export function Toolbar({
               <div class="modal-box">
                 <h3 class="text-lg font-bold">Очистить страницу и разобрать заново?</h3>
                 <p class="py-3 text-sm">
-                  Прежние аннотации исчезнут: summary, описания групп, комментарии к строкам, вопросы агента, все треды
-                  и ответы — вместе с пометками «решено». Агент запишет аннотацию заново с нуля.
+                  Треды и текстовая часть аннотации исчезнут сразу: summary, описания групп, комментарии к строкам,
+                  вопросы агента, ответы и пометки «решено». Группы чтения останутся на странице до прихода новых.
                 </p>
                 <div class="modal-action">
                   <button type="button" class="btn btn-sm" onClick={() => confirmRef.current?.close()}>
@@ -274,8 +275,8 @@ export function Toolbar({
                       ))}
                     </>
                   )}
-                  {hasThinking && reasking ? ' и ' : null}
-                  {reasking ? 'разбирает заново' : null}
+                  {hasThinking && reanalyzeBlocked ? ' и ' : null}
+                  {reanalyzeBlocked ? 'разбирает заново' : null}
                 </span>
               </span>
             )}

@@ -14,6 +14,8 @@ from patch import hunk_lines, side_lines
 # Категории файла в группе: что агент с ним сделал
 ROLES = ("read", "same", "differs")
 SIDES = ("old", "new")
+PLACEHOLDER_TITLE = "Ещё не описаны агентом"
+FORBIDDEN_PLACEHOLDER_TITLES = frozenset({"Читать", "Без разбора", "Без группы"})
 
 
 class AnnotateError(ValueError):
@@ -193,7 +195,7 @@ def _scattered_themes(groups):
     return warnings
 
 
-def plan(journal, ops, files, head):
+def plan(journal, ops, files, head=None):
     """Валидирует пачку операций annotate по журналу и файлам и возвращает (события, результат).
 
     Ничего не пишет и не меняет журнал: при любом нарушении бросает AnnotateError со списком
@@ -269,6 +271,8 @@ def plan(journal, ops, files, head):
                 title = g.get("title")
                 if not isinstance(title, str):
                     violations.append(f"{gp}.title: ожидалась строка")
+                elif title in FORBIDDEN_PLACEHOLDER_TITLES:
+                    violations.append(f"{gp}.title: {title!r} — зарезервированный заголовок системной группы")
                 theme = g.get("theme")
                 if theme is not None and not isinstance(theme, str):
                     violations.append(f"{gp}.theme: ожидалась строка")
@@ -375,7 +379,10 @@ def plan(journal, ops, files, head):
 
             if len(violations) == op_errors_before:
                 events.extend(new_events)
-                events.append({"type": "groups", "groups": built_groups})
+                event = {"type": "groups", "groups": built_groups}
+                if head is not None:
+                    event["head"] = head
+                events.append(event)
                 new_desc_set = {d for d in desc_ids_out if d is not None}
                 for old_did in sorted(sim_group_desc_ids - new_desc_set):
                     if not sim_messages[old_did].get("deleted"):
@@ -470,30 +477,75 @@ def plan(journal, ops, files, head):
     return events, {"ids": issued_ids, "results": results}
 
 
-def load_groups(journal, files):
-    """Привязывает снимок групп из журнала к файлам разбора; нераспределённые файлы «читать» уходят в «Без группы»."""
+def system_group(files):
+    """Единая системная группа для файлов «читать» вне групп агента."""
+    return {
+        "title": PLACEHOLDER_TITLE,
+        "description": "",
+        "theme": "",
+        "placeholder": True,
+        "files": files,
+    }
+
+
+def _is_system_group(group):
+    return bool(group.get("placeholder")) or group.get("title") in FORBIDDEN_PLACEHOLDER_TITLES
+
+
+def assemble_groups(prepared, reading):
+    """Собирает группы страницы из пар (группа, записи её файлов) и нераспределённых файлов чтения.
+
+    Опустевшие группы скрываются, системные сливаются в одну, а файлы reading вне групп попадают в неё же."""
+    seen, out, system_files = set(), [], []
+    for group, entries in prepared:
+        kept = []
+        for entry in entries:
+            i = entry.get("file")
+            if i is None or i in seen:
+                continue
+            seen.add(i)
+            kept.append(entry)
+        if _is_system_group(group):
+            system_files.extend(kept)
+        elif kept:
+            out.append({**group, "files": kept})
+    for i in reading:
+        if i not in seen:
+            system_files.append({"file": i, "role": "read", "note": ""})
+    if system_files:
+        out.append(system_group(system_files))
+    return out
+
+
+def _locate_group_file(index, files, path, d):
+    """Индекс файла группы по пути её снимка и Дельте к файлам текущего снимка."""
+    if path is None:
+        return None
+    if d is None:
+        return index.index(path)
+    moved = d.path(path)
+    if moved is None:
+        # Карточка удалённого файла остаётся в разборе под старым путём, но не карточка переименованного
+        i = index.old_index(path)
+        return i if i is not None and files[i].get("new") is None else None
+    return index.new_index(moved)
+
+
+def load_groups(journal, files, d=None, groups=None):
+    """Привязывает снимок групп из журнала к файлам разбора.
+
+    Группы без файлов скрываются, а нераспределённые файлы «читать» собираются в одну системную группу."""
     index = FileIndex(files)
     reading = index.reading()
-    groups = journal.current_groups()
     if groups is None:
-        return [
-            {
-                "title": "Читать",
-                "description": "",
-                "theme": "",
-                "placeholder": False,
-                "files": [{"file": i, "role": "read", "note": ""} for i in reading],
-            }
-        ]
-
-    seen, out = set(), []
+        groups = journal.current_groups() or []
+    prepared = []
     for g in groups:
-        entries_ = []
+        entries = []
         for item in g.get("files", []):
-            i = index.index(item.get("path"))
-            if i is not None and i not in seen:
-                seen.add(i)
-                entries_.append({"file": i, "role": item.get("role", "read"), "note": item.get("note", "")})
+            i = _locate_group_file(index, files, item.get("path"), d)
+            if i is not None:
+                entries.append({"file": i, "role": item.get("role", "read"), "note": item.get("note", "")})
         did = g.get("description_id")
         desc = ""
         msg = journal.message(did) if did is not None and not journal.is_deleted(did) else None
@@ -506,21 +558,8 @@ def load_groups(journal, files):
             "description": desc,
             "theme": g.get("theme") or "",
             "placeholder": False,
-            "files": entries_,
         }
         if did is not None:
             group_entry["description_id"] = did
-        out.append(group_entry)
-
-    lost = [i for i in reading if i not in seen]
-    if lost:
-        out.append(
-            {
-                "title": "Без группы",
-                "description": "Агент не отнёс эти файлы ни к одной группе.",
-                "theme": "",
-                "placeholder": True,
-                "files": [{"file": i, "role": "read", "note": ""} for i in lost],
-            }
-        )
-    return out
+        prepared.append((group_entry, entries))
+    return assemble_groups(prepared, reading)

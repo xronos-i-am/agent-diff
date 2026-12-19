@@ -1,7 +1,7 @@
 // Координация страницы с сервером из session.ts: heartbeat и long-poll, слияние данных, оптимистичные
 // отправки и откаты. Транспорт — in-memory заглушка, таймеры — mock.timers node:test: без браузера и Playwright.
 import assert from 'node:assert/strict';
-import {type TestContext, test} from 'node:test';
+import {afterEach, type TestContext, test} from 'node:test';
 import {isReanalyzeBlocked} from '../frontend/src/format.ts';
 import {createSession, type Post} from '../frontend/src/session.ts';
 import type {PageData, ServerDiscussion} from '../frontend/src/types.ts';
@@ -86,6 +86,12 @@ function transport(replies: Record<string, Reply> = {}) {
   return {post, calls};
 }
 
+const sessions: Array<ReturnType<typeof createSession>> = [];
+
+afterEach(() => {
+  for (const session of sessions.splice(0, sessions.length)) session.dispose();
+});
+
 function setup(
   data: PageData = page(),
   replies: Record<string, Reply> = {},
@@ -111,6 +117,7 @@ function setup(
     },
     ...(hooks.isVisible ? {isVisible: hooks.isVisible} : {}),
   });
+  sessions.push(session);
   return {session, calls, toasts, rebuilt, changes: () => changes};
 }
 
@@ -879,5 +886,72 @@ test('Переход Агента в состояние «не ждёт» во �
     assert.equal(toasts.includes('Разбор обновлён'), false);
   } finally {
     session.dispose();
+  }
+});
+
+test('Сессия из setup() освобождается после завершения теста без ручного dispose()', async (t: TestContext) => {
+  let disposeCalls = 0;
+  let origDispose: (() => void) | undefined;
+  await t.test('создание сессии через setup() без ручного dispose()', () => {
+    const {session} = setup();
+    origDispose = session.dispose.bind(session);
+    session.dispose = () => {
+      disposeCalls++;
+      origDispose?.();
+    };
+  });
+  try {
+    assert.equal(disposeCalls, 1);
+    // Повторное завершение теста без setup() не вызывает dispose() у сессии из предыдущего теста
+    await t.test('следующий тест без setup()', () => {});
+    assert.equal(disposeCalls, 1);
+  } finally {
+    origDispose?.();
+  }
+});
+
+test('Несколько сессий из setup() освобождаются после завершения теста без ручного dispose()', async (t: TestContext) => {
+  const disposeCalls = [0, 0];
+  const origDisposes: Array<() => void> = [];
+  await t.test('создание двух сессий через setup() без ручного dispose()', () => {
+    for (let i = 0; i < 2; i++) {
+      const {session} = setup();
+      const orig = session.dispose.bind(session);
+      origDisposes.push(orig);
+      session.dispose = () => {
+        disposeCalls[i]++;
+        orig();
+      };
+    }
+  });
+  try {
+    assert.deepEqual(disposeCalls, [1, 1]);
+  } finally {
+    for (const orig of origDisposes) orig();
+  }
+});
+
+test('Одна сессия с активным таймером heartbeat освобождается при завершении теста без ручного dispose()', async (t: TestContext) => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  let disposeCalls = 0;
+  let origDispose: (() => void) | undefined;
+  let capturedCalls: Array<{action: string}> = [];
+  await t.test('сессия с запланированным heartbeat на 60 с без ручного dispose()', () => {
+    const {session, calls} = setup(page(), {alive: () => ({listening: true, delivered: 0})});
+    capturedCalls = calls;
+    origDispose = session.dispose.bind(session);
+    session.dispose = () => {
+      disposeCalls++;
+      origDispose?.();
+    };
+    session.scheduleHeartbeat(60000);
+  });
+  try {
+    assert.equal(disposeCalls, 1);
+    t.mock.timers.tick(60000);
+    await flush();
+    assert.equal(aliveCount(capturedCalls), 0);
+  } finally {
+    origDispose?.();
   }
 });

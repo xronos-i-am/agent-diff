@@ -405,6 +405,30 @@ class ClearOnReanalyze(CatalogCase):
         self.assertFalse(again.is_reanalyzing())
         self.assertEqual(again.groups_head(), "head2")
 
+    def test_reanalyze_is_pending_work_only_after_delivery_until_groups(self):
+        """Доставленная просьба reanalyze числится незавершённой работой до события groups, а недоставленная — нет."""
+        j = catalog.Journal(self.dir)
+        request = j.add_human_message({"kind": "reanalyze", "snapshot": "head1"})
+        self.assertFalse(j.has_pending_work())
+        j.mark_delivered(request["id"])
+        self.assertTrue(j.has_pending_work())
+        self.assertTrue(catalog.Journal(self.dir).has_pending_work())
+
+        groups_op = {
+            "op": "groups",
+            "groups": [
+                {
+                    "title": "G",
+                    "files": [
+                        {"path": "a.py", "role": "read"},
+                        {"path": "b.py", "role": "read"},
+                    ],
+                }
+            ],
+        }
+        apply_annotate(j, [groups_op], FILES, "head2")
+        self.assertFalse(j.has_pending_work())
+
     def test_clear_resolved_without_file_and_repeated(self):
         catalog.clear_resolved(self.dir)
         self.assertEqual(catalog.read_resolved(self.dir), {})

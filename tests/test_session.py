@@ -460,6 +460,24 @@ class SessionTest(unittest.TestCase):
         session.journal.mark_delivered(msg["id"])
         self.assertTrue(session.alive({"tab": "t1"})["listening"])
 
+    def test_delivered_reanalyze_keeps_listening_until_groups(self):
+        """Доставленный повторный разбор держит агента «в работе» до новых groups, а недоставленный — нет."""
+        now = [1000.0]
+        timings = Timings(deliver_wait=0, listen_grace=30)
+        session = self.make_session(timings=timings, clock=lambda: now[0], refresh_fn=lambda: False)
+        request = session.message({"kind": "reanalyze", "snapshot": "h"})
+        now[0] += 1000.0
+        # Просьба ещё не доставлена: агент не слушает и в работе не числится
+        self.assertFalse(session.alive({"tab": "t1"})["listening"])
+        session.deliver({"id": request["id"]})
+        self.assertTrue(session.alive({"tab": "t1"})["listening"])
+        # Даже спустя минуты и без agent.alive доставленный разбор остаётся «в работе»
+        now[0] += 1000.0
+        self.assertTrue(session.alive({"tab": "t1"})["listening"])
+        # Новая аннотация с groups закрывает разбор, и статус возвращается к «не ждёт»
+        session.annotate({"ops": [{"op": "groups", "groups": [{"title": "G", "files": [{"path": "a.py"}]}]}]})
+        self.assertFalse(session.alive({"tab": "t1"})["listening"])
+
     def test_restart_grace_boundary_30_seconds(self):
         """Пауза перезапуска ровно 30 с — ещё слушает; 31 с без замка и неотвеченных — не ждёт."""
         now = [1000.0]

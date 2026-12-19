@@ -630,18 +630,20 @@ class Journal:
             ]
 
     def human_messages(self):
-        """Активные сообщения человека по порядку (для next и проверки unanswered)."""
+        """Активные сообщения человека по порядку (для next и проверки незавершённой работы)."""
         return [m for m in self.active_messages() if m.get("author") == "human"]
 
-    def has_unanswered(self):
-        """Есть ли доставленные агенту сообщения человека, на которые агент ещё не ответил.
+    def has_pending_work(self):
+        """Есть ли доставленная агенту работа человека, которую агент ещё не завершил.
 
-        Недоставленное сообщение (id > delivered) агент ещё не получил — его отправка при статусе «не ждёт»
-        не должна переводить индикатор в «в работе». Если агент ответил на более позднее сообщение в том же
-        треде, более ранние сообщения этого треда тоже считаются отвеченными."""
+        Сообщение человека ждёт ответа агента, пока нет agent_reply с reply_to (или более позднего ответа в
+        том же треде); просьба reanalyze — пока не пришло событие groups новой аннотации. Недоставленная
+        работа (id > delivered) агентом ещё не получена — её отправка при статусе «не ждёт» не должна
+        переводить индикатор в «в работе»."""
         with self._lock:
             active = self.active_messages()
             delivered = self.delivered
+            reanalyzing = self._reanalyzing
         answered_ids = set()
         latest_agent_reply_by_thread = {}
         for m in active:
@@ -655,7 +657,12 @@ class Journal:
         for m in active:
             if m.get("author") != "human":
                 continue
-            if m["id"] > delivered or m.get("kind") == discussions.REANALYZE:
+            if m["id"] > delivered:
+                continue
+            if m.get("kind") == discussions.REANALYZE:
+                # Повторный разбор закрывается группами новой аннотации, а не ответом agent_reply
+                if reanalyzing:
+                    return True
                 continue
             if m.get("text") is None and not m.get("images"):
                 continue

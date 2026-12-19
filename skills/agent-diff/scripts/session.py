@@ -111,13 +111,14 @@ def pending_events(path, version, keys=(), journal=None):
     return {}
 
 
-def listening(now, alive_mtime, timings, *, active=False, has_unanswered=False):
-    """Слушает ли агент: держит замок ожидания, ещё не ответил на сообщение или отметился не раньше паузы.
+def listening(now, alive_mtime, timings, *, active=False, pending_work=False):
+    """Слушает ли агент: держит замок ожидания, ещё не завершил доставленную работу или отметился не раньше паузы.
 
-    `active` — запущено ожидание next/serve: оно не протухает по времени. `has_unanswered` — в переписке
-    есть неотвеченное сообщение: агент «в работе», пока не ответит. Иначе действует пауза перезапуска
+    `active` — запущено ожидание next/serve: оно не протухает по времени. `pending_work` — в переписке
+    есть доставленная работа человека: сообщение или просьба повторного разбора, которую агент ещё не
+    завершил; агент «в работе», пока не ответит или не придут новые группы. Иначе действует пауза перезапуска
     listen_grace: короткий промежуток между вызовами next в синхронном режиме не делает агента «не ждёт»."""
-    if active or has_unanswered:
+    if active or pending_work:
         return True
     return alive_mtime is not None and now - alive_mtime <= timings.listen_grace
 
@@ -218,7 +219,7 @@ class ReviewSession:
             mtime,
             self.timings,
             active=catalog.listener_active(self.path),
-            has_unanswered=self.journal.has_unanswered(),
+            pending_work=self.journal.has_pending_work(),
         )
 
     def _page_state_locked(self, now):

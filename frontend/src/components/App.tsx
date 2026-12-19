@@ -53,6 +53,8 @@ import type {CategoryKey, DiscussionAction, MessageImage, PageData, Side} from '
 import {
   AskPopover,
   type AskPopoverHandle,
+  DELETE_FILE_REQUEST,
+  DELETE_SELECTION_REQUEST,
   type PickedSelection,
   pickSelection,
   selectionReference,
@@ -280,6 +282,17 @@ const EMPTY_ASK: AskState = {
   reference: null,
   edit: null,
 };
+
+// Заготовка об удалении: у фрагмента и у файла целиком (новое сообщение или ответ в тред файла) — свой текст
+function askDeleteRequest(ask: AskState): string | null {
+  const p = ask.picked;
+  if (!p || ask.edit || ask.feedback) return null;
+  if (p.rows.length) return DELETE_SELECTION_REQUEST;
+  if (p.file >= 0 && p.path && (p.start === null || p.start === undefined) && (p.end === null || p.end === undefined)) {
+    return DELETE_FILE_REQUEST;
+  }
+  return null;
+}
 
 export function App({initialData, categories}: AppProps) {
   const view = Boolean(initialData.exported);
@@ -1549,7 +1562,7 @@ export function App({initialData, categories}: AppProps) {
           title={ask.title}
           code={ask.code}
           reference={ask.reference}
-          canRequestDelete={Boolean(ask.picked?.rows.length)}
+          deleteRequestText={askDeleteRequest(ask)}
           edit={ask.edit}
           feedback={ask.feedback}
           onOpenFromButton={() => setAsk(cur => (cur.picked ? {...cur, buttonVisible: false, open: true} : cur))}

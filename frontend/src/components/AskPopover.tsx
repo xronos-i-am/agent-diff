@@ -219,7 +219,8 @@ function KeyHint({hotkey}: {hotkey: Hotkey}) {
 }
 
 // Просьба, которую кнопка подставляет в поле: одно и то же действие не набирают руками
-const DELETE_REQUEST_TEXT = 'Удали выделенный фрагмент';
+export const DELETE_SELECTION_REQUEST = 'Удали выделенный фрагмент';
+export const DELETE_FILE_REQUEST = 'Удали файл целиком';
 
 // Отправка в мягкой primary-заливке с рамкой: голубой текст держит цвет кнопки, а в тёмной теме светлеет
 // ради контраста; рамка делает её кнопкой, а не надписью
@@ -271,8 +272,8 @@ export interface AskPopoverProps {
   title: string;
   code: string;
   reference: ReferenceElement | null;
-  // Есть выделение, к которому относится просьба: у нового сообщения это строки, у ответа и правки — нет
-  canRequestDelete?: boolean;
+  // Текст заготовки об удалении: у фрагмента и у файла целиком он свой, у ответа на строки, правки и фидбека — null
+  deleteRequestText?: string | null;
   // Правка уже отправленного сообщения: прежний текст в поле, кнопка «Сохранить» и подпись правки
   edit?: {text: string; images: MessageImage[]} | null;
   // Режим фидбека: поле стоит у кнопки тулбара, а не у выделенных строк
@@ -294,7 +295,7 @@ export function AskPopover({
   title,
   code,
   reference,
-  canRequestDelete = false,
+  deleteRequestText = null,
   edit = null,
   feedback = false,
   onOpenFromButton,
@@ -449,11 +450,11 @@ export function AskPopover({
   // просьба встаёт новой строкой; если она уже стоит отдельной строкой, второй раз не дописывается
   const fillDeleteRequest = () => {
     const ta = taRef.current;
-    if (!ta) return;
+    if (!ta || !deleteRequestText) return;
     const value = ta.value;
-    const present = value.split('\n').some(line => line.trim() === DELETE_REQUEST_TEXT);
-    if (!value.trim()) ta.value = DELETE_REQUEST_TEXT;
-    else if (!present) ta.value = `${value.endsWith('\n') ? value : `${value}\n`}${DELETE_REQUEST_TEXT}`;
+    const present = value.split('\n').some(line => line.trim() === deleteRequestText);
+    if (!value.trim()) ta.value = deleteRequestText;
+    else if (!present) ta.value = `${value.endsWith('\n') ? value : `${value}\n`}${deleteRequestText}`;
     ta.focus({preventScroll: true});
   };
 
@@ -514,7 +515,7 @@ export function AskPopover({
               : 'Текст сообщения · Ctrl+V / Shift+Insert — скриншот'
           }
         />
-        {canRequestDelete && (
+        {deleteRequestText && (
           <div class="flex flex-wrap gap-1.5 mt-1.5">
             <button
               type="button"
@@ -522,7 +523,7 @@ export function AskPopover({
               data-a="delete-selection"
               onClick={fillDeleteRequest}
             >
-              {`+ «${DELETE_REQUEST_TEXT}»`}
+              {`+ «${deleteRequestText}»`}
             </button>
           </div>
         )}

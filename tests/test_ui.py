@@ -442,12 +442,20 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual(button.text_content().strip(), "💬")
             self.assertEqual(button.get_attribute("title"), "комментировать файл")
 
-            # Открывается обычная форма, но в заголовке только путь: без кода и без заготовки удаления
+            # Открывается обычная форма: в заголовке только путь, без кода, с заготовкой удаления файла целиком
             button.click()
             page.wait_for_selector("#ask", state="visible")
             self.assertEqual(page.locator("#ask [data-ask-where]").text_content().strip(), "src/app.py")
             self.assertEqual(page.locator("#ask pre").count(), 0)
-            self.assertEqual(page.locator('#ask [data-a="delete-selection"]').count(), 0)
+            delete_chip = page.locator('#ask [data-a="delete-selection"]')
+            self.assertEqual(delete_chip.inner_text(), "+ «Удали файл целиком»")
+            delete_chip.click()
+            self.assertEqual(page.input_value("#ask [data-ask-input]"), "Удали файл целиком")
+            delete_chip.click()
+            self.assertEqual(page.input_value("#ask [data-ask-input]"), "Удали файл целиком")
+            page.fill("#ask [data-ask-input]", "Пояснение")
+            delete_chip.click()
+            self.assertEqual(page.input_value("#ask [data-ask-input]"), "Пояснение\nУдали файл целиком")
             # Клик по кнопке не свернул карточку
             self.assertEqual(card.get_attribute("data-open"), "1")
 
@@ -465,6 +473,32 @@ class PageUiTest(unittest.TestCase):
             self.assertEqual(
                 (message.get("path"), message.get("start"), message.get("end")), ("src/app.py", None, None)
             )
+            page.close()
+            self.assertEqual(errors, [])
+
+    def test_file_level_reply_shows_delete_file_preset(self):
+        message = self.journal.add_human_message(
+            {"path": "src/app.py", "side": "new", "start": None, "end": None, "text": "убери файл"}
+        )
+        self.journal.add_reply(message["id"], "Уточнить?")
+
+        with self.serve() as url:
+            page = self._context.new_page()
+            page.route(
+                "**/alive",
+                lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"listening": true, "delivered": 0}'
+                ),
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url, wait_until="load")
+            page.wait_for_selector("#root [data-file-card][data-drawn]")
+
+            card = page.locator('[data-file-card][data-path="src/app.py"]')
+            card.locator('.__ad-file-cmts [data-a="reply"]').first.click()
+            page.wait_for_selector("#ask", state="visible")
+            self.assertEqual(page.locator('#ask [data-a="delete-selection"]').inner_text(), "+ «Удали файл целиком»")
             page.close()
             self.assertEqual(errors, [])
 
